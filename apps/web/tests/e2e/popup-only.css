@@ -1,0 +1,6 @@
+/* The app hidden behind a popup while its screenshot is taken (visual.spec.ts, docs/SPEC.md §9).
+   The popups are portalled to the page's body, beside #root, so only the popup shows. Opacity
+   hides all of #root at once: nothing inside it can show itself again, as visibility could. */
+#root {
+  opacity: 0;
+}

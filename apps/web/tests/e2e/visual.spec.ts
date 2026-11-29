@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { expect, openChart, settle, test } from './fixtures';
 
@@ -8,6 +9,18 @@ import { expect, openChart, settle, test } from './fixtures';
  * committing them. Element shots are at the Retina scale the app is built for.
  */
 const DEVICE = { scale: 'device' } as const;
+
+/**
+ * A popup's shot, with the app hidden behind it (popup-only.css). Playwright crops an element's
+ * screenshot at whole CSS pixels around its box (`enclosingIntRect`, 1.64.1), so a popup at a
+ * fraction of a pixel took in a sliver of the chart behind it, and its shot failed whenever the
+ * chart moved: the interval menu's and the Gestures popup's on the Mac on 2026-11-28, after the
+ * drawings toolbar moved the chart. Now a popup's shot changes only when the popup does.
+ */
+const POPUP = {
+  ...DEVICE,
+  stylePath: fileURLToPath(new URL('./popup-only.css', import.meta.url)),
+};
 
 const watchlist = (page: Page) => page.getByRole('complementary', { name: 'Watchlist' });
 const chart = (page: Page) => page.getByRole('main', { name: 'Chart' });
@@ -72,7 +85,7 @@ test("a row's right-click menu", async ({ page, market }) => {
   await page.mouse.move(2, 2);
   await expect(page.getByRole('menu', { name: 'Symbol actions' })).toHaveScreenshot(
     'watchlist-row-menu.png',
-    DEVICE,
+    POPUP,
   );
 });
 
@@ -81,7 +94,7 @@ test("the watchlist's ⋯ menu", async ({ page }) => {
   await watchlist(page).getByRole('button', { name: 'More' }).click();
   await expect(page.getByRole('menu', { name: 'Watchlist options' })).toHaveScreenshot(
     'watchlist-menu.png',
-    DEVICE,
+    POPUP,
   );
 });
 
@@ -91,7 +104,7 @@ test('the interval menu', async ({ page }) => {
   await page.mouse.move(2, 2);
   await expect(page.getByRole('region', { name: 'Interval menu' })).toHaveScreenshot(
     'interval-menu.png',
-    DEVICE,
+    POPUP,
   );
 });
 
@@ -101,7 +114,7 @@ test('the Gestures popup', async ({ page }) => {
   await page.mouse.move(2, 2);
   await expect(page.getByRole('region', { name: 'Gestures' })).toHaveScreenshot(
     'gestures-popup.png',
-    DEVICE,
+    POPUP,
   );
 });
 
