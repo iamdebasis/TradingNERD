@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { chartSettings, useChartSettings } from '../chart/chartSettings';
 import { definitionOf } from '../indicators/definitions';
 import { hasSource } from '../indicators/IndicatorLegend';
 import { EyeCrossedIcon, EyeIcon, TrashIcon as RowTrashIcon } from '../indicators/icons';
@@ -34,12 +35,14 @@ import {
   GearIcon,
   HideIcon,
   IndicatorRowIcon,
+  ManageDrawingsIcon,
   RowPadlockIcon,
   SeriesIcon,
   ShowIcon,
   TOOL_ICONS,
   TrashIcon,
 } from './icons';
+import { ManageDrawingsDialog } from './ManageDrawingsDialog';
 import styles from './ObjectTree.module.css';
 import {
   type GroupRow,
@@ -97,9 +100,10 @@ const groupsAround = (row: ItemRow) => (row.kind === 'group' ? row.path.slice(0,
 /**
  * TradingView's Object tree (docs/SPEC.md §5.27, D3c, D3c2), in the right panel: its "Object
  * tree" and "Data window" switch (the Data window comes later), a toolbar with Create a group of
- * drawings and Clone (Manage layout drawings comes with D3c3, Move to with I3), then the chart's
- * objects in paint order with the top row at the back (TradingView's own GIF, measured: §4.27):
- * the symbol's row in bold, its indicators and drawings, and the groups of drawings, each folding
+ * drawings, Clone and, at its right end, Manage layout drawings (D3c3; Move to comes with I3),
+ * then the chart's objects in paint order with the top row at the back (TradingView's own GIF,
+ * measured: §4.27): the symbol's row in bold, its indicators and drawings, and the groups of
+ * drawings, each folding
  * at its ⌄. Selecting rows selects the drawings on the chart, and the chart's selection shows
  * here; a group picked selects every drawing in it, its row in the selected blue and the rows
  * inside it lighter (TradingView's blog images, 2021 and 2026). Under the pointer a row offers
@@ -121,6 +125,8 @@ export function ObjectTree({
   resolution: Resolution | null;
 }) {
   const { drawings, selection, picked, prefs } = useDrawings();
+  /** The symbol's bars hidden by its row's eye (D3c3). */
+  const { seriesHidden } = useChartSettings();
   const { folded } = useObjectTree();
   const indicatorList = useIndicators().list;
   const templates = useTemplates();
@@ -153,6 +159,8 @@ export function ObjectTree({
   /** The row being renamed: its key. */
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  /** "Manage layout drawings" is open (D3c3). */
+  const [managing, setManaging] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** Ctrl or ⌘ held with something selected: the rows that can't join it dim (TradingView's). */
   const [held, setHeld] = useState(false);
@@ -548,6 +556,16 @@ export function ObjectTree({
         >
           <CloneIcon />
         </button>
+        {/* At the toolbar's right end, as TradingView's (its Help Center images, 2026). */}
+        <button
+          type="button"
+          className={`${styles.tool} ${styles.manage}`}
+          aria-label="Manage layout drawings"
+          title="Manage layout drawings"
+          onClick={() => setManaging(true)}
+        >
+          <ManageDrawingsIcon />
+        </button>
       </div>
       <div
         ref={listRef}
@@ -564,7 +582,9 @@ export function ObjectTree({
               ? row.drawing.hidden
               : row.kind === 'group'
                 ? groupState(row.members).visibility === 'invisible'
-                : row.kind === 'indicator' && row.hidden;
+                : row.kind === 'indicator'
+                  ? row.hidden
+                  : seriesHidden;
           const off =
             row.kind === 'drawing'
               ? offInterval(row.drawing)
@@ -624,7 +644,9 @@ export function ObjectTree({
                     <RowIcon row={row} />
                   </span>
                   <span className={styles.label}>{row.label}</span>
-                  {row.kind !== 'symbol' && (
+                  {row.kind === 'symbol' ? (
+                    <SymbolButtons hidden={seriesHidden} />
+                  ) : (
                     <RowButtons
                       row={row}
                       lockAll={prefs.lockAll}
@@ -652,6 +674,7 @@ export function ObjectTree({
           </span>
         </div>
       )}
+      {managing && <ManageDrawingsDialog onClose={() => setManaging(false)} />}
       {menu && items.length > 0 && (
         <PopupMenu
           x={menu.x}
@@ -826,6 +849,35 @@ function RowButtons({
       >
         <RowTrashIcon />
       </button>
+    </span>
+  );
+}
+
+/**
+ * The symbol's row's buttons: its eye alone, in the eye's place, hiding or showing the bars
+ * (TradingView's 2019 GIF shows an eye on that row; its Help Center: the Object tree hides, shows
+ * or removes "drawings, indicators and/or symbols"; D3c3). The bars can't be locked or removed.
+ */
+function SymbolButtons({ hidden }: { hidden: boolean }) {
+  const stop = (event: { stopPropagation(): void }) => event.stopPropagation();
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps its buttons' presses from the row
+    <span className={styles.buttons} onPointerDown={stop} onDoubleClick={stop}>
+      <span className={styles.slot} />
+      <button
+        type="button"
+        className={styles.button}
+        data-on={hidden || undefined}
+        aria-label={hidden ? 'Show' : 'Hide'}
+        title={hidden ? 'Show' : 'Hide'}
+        onClick={(event) => {
+          stop(event);
+          chartSettings.set({ seriesHidden: !hidden });
+        }}
+      >
+        {hidden ? <EyeCrossedIcon /> : <EyeIcon />}
+      </button>
+      <span className={styles.slot} />
     </span>
   );
 }

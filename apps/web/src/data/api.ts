@@ -1,10 +1,12 @@
 import {
   API_PREFIX,
   type BarsResponse,
+  type DrawingsRemoved,
   type DrawingTemplates,
   type ErrorCode,
   type ExchangeSummary,
   type FlagState,
+  type LayoutDrawings,
   type LibrariesIndex,
   type LibraryRef,
   type LogoStatus,
@@ -16,6 +18,7 @@ import {
   parseDrawingTemplates,
   parseExchangeList,
   parseFlagState,
+  parseLayoutDrawings,
   parseLibrariesIndex,
   parseLogoStatus,
   parseNamedWatchlist,
@@ -283,6 +286,22 @@ export const drawingsApi = {
   /** A removed indicator's drawings, dropped from every symbol (D3c; SPEC §11, item 159). */
   dropPanes: async (panes: readonly string[]): Promise<void> => {
     await getJson(`${API_PREFIX}/drawings/drop-panes`, undefined, sendJson('POST', { panes }));
+  },
+  /** Every symbol with drawings, for "Manage layout drawings" (D3c3). */
+  layout: async (signal?: AbortSignal): Promise<LayoutDrawings> =>
+    checked(
+      parseLayoutDrawings(await getJson(`${API_PREFIX}/drawings/symbols`, signal)),
+      'drawings',
+    ),
+  /** A symbol's drawings removed by "Manage layout drawings": those named, or every one (D3c3). */
+  removeOn: async (symbol: string, ids: readonly string[] | null): Promise<DrawingsRemoved> => {
+    const body = await getJson(
+      `${API_PREFIX}/drawings/remove`,
+      undefined,
+      sendJson('POST', ids ? { symbol, ids } : { symbol }),
+    );
+    const { removed } = (body ?? {}) as { removed?: unknown };
+    return { symbol, removed: typeof removed === 'number' ? removed : 0 };
   },
 };
 

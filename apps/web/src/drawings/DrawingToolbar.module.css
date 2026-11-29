@@ -49,6 +49,20 @@
   background: #303030;
 }
 
+/*
+ * The Hide button while it hides: TradingView's blue with a white icon, a darker blue under the
+ * mouse (its Help Center GIF, November 2024, measured: #2A62FE and #1E53E5, its #2962FF and
+ * #1E53E5).
+ */
+.button[data-lit][aria-pressed="true"] {
+  background: var(--color-accent);
+  color: #ffffff;
+}
+
+.button[data-lit][aria-pressed="true"]:hover {
+  background: #1e53e5;
+}
+
 .button:focus-visible,
 .tab:focus-visible,
 .item:focus-visible {
@@ -291,8 +305,17 @@
  * in, rows about 35 px; the switch 42 × 22 px, 11 px from the right. Its colours follow our
  * menus' and the settings dialogs' (provisional, docs/SPEC.md §11).
  */
-.menu[data-wide] {
+.menu[data-width="wide"] {
   width: 305px;
+}
+
+/*
+ * The Hide menu (D3c3), measured from TradingView's Help Center GIF (43000484608, November 2024,
+ * at 2×): 172 px wide, its items without icons; its rows as Remove objects' (TradingView's newer
+ * menus, 2025).
+ */
+.menu[data-width="narrow"] {
+  width: 172px;
 }
 
 .menu .plain {

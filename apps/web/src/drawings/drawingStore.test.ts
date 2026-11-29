@@ -1,18 +1,25 @@
 import {
   type Drawing,
+  type DrawingsRemoved,
   defaultDrawingStyle,
+  type LayoutDrawings,
+  layoutDrawingOf,
   MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
   recolorDrawing,
   type SymbolDrawings,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { indicatorStore } from '../indicators/indicatorStore';
 import {
   DEFAULT_TOOLBAR,
   DRAWING_TOOLBAR_KEY,
   DRAWINGS_CLIPBOARD_KEY,
   DRAWINGS_RETRY_MS,
   DrawingStore,
+  drawingStore,
+  drawingsHidden,
+  indicatorsHidden,
   sanitizeToolbar,
   UNDO_LIMIT,
 } from './drawingStore';
@@ -83,6 +90,23 @@ class FakeGateway {
     if (this.dropGate) await this.dropGate;
     if (this.failDrops) throw new Error('The local gateway is not reachable');
     this.dropped.push([...panes]);
+  };
+
+  /** Every symbol's drawings, as "Manage layout drawings" asks for them (D3c3). */
+  layout = async (): Promise<LayoutDrawings> => ({
+    symbols: [...this.held]
+      .filter(([, drawings]) => drawings.length > 0)
+      .map(([symbol, drawings]) => ({ symbol, drawings: drawings.map(layoutDrawingOf) })),
+  });
+
+  /** Removals asked of the gateway by "Manage layout drawings" (D3c3), each call's. */
+  removals: [string, string[] | null][] = [];
+  removeOn = async (symbol: string, ids: readonly string[] | null): Promise<DrawingsRemoved> => {
+    this.removals.push([symbol, ids ? [...ids] : null]);
+    const held = this.held.get(symbol) ?? [];
+    const kept = ids ? held.filter((drawing) => !ids.includes(drawing.id)) : [];
+    this.held.set(symbol, kept);
+    return { symbol, removed: held.length - kept.length };
   };
 
   answer(): void {
@@ -947,5 +971,171 @@ describe('the left toolbar’s state', () => {
     stored.set(DRAWING_TOOLBAR_KEY, '{"cursor":"laser","magnet":7,"lineTool":"fib"}');
     expect(new DrawingStore(new FakeGateway()).get().prefs).toEqual(DEFAULT_TOOLBAR);
     expect(sanitizeToolbar(null)).toEqual(DEFAULT_TOOLBAR);
+  });
+});
+
+describe('the Hide button’s modes (D3c3)', () => {
+  it('hides drawings at first, off, and reads D1’s Hide all drawings as Hide drawings, on', () => {
+    expect(DEFAULT_TOOLBAR).toMatchObject({ hideMode: 'drawings', hideOn: false });
+    expect(sanitizeToolbar({ hideAll: true })).toMatchObject({
+      hideMode: 'drawings',
+      hideOn: true,
+    });
+    expect(sanitizeToolbar({ hideAll: false })).toMatchObject({ hideOn: false });
+    expect(sanitizeToolbar({ hideMode: 'positions', hideOn: 'yes' })).toMatchObject({
+      hideMode: 'drawings',
+      hideOn: false,
+    });
+    expect(sanitizeToolbar({ hideMode: 'all', hideOn: true, hideAll: false })).toMatchObject({
+      hideMode: 'all',
+      hideOn: true,
+    });
+  });
+
+  it('hides what each mode names: the drawings, the indicators, or both', () => {
+    const cases = [
+      ['drawings', true, false],
+      ['indicators', false, true],
+      ['all', true, true],
+    ] as const;
+    for (const [hideMode, drawings, indicators] of cases) {
+      const on = { hideMode, hideOn: true };
+      expect([hideMode, drawingsHidden(on), indicatorsHidden(on)]).toEqual([
+        hideMode,
+        drawings,
+        indicators,
+      ]);
+      const off = { hideMode, hideOn: false };
+      expect([drawingsHidden(off), indicatorsHidden(off)]).toEqual([false, false]);
+    }
+  });
+
+  it('hides at once from the menu, the button then showing and hiding that, kept in this browser', () => {
+    const store = new DrawingStore(new FakeGateway());
+    store.hide('indicators');
+    expect(store.get().prefs).toMatchObject({ hideMode: 'indicators', hideOn: true });
+    store.toggleHide();
+    expect(store.get().prefs).toMatchObject({ hideMode: 'indicators', hideOn: false });
+    store.toggleHide();
+    expect(new DrawingStore(new FakeGateway()).get().prefs).toMatchObject({
+      hideMode: 'indicators',
+      hideOn: true,
+    });
+  });
+
+  it('brings the drawings back when one is drawn, cloned or pasted, not when one moves', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([line('a')]);
+    store.hide('drawings');
+    store.edit([
+      {
+        ...line('a'),
+        points: [
+          { time: 1_700_000_000, price: 3 },
+          { time: 1_700_003_600, price: 2 },
+        ],
+      },
+    ]);
+    expect(store.get().prefs.hideOn).toBe(true);
+    store.edit([...store.get().drawings, line('b')]);
+    expect(store.get().prefs.hideOn).toBe(false);
+    store.hide('all');
+    store.clone(['a']);
+    expect(store.get().prefs.hideOn).toBe(false);
+    store.copy(['a']);
+    store.hide('drawings');
+    store.paste();
+    expect(store.get().prefs.hideOn).toBe(false);
+  });
+
+  it('leaves the indicators hidden when a drawing is made', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.hide('indicators');
+    store.edit([line('a')]);
+    expect(store.get().prefs).toMatchObject({ hideMode: 'indicators', hideOn: true });
+  });
+
+  it('brings the indicators back when one is added (provisional §11), not the drawings', () => {
+    try {
+      drawingStore.hide('indicators');
+      indicatorStore.add('rsi');
+      expect(drawingStore.get().prefs.hideOn).toBe(false);
+      drawingStore.hide('drawings');
+      indicatorStore.add('volume');
+      expect(drawingStore.get().prefs.hideOn).toBe(true);
+    } finally {
+      indicatorStore.removeAll();
+      drawingStore.setPrefs({ hideMode: 'drawings', hideOn: false });
+    }
+  });
+});
+
+describe('“Manage layout drawings” in the store (D3c3)', () => {
+  it('lists every symbol once the saves asked for are made, what was just drawn in it', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set('BINANCE:BTCUSDT', [line('x')]);
+    const store = storeOf(gateway);
+    await ready(store);
+    gateway.holdSaves = true;
+    store.edit([line('a')]);
+    const listing = store.layout();
+    await settle();
+    gateway.finishSave();
+    const { symbols } = await listing;
+    expect(symbols.map((item) => [item.symbol, item.drawings.map((d) => d.id)])).toEqual([
+      ['BINANCE:BTCUSDT', ['x']],
+      ['BINANCE:XRPUSDT', ['a']],
+    ]);
+  });
+
+  it('removes the chart’s own drawings as an edit that undo brings back', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set('BINANCE:XRPUSDT', [line('a'), line('b'), line('c')]);
+    const store = storeOf(gateway);
+    await ready(store);
+    await store.removeOn('binance:xrpusdt', ['b']);
+    expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'c']);
+    expect(gateway.held.get('BINANCE:XRPUSDT')?.map((d) => d.id)).toEqual(['a', 'c']);
+    expect(gateway.removals).toEqual([]);
+    store.undo();
+    expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'b', 'c']);
+    await store.removeOn('BINANCE:XRPUSDT', null);
+    expect(store.get().drawings).toEqual([]);
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual([]);
+  });
+
+  it('removes another symbol’s at the gateway once its save on the way is made', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    gateway.holdSaves = true;
+    store.edit([line('a'), line('b')]);
+    await ready(store, 'BINANCE:BTCUSDT');
+    const removing = store.removeOn('BINANCE:XRPUSDT', ['a']);
+    await settle();
+    expect(gateway.removals).toEqual([]);
+    gateway.finishSave();
+    await removing;
+    expect(gateway.removals).toEqual([['BINANCE:XRPUSDT', ['a']]]);
+    expect(gateway.held.get('BINANCE:XRPUSDT')?.map((d) => d.id)).toEqual(['b']);
+  });
+
+  it('takes them out of another symbol’s list whose save failed, so trying again can’t bring them back', async () => {
+    const gateway = new FakeGateway();
+    const later = new FakeLater();
+    const store = storeOf(gateway, () => new Set(), later);
+    await ready(store);
+    gateway.failSaves = true;
+    store.edit([line('a'), line('b')]);
+    await store.whenSaved();
+    await ready(store, 'BINANCE:BTCUSDT');
+    gateway.failSaves = false;
+    await store.removeOn('BINANCE:XRPUSDT', null);
+    later.run();
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual([]);
   });
 });

@@ -1,7 +1,12 @@
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Drawing, newDrawing, parseSymbolDrawings } from '@tradingnerd/core';
+import {
+  type Drawing,
+  newDrawing,
+  parseLayoutDrawings,
+  parseSymbolDrawings,
+} from '@tradingnerd/core';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarketError } from '../src/market/types.ts';
@@ -21,6 +26,13 @@ const line = (id: string, price = 1.5): Drawing =>
     { time: 1_700_086_400, price: price + 0.2 },
   ]);
 
+/** The clock the stores are given: each drawing saved new or changed is stamped with it (D3c3). */
+const NOW = Date.UTC(2026, 10, 29, 9, 0);
+const at = (dataDir: string, onWarning?: (message: string) => void, now = () => NOW) =>
+  new DrawingsStore(dataDir, onWarning, now);
+/** A drawing as a save keeps it: last changed at NOW. */
+const saved = (drawing: Drawing, modified = NOW): Drawing => ({ ...drawing, modified });
+
 const fileOf = (dataDir: string) =>
   JSON.parse(readFileSync(join(dataDir, 'drawings.json'), 'utf8')) as {
     version: number;
@@ -29,40 +41,43 @@ const fileOf = (dataDir: string) =>
 
 describe('drawings, kept in data/drawings.json', () => {
   it('serves none for a symbol that has none, before any file exists', async () => {
-    const store = new DrawingsStore(freshDir());
+    const store = at(freshDir());
     expect(await store.get('BINANCE:XRPUSDT')).toEqual({ symbol: 'BINANCE:XRPUSDT', drawings: [] });
   });
 
   it('keeps a symbol’s drawings by its name, case aside, and serves them back', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
-    const saved = await store.put({ symbol: 'binance:xrpusdt', drawings: [line('a')] });
-    expect(saved.symbol).toBe('BINANCE:XRPUSDT');
-    expect(fileOf(dataDir)).toEqual({ version: 1, symbols: { 'BINANCE:XRPUSDT': [line('a')] } });
+    const store = at(dataDir);
+    const stored = await store.put({ symbol: 'binance:xrpusdt', drawings: [line('a')] });
+    expect(stored.symbol).toBe('BINANCE:XRPUSDT');
+    expect(fileOf(dataDir)).toEqual({
+      version: 1,
+      symbols: { 'BINANCE:XRPUSDT': [saved(line('a'))] },
+    });
     // A fresh gateway reads the file.
-    expect((await new DrawingsStore(dataDir).get('Binance:XRPUSDT')).drawings).toEqual([line('a')]);
+    expect((await at(dataDir).get('Binance:XRPUSDT')).drawings).toEqual([saved(line('a'))]);
   });
 
   it('keeps each drawing’s groups, a group’s drawings together where its frontmost is (D3c2)', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     const group = { id: 'g1', name: 'Levels' };
-    const saved = await store.put({
+    const stored = await store.put({
       symbol: 'A:B',
       drawings: [{ ...line('a'), groups: [group] }, line('x'), { ...line('b'), groups: [group] }],
     });
-    expect(saved.drawings.map((d) => [d.id, d.groups])).toEqual([
+    expect(stored.drawings.map((d) => [d.id, d.groups])).toEqual([
       ['x', []],
       ['a', [group]],
       ['b', [group]],
     ]);
     expect(fileOf(dataDir).symbols['A:B']?.map((d) => d.id)).toEqual(['x', 'a', 'b']);
-    expect((await new DrawingsStore(dataDir).get('A:B')).drawings[2]?.groups).toEqual([group]);
+    expect((await at(dataDir).get('A:B')).drawings[2]?.groups).toEqual([group]);
   });
 
   it('drops a symbol from the file when its last drawing goes', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     await store.put({ symbol: 'A:B', drawings: [line('a')] });
     await store.put({ symbol: 'C:D', drawings: [line('b')] });
     await store.put({ symbol: 'A:B', drawings: [] });
@@ -71,29 +86,29 @@ describe('drawings, kept in data/drawings.json', () => {
 
   it('keeps both of two symbols saved at the same moment', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     await Promise.all([
       store.put({ symbol: 'A:B', drawings: [line('a')] }),
       store.put({ symbol: 'C:D', drawings: [line('b')] }),
       store.put({ symbol: 'E:F', drawings: [line('c')] }),
     ]);
     expect(Object.keys(fileOf(dataDir).symbols).sort()).toEqual(['A:B', 'C:D', 'E:F']);
-    expect(Object.keys((await new DrawingsStore(dataDir).get('E:F')).drawings)).toHaveLength(1);
+    expect(Object.keys((await at(dataDir).get('E:F')).drawings)).toHaveLength(1);
   });
 
   it('refuses drawings that aren’t valid, and leaves the file as it was', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     await store.put({ symbol: 'A:B', drawings: [line('a')] });
     const bad = { ...line('b'), points: [] };
     await expect(store.put({ symbol: 'A:B', drawings: [bad] })).rejects.toBeInstanceOf(MarketError);
     await expect(store.get('')).rejects.toBeInstanceOf(MarketError);
-    expect(fileOf(dataDir).symbols['A:B']).toEqual([line('a')]);
+    expect(fileOf(dataDir).symbols['A:B']).toEqual([saved(line('a'))]);
   });
 
   it('serves the drawings as stored when a save can’t be written', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     await store.put({ symbol: 'A:B', drawings: [line('a')] });
     const write = vi
       .spyOn(JsonFile.prototype, 'write')
@@ -105,18 +120,21 @@ describe('drawings, kept in data/drawings.json', () => {
     } finally {
       write.mockRestore();
     }
-    expect((await store.get('A:B')).drawings).toEqual([line('a')]);
+    expect((await store.get('A:B')).drawings).toEqual([saved(line('a'))]);
     // The next save builds on what's stored, not on the save that failed.
     await store.put({ symbol: 'C:D', drawings: [line('c')] });
-    expect(fileOf(dataDir).symbols).toEqual({ 'A:B': [line('a')], 'C:D': [line('c')] });
+    expect(fileOf(dataDir).symbols).toEqual({
+      'A:B': [saved(line('a'))],
+      'C:D': [saved(line('c'))],
+    });
   });
 
   it('moves an unreadable file aside, says so, and starts with none', async () => {
     const dataDir = freshDir();
-    await new DrawingsStore(dataDir).put({ symbol: 'A:B', drawings: [line('a')] });
+    await at(dataDir).put({ symbol: 'A:B', drawings: [line('a')] });
     writeFileSync(join(dataDir, 'drawings.json'), '{ broken');
     const warnings: string[] = [];
-    const store = new DrawingsStore(dataDir, (message) => warnings.push(message));
+    const store = at(dataDir, (message) => warnings.push(message));
     expect((await store.get('A:B')).drawings).toEqual([]);
     expect(warnings).toHaveLength(1);
     expect(readdirSync(dataDir).some((name) => name.startsWith('drawings.json.invalid-'))).toBe(
@@ -135,7 +153,7 @@ describe('the drawings routes', () => {
       const code = error instanceof MarketError ? error.code : 'internal_error';
       reply.code(code === 'bad_request' ? 400 : 500).send({ error: code });
     });
-    registerDrawingRoutes(app, new DrawingsStore(dataDir));
+    registerDrawingRoutes(app, at(dataDir));
     await app.ready();
   });
   afterEach(async () => {
@@ -154,7 +172,7 @@ describe('the drawings routes', () => {
       method: 'GET',
       url: `/api/drawings?symbol=${encodeURIComponent('BINANCE:XRPUSDT')}`,
     });
-    expect(get.json()).toEqual({ symbol: 'BINANCE:XRPUSDT', drawings: [line('a')] });
+    expect(get.json()).toEqual({ symbol: 'BINANCE:XRPUSDT', drawings: [saved(line('a'))] });
   });
 
   it('answers 400 without a symbol or with drawings that aren’t valid', async () => {
@@ -191,20 +209,20 @@ describe('dropping a removed indicator’s drawings from every symbol (item 159,
 
   it('drops them from every symbol, keeps the rest, and counts what went', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     await store.put({ symbol: 'A:B', drawings: [line('a'), onPane('r1', 'rsi-1')] });
     await store.put({ symbol: 'C:D', drawings: [onPane('r2', 'rsi-1'), onPane('m', 'macd-1')] });
     await store.put({ symbol: 'E:F', drawings: [onPane('r3', 'rsi-1')] });
     expect(await store.dropPanes({ panes: ['rsi-1'] })).toEqual({ removed: 3 });
     expect(fileOf(dataDir).symbols).toEqual({
-      'A:B': [line('a')],
-      'C:D': [onPane('m', 'macd-1')],
+      'A:B': [saved(line('a'))],
+      'C:D': [saved(onPane('m', 'macd-1'))],
     });
   });
 
   it('writes nothing when there’s nothing to drop', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     await store.put({ symbol: 'A:B', drawings: [line('a')] });
     const write = vi.spyOn(JsonFile.prototype, 'write');
     try {
@@ -217,7 +235,7 @@ describe('dropping a removed indicator’s drawings from every symbol (item 159,
 
   it('runs after the save before it, so a drawing saved just before is dropped too', async () => {
     const dataDir = freshDir();
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     const saving = store.put({ symbol: 'A:B', drawings: [onPane('r1', 'rsi-1')] });
     const dropping = store.dropPanes({ panes: ['rsi-1'] });
     await Promise.all([saving, dropping]);
@@ -225,7 +243,7 @@ describe('dropping a removed indicator’s drawings from every symbol (item 159,
   });
 
   it('refuses what isn’t a list of panes', async () => {
-    const store = new DrawingsStore(freshDir());
+    const store = at(freshDir());
     for (const bad of [
       null,
       {},
@@ -244,7 +262,7 @@ describe('dropping a removed indicator’s drawings from every symbol (item 159,
     app.setErrorHandler((error, _request, reply) => {
       reply.code(error instanceof MarketError ? 400 : 500).send({ error: 'x' });
     });
-    const store = new DrawingsStore(dataDir);
+    const store = at(dataDir);
     registerDrawingRoutes(app, store);
     await app.ready();
     try {
@@ -259,6 +277,185 @@ describe('dropping a removed indicator’s drawings from every symbol (item 159,
         method: 'POST',
         url: '/api/drawings/drop-panes',
         payload: {},
+      });
+      expect(bad.statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('a drawing’s last change, set as it’s saved (D3c3)', () => {
+  const T1 = Date.UTC(2026, 10, 20, 8, 0);
+  const T2 = Date.UTC(2026, 10, 21, 8, 0);
+  const T3 = Date.UTC(2026, 10, 22, 8, 0);
+
+  it('stamps a new drawing with its save’s time, and keeps it while the drawing doesn’t change', async () => {
+    let now = T1;
+    const store = at(freshDir(), undefined, () => now);
+    const first = await store.put({ symbol: 'A:B', drawings: [line('a')] });
+    expect(first.drawings.map((d) => d.modified)).toEqual([T1]);
+    now = T2;
+    const second = await store.put({ symbol: 'A:B', drawings: [...first.drawings, line('b')] });
+    expect(second.drawings.map((d) => d.modified)).toEqual([T1, T2]);
+    now = T3;
+    const [a, b] = second.drawings as [Drawing, Drawing];
+    const third = await store.put({ symbol: 'A:B', drawings: [{ ...a, hidden: true }, b] });
+    expect(third.drawings.map((d) => d.modified)).toEqual([T3, T2]);
+    expect((await store.get('A:B')).drawings.map((d) => d.modified)).toEqual([T3, T2]);
+  });
+
+  it('never takes the time the page sends', async () => {
+    let now = T1;
+    const store = at(freshDir(), undefined, () => now);
+    const first = await store.put({ symbol: 'A:B', drawings: [{ ...line('a'), modified: T3 }] });
+    expect(first.drawings[0]?.modified).toBe(T1);
+    now = T2;
+    const again = await store.put({ symbol: 'A:B', drawings: [{ ...line('a'), modified: T3 }] });
+    expect(again.drawings[0]?.modified).toBe(T1);
+  });
+
+  it('keeps an older file’s drawings without a time until they change', async () => {
+    const dataDir = freshDir();
+    await at(dataDir).put({ symbol: 'A:B', drawings: [line('x')] });
+    // Written by protocol 18: no times.
+    const { modified: _a, ...a } = line('a');
+    const { modified: _b, ...b } = line('b');
+    writeFileSync(
+      join(dataDir, 'drawings.json'),
+      JSON.stringify({ version: 1, symbols: { 'A:B': [a, b] } }),
+    );
+    const store = at(dataDir, undefined, () => T2);
+    const loaded = (await store.get('A:B')).drawings;
+    expect(loaded.map((d) => d.modified)).toEqual([null, null]);
+    const [one, two] = loaded as [Drawing, Drawing];
+    const stored = await store.put({ symbol: 'A:B', drawings: [one, { ...two, locked: true }] });
+    expect(stored.drawings.map((d) => d.modified)).toEqual([null, T2]);
+  });
+});
+
+describe('“Manage layout drawings”: every symbol listed, removed by symbol or one (D3c3)', () => {
+  it('lists every symbol with drawings: each drawing’s id, tool, own name and last change', async () => {
+    const store = at(freshDir());
+    await store.put({ symbol: 'A:B', drawings: [line('a'), { ...line('b'), name: 'Support' }] });
+    await store.put({ symbol: 'C:D', drawings: [line('c')] });
+    await store.put({ symbol: 'E:F', drawings: [] });
+    expect(await store.summary()).toEqual({
+      symbols: [
+        {
+          symbol: 'A:B',
+          drawings: [
+            { id: 'a', tool: 'trend-line', name: '', modified: NOW },
+            { id: 'b', tool: 'trend-line', name: 'Support', modified: NOW },
+          ],
+        },
+        { symbol: 'C:D', drawings: [{ id: 'c', tool: 'trend-line', name: '', modified: NOW }] },
+      ],
+    });
+  });
+
+  it('lists a drawing saved just before it', async () => {
+    const store = at(freshDir());
+    const saving = store.put({ symbol: 'A:B', drawings: [line('a')] });
+    const listed = store.summary();
+    await saving;
+    expect((await listed).symbols.map((s) => s.symbol)).toEqual(['A:B']);
+  });
+
+  it('removes the drawings named, counts them, and keeps the symbol’s others', async () => {
+    const dataDir = freshDir();
+    const store = at(dataDir);
+    await store.put({ symbol: 'A:B', drawings: [line('a'), line('b'), line('c')] });
+    expect(await store.remove({ symbol: 'a:b', ids: ['b', 'zz'] })).toEqual({
+      symbol: 'A:B',
+      removed: 1,
+    });
+    expect(fileOf(dataDir).symbols['A:B']?.map((d) => d.id)).toEqual(['a', 'c']);
+  });
+
+  it('removes every drawing of a symbol without ids, the symbol leaving the file', async () => {
+    const dataDir = freshDir();
+    const store = at(dataDir);
+    await store.put({ symbol: 'A:B', drawings: [line('a'), { ...line('b'), locked: true }] });
+    await store.put({ symbol: 'C:D', drawings: [line('c')] });
+    expect(await store.remove({ symbol: 'A:B' })).toEqual({ symbol: 'A:B', removed: 2 });
+    expect(Object.keys(fileOf(dataDir).symbols)).toEqual(['C:D']);
+    expect((await store.get('A:B')).drawings).toEqual([]);
+  });
+
+  it('writes nothing when nothing goes', async () => {
+    const store = at(freshDir());
+    await store.put({ symbol: 'A:B', drawings: [line('a')] });
+    const write = vi.spyOn(JsonFile.prototype, 'write');
+    try {
+      expect(await store.remove({ symbol: 'A:B', ids: ['zz'] })).toEqual({
+        symbol: 'A:B',
+        removed: 0,
+      });
+      expect(await store.remove({ symbol: 'X:Y' })).toEqual({ symbol: 'X:Y', removed: 0 });
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('runs after the save before it, so a save on its way can’t bring them back', async () => {
+    const dataDir = freshDir();
+    const store = at(dataDir);
+    const saving = store.put({ symbol: 'A:B', drawings: [line('a'), line('b')] });
+    const removing = store.remove({ symbol: 'A:B', ids: ['a'] });
+    await Promise.all([saving, removing]);
+    expect(fileOf(dataDir).symbols['A:B']?.map((d) => d.id)).toEqual(['b']);
+  });
+
+  it('refuses a removal without a symbol or with ids that aren’t ids', async () => {
+    const store = at(freshDir());
+    for (const bad of [null, {}, { symbol: '' }, { symbol: 'A:B', ids: 'a' }, { ids: ['a'] }]) {
+      await expect(store.remove(bad)).rejects.toBeInstanceOf(MarketError);
+    }
+  });
+
+  it('is offered as GET /api/drawings/symbols and POST /api/drawings/remove', async () => {
+    const app = Fastify();
+    app.setErrorHandler((error, _request, reply) => {
+      reply.code(error instanceof MarketError ? 400 : 500).send({ error: 'x' });
+    });
+    const store = at(freshDir());
+    registerDrawingRoutes(app, store);
+    await app.ready();
+    try {
+      await store.put({ symbol: 'A:B', drawings: [line('a'), line('b')] });
+      const listed = await app.inject({ method: 'GET', url: '/api/drawings/symbols' });
+      expect([listed.statusCode, parseLayoutDrawings(listed.json())]).toEqual([
+        200,
+        {
+          symbols: [
+            {
+              symbol: 'A:B',
+              drawings: [
+                { id: 'a', tool: 'trend-line', name: '', modified: NOW },
+                { id: 'b', tool: 'trend-line', name: '', modified: NOW },
+              ],
+            },
+          ],
+        },
+      ]);
+      const removed = await app.inject({
+        method: 'POST',
+        url: '/api/drawings/remove',
+        payload: { symbol: 'A:B', ids: ['a'] },
+      });
+      expect([removed.statusCode, removed.json()]).toEqual([200, { symbol: 'A:B', removed: 1 }]);
+      const all = await app.inject({
+        method: 'POST',
+        url: '/api/drawings/remove',
+        payload: { symbol: 'A:B' },
+      });
+      expect(all.json()).toEqual({ symbol: 'A:B', removed: 1 });
+      const bad = await app.inject({
+        method: 'POST',
+        url: '/api/drawings/remove',
+        payload: { ids: ['a'] },
       });
       expect(bad.statusCode).toBe(400);
     } finally {

@@ -405,13 +405,13 @@ test.describe('editing drawings', () => {
     expect(await drawingsOf(page)).toEqual([]);
   });
 
-  test('hides every drawing with Hide all drawings and with Ctrl+Alt+H', async ({ page }) => {
+  test('hides every drawing with the Hide button and with Ctrl+Alt+H', async ({ page }) => {
     await openChart(page);
     const { left, mid } = await spots(page);
     await chooseLineTool(page, 'Horizontal line');
     await clickAt(page, await pointOf(page, left, mid));
     await toolbarOf(page)
-      .getByRole('button', { name: /^Hide all drawings/ })
+      .getByRole('button', { name: /^Hide drawings \(/ })
       .click();
     await expect.poll(async () => (await drawingsState(page)).shapes).toEqual([]);
     await page.keyboard.press('ControlOrMeta+Alt+KeyH');

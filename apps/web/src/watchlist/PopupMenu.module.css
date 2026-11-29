@@ -53,6 +53,18 @@
   outline: none;
 }
 
+/*
+ * The chosen one of a set of choices (the sort menu of "Manage layout drawings", D3c3): filled
+ * as TradingView fills it, black in its light theme (its blog's image, May 2025), #F2F2F2 here,
+ * as its dark theme turns that black (docs/reference/01-chart-layout.png: its chosen pill and
+ * Trade button, measured #F2F2F2). Provisional (docs/SPEC.md §11).
+ */
+.item[aria-checked="true"],
+.item[aria-checked="true"]:hover {
+  background: var(--color-bright);
+  color: var(--color-bg);
+}
+
 /* An item that can't be chosen now: its text in the shortcut's gray, no hover (ours, §11). */
 .item:disabled {
   color: var(--color-avatar-text);

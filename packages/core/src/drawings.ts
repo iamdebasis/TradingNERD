@@ -771,6 +771,14 @@ export interface Drawing {
    * 18; none for a new drawing and an older file's.
    */
   groups: DrawingGroup[];
+  /**
+   * When it last changed, in epoch ms: "Manage layout drawings" shows it under its name and
+   * sorts by it ("Date modified", TradingView's blog, Smarter drawing management, May 2025; its
+   * Help Center's images, November 2026). The gateway sets it as it saves a drawing that's new
+   * or changed (`stampDrawings`); null until then, and for a drawing from an older file until it
+   * changes (docs/SPEC.md §5.27, D3c3). Protocol 19.
+   */
+  modified: number | null;
 }
 
 /** A group of drawings, as each drawing in it names it: the same id and name on each. */
@@ -803,6 +811,7 @@ export function newDrawing(
     below: false,
     name: '',
     groups: [],
+    modified: null,
   };
 }
 
@@ -1011,7 +1020,44 @@ export function parseDrawing(value: unknown): Drawing | null {
     below: bool(value.below, false),
     name: typeof value.name === 'string' ? drawingName(value.name) : '',
     groups: parseGroups(value.groups),
+    modified: parseModified(value.modified),
   };
+}
+
+/** The latest time a Date can hold, in ms (the year 275760). */
+const MAX_TIME = 8.64e15;
+
+/** A last-change time as stored: whole ms after 1970, else null (unknown). */
+function parseModified(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const ms = Math.round(value);
+  return ms > 0 && ms <= MAX_TIME ? ms : null;
+}
+
+/** The same drawing in every way but its last-change time. */
+export function sameDrawing(a: Drawing, b: Drawing): boolean {
+  if (a === b) return true;
+  return JSON.stringify({ ...a, modified: null }) === JSON.stringify({ ...b, modified: null });
+}
+
+/**
+ * A symbol's drawings as the gateway keeps them (docs/SPEC.md §5.27, D3c3): each one new, or
+ * changed from how `before` holds it, last changed `now`; the others keep their own time, null
+ * included (a drawing from an older file shows no date until it changes). What the page sends as
+ * the time is never taken: only what changed counts. A move in the visual order changes no
+ * drawing, so it isn't one (provisional §11).
+ */
+export function stampDrawings(
+  before: readonly Drawing[],
+  after: readonly Drawing[],
+  now: number,
+): Drawing[] {
+  const stored = new Map(before.map((drawing) => [drawing.id, drawing]));
+  return after.map((drawing) => {
+    const old = stored.get(drawing.id);
+    const modified = old && sameDrawing(old, drawing) ? old.modified : now;
+    return drawing.modified === modified ? drawing : { ...drawing, modified };
+  });
 }
 
 /**
@@ -1070,4 +1116,92 @@ export function parseDrawingsFile(value: unknown): DrawingsFile | null {
     if (parsed.drawings.length > 0) symbols[parsed.symbol] = parsed.drawings;
   }
   return { version: 1, symbols };
+}
+
+/** A drawing as "Manage layout drawings" lists it: its tool, its own name, its last change. */
+export interface LayoutDrawing {
+  id: string;
+  tool: DrawingTool;
+  name: string;
+  modified: number | null;
+}
+
+/** A symbol with drawings, and its drawings in drawing order. */
+export interface LayoutSymbol {
+  symbol: string;
+  drawings: LayoutDrawing[];
+}
+
+/**
+ * GET /api/drawings/symbols: every symbol with drawings, for "Manage layout drawings"
+ * (TradingView's Help Center, How can I remove all drawings & indicators from the chart?;
+ * docs/SPEC.md §5.27, D3c3). Protocol 19.
+ */
+export interface LayoutDrawings {
+  symbols: LayoutSymbol[];
+}
+
+/** What a stored drawing shows in the list. */
+export function layoutDrawingOf(drawing: Drawing): LayoutDrawing {
+  return { id: drawing.id, tool: drawing.tool, name: drawing.name, modified: drawing.modified };
+}
+
+function parseLayoutDrawing(value: unknown): LayoutDrawing | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || !ID.test(value.id)) return null;
+  if (!isDrawingTool(value.tool)) return null;
+  return {
+    id: value.id,
+    tool: value.tool,
+    name: typeof value.name === 'string' ? drawingName(value.name) : '',
+    modified: parseModified(value.modified),
+  };
+}
+
+export function parseLayoutDrawings(value: unknown): LayoutDrawings | null {
+  if (!isRecord(value) || !Array.isArray(value.symbols)) return null;
+  if (value.symbols.length > MAX_DRAWING_SYMBOLS) return null;
+  const symbols: LayoutSymbol[] = [];
+  const seen = new Set<string>();
+  for (const item of value.symbols) {
+    if (!isRecord(item) || typeof item.symbol !== 'string' || !Array.isArray(item.drawings)) {
+      return null;
+    }
+    const symbol = drawingsKey(item.symbol);
+    if (symbol.length === 0 || symbol.length > 300 || seen.has(symbol)) return null;
+    if (item.drawings.length > MAX_DRAWINGS_PER_SYMBOL) return null;
+    seen.add(symbol);
+    const drawings: LayoutDrawing[] = [];
+    for (const entry of item.drawings) {
+      const drawing = parseLayoutDrawing(entry);
+      if (!drawing) return null;
+      drawings.push(drawing);
+    }
+    if (drawings.length > 0) symbols.push({ symbol, drawings });
+  }
+  return { symbols };
+}
+
+/**
+ * POST /api/drawings/remove: a symbol's drawings removed by "Manage layout drawings", the ones
+ * named, or every one when `ids` is null ("Remove all drawings for this symbol"). Protocol 19.
+ */
+export interface DrawingsRemoval {
+  symbol: string;
+  ids: string[] | null;
+}
+
+export function parseDrawingsRemoval(value: unknown): DrawingsRemoval | null {
+  if (!isRecord(value) || typeof value.symbol !== 'string') return null;
+  const symbol = drawingsKey(value.symbol);
+  if (symbol.length === 0 || symbol.length > 300) return null;
+  if (value.ids === undefined || value.ids === null) return { symbol, ids: null };
+  if (!Array.isArray(value.ids) || value.ids.length > MAX_DRAWINGS_PER_SYMBOL) return null;
+  if (!value.ids.every((id) => typeof id === 'string' && ID.test(id))) return null;
+  return { symbol, ids: [...new Set(value.ids as string[])] };
+}
+
+/** The answer to a removal: how many drawings went. */
+export interface DrawingsRemoved {
+  symbol: string;
+  removed: number;
 }

@@ -7,7 +7,13 @@ import { useGateway } from '../data/GatewayContext';
 import { DrawingMenu, selectAdded } from '../drawings/DrawingMenu';
 import { DrawingSettingsDialog, SelectedDrawingsDialog } from '../drawings/DrawingSettingsDialog';
 import { drawingKeyAction } from '../drawings/drawingKeys';
-import { DRAWINGS_RETRY_MS, drawingStore, useDrawings } from '../drawings/drawingStore';
+import {
+  DRAWINGS_RETRY_MS,
+  drawingStore,
+  drawingsHidden,
+  indicatorsHidden,
+  useDrawings,
+} from '../drawings/drawingStore';
 import { FavoritesToolbar } from '../drawings/FavoritesToolbar';
 import { FloatingToolbar } from '../drawings/FloatingToolbar';
 import { useObjectTree } from '../drawings/objectTreeStore';
@@ -115,6 +121,19 @@ export function ChartPane({
   const [barTip, setBarTip] = useState<{ x: number; label: string } | null>(null);
   /** The user's drawings (docs/SPEC.md §6.24): the symbol's, the toolbar's modes, the selection. */
   const drawings = useDrawings();
+  // The left toolbar's Hide indicators (or Hide all): each indicator drawn as its own eye hides
+  // it, plots gone, its pane and its legend row kept, greyed; nothing's own setting changes
+  // (D3c3; what TradingView does with panes and legends is provisional, §11).
+  const hidingIndicators = indicatorsHidden(drawings.prefs);
+  const shownIndicators = useMemo(
+    () =>
+      hidingIndicators
+        ? indicators.list.map((indicator) =>
+            indicator.hidden ? indicator : { ...indicator, hidden: true },
+          )
+        : indicators.list,
+    [indicators.list, hidingIndicators],
+  );
   /** The drawings whose settings are open: one's own dialog, or several's Visibility (D3a). */
   /**
    * The drawings whose settings are open, and the group they are when a group's (D3c2): one
@@ -275,16 +294,21 @@ export function ChartPane({
     };
   }, [chart, gateway, values]);
 
+  // The symbol's bars hidden or shown by the Object tree's eye (D3c3), whatever the session.
+  useEffect(() => {
+    chart?.setSeriesHidden(settings.seriesHidden);
+  }, [chart, settings.seriesHidden]);
+
   // The indicators on the chart follow the store: added, changed, hidden and removed.
   useEffect(() => {
-    chart?.setIndicators(indicators.list);
+    chart?.setIndicators(shownIndicators);
     values.refresh();
     if (!chart) return;
     setErrors(chart.indicatorErrors());
     logsStore.setScripts(chart.scriptLogs());
     strategyStore.setStrategies(chart.scriptStrategies());
     sync.current();
-  }, [chart, indicators.list, values]);
+  }, [chart, shownIndicators, values]);
 
   // A Pine Logs entry's Scroll to bar: the bar comes into view, then its time shows over it for a
   // moment, written as the crosshair writes it (Pine docs, Debugging; 2 s is provisional, §11).
@@ -399,7 +423,7 @@ export function ChartPane({
       magnet: prefs.magnet,
       keepDrawing: prefs.keepDrawing,
       lockAll: prefs.lockAll,
-      hideAll: prefs.hideAll,
+      hideAll: drawingsHidden(prefs),
     });
   }, [chart, tool, prefs]);
 
@@ -436,8 +460,9 @@ export function ChartPane({
           drawingStore.redo();
           return;
         case 'hide-all':
+          // The Hide button's shortcut: whatever its mode names, as the button (D3c3).
           event.preventDefault();
-          drawingStore.setPrefs({ hideAll: !drawingStore.get().prefs.hideAll });
+          drawingStore.toggleHide();
           return;
         case 'copy':
           // Text selected on the page is the browser's to copy.
@@ -459,7 +484,14 @@ export function ChartPane({
 
   const actions = useMemo(
     (): RowActions => ({
-      onHide: (id, hidden) => indicatorStore.setHidden(id, hidden),
+      onHide: (id, hidden) => {
+        // A row greyed by the Hide button: its crossed eye shows the indicators again (D3c3).
+        if (!hidden && indicatorsHidden(drawingStore.get().prefs)) {
+          drawingStore.setPrefs({ hideOn: false });
+          return;
+        }
+        indicatorStore.setHidden(id, hidden);
+      },
       onSettings: (id) => setEditing(id),
       onRemove: (id) => indicatorStore.remove(id),
       onSource: (id) => {
@@ -471,9 +503,9 @@ export function ChartPane({
   );
   // Volume and overlays sit in the price pane: their rows join the legend's; the others' panes
   // have their own.
-  const inPricePane = indicators.list.filter((item) => definitionOf(item).placement !== 'pane');
+  const inPricePane = shownIndicators.filter((item) => definitionOf(item).placement !== 'pane');
   // The floating toolbar shows for the drawings selected, one or several.
-  const selected = prefs.hideAll
+  const selected = drawingsHidden(prefs)
     ? []
     : drawings.drawings.filter((drawing) => drawings.selection.includes(drawing.id));
   const selectedIds = selected.map((drawing) => drawing.id);
@@ -507,7 +539,11 @@ export function ChartPane({
   return (
     <div className={styles.pane}>
       <div ref={container} className={styles.chart} />
-      <Legend ref={legend}>
+      <Legend
+        ref={legend}
+        seriesHidden={settings.seriesHidden}
+        onShowSeries={() => chartSettings.set({ seriesHidden: false })}
+      >
         <PriceLegendRows
           indicators={inPricePane}
           folded={indicators.folded}
@@ -521,7 +557,7 @@ export function ChartPane({
       </Legend>
       <PaneLegends
         panes={panes}
-        indicators={indicators.list}
+        indicators={shownIndicators}
         symbol={symbolContext}
         values={values}
         actions={actions}

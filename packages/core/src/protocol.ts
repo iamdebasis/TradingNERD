@@ -26,8 +26,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 17: a drawing's name (the Object tree's Rename), and dropping a removed indicator's drawings
  *     for every symbol (/api/drawings/drop-panes).
  * 18: groups of drawings: each drawing's `groups`, the groups it's in, the outermost first.
+ * 19: "Manage layout drawings": each drawing's last change (`modified`), every symbol's drawings
+ *     listed (/api/drawings/symbols) and removed (/api/drawings/remove).
  */
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {
