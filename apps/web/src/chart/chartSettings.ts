@@ -22,6 +22,13 @@ export interface ChartSettings {
   postMarketBackground: Fill;
   /** Timezone: the exchange's own ("exchange"), or one TradingView offers (IANA). */
   timezone: string;
+  /**
+   * The symbol's bars hidden, by the Object tree's eye on its row (D3c3): no candles and no
+   * price label, the scales as they were, the legend's title grayed with an eye that shows them
+   * again (TradingView's Help Center, Candles have disappeared from the chart, and its GIF of
+   * October 2025). Kept, as TradingView keeps it with the chart, across symbols and reloads.
+   */
+  seriesHidden: boolean;
 }
 
 /**
@@ -34,6 +41,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   preMarketBackground: { color: '#FF9800', opacity: 0.08 },
   postMarketBackground: { color: '#2962FF', opacity: 0.08 },
   timezone: 'exchange',
+  seriesHidden: false,
 };
 
 const isColor = (value: unknown): value is string =>
@@ -67,6 +75,7 @@ export function sanitizeChartSettings(
       (v.timezone === 'exchange' || isSupportedTimezone(v.timezone))
         ? v.timezone
         : base.timezone,
+    seriesHidden: typeof v.seriesHidden === 'boolean' ? v.seriesHidden : base.seriesHidden,
   };
 }
 
@@ -77,6 +86,7 @@ export function sameSettings(a: ChartSettings, b: ChartSettings): boolean {
   return (
     a.session === b.session &&
     a.timezone === b.timezone &&
+    a.seriesHidden === b.seriesHidden &&
     sameFill(a.preMarketBackground, b.preMarketBackground) &&
     sameFill(a.postMarketBackground, b.postMarketBackground)
   );

@@ -265,3 +265,35 @@
 .delayed[hidden] {
   display: none;
 }
+
+/*
+ * The bars hidden (D3c3): the title grayed as a hidden indicator's row is (#575757), no values,
+ * and a crossed eye that shows them again (TradingView's legend, its Help Center GIF of October
+ * 2025: a grayed title, a crossed eye and no OHLC).
+ */
+.legend[data-series-hidden] .title {
+  color: #575757;
+}
+
+.legend[data-series-hidden] .values {
+  display: none;
+}
+
+.showSeries {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-right: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.showSeries:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}

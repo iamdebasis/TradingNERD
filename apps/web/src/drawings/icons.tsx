@@ -299,13 +299,27 @@ export function PadlockIcon({ locked = false }: { locked?: boolean }) {
   );
 }
 
-/** Hide drawings: an eye with a small brush stroke; crossed out while they're hidden. */
-export function HideDrawingsIcon({ hidden = false }: { hidden?: boolean }) {
+/**
+ * The Hide button: an eye whose badge names what it hides, as TradingView's (its Help Center
+ * GIFs, 2024 and 2025; the user's screenshot of 26 October): a small brush stroke for drawings,
+ * "fx" for indicators, none for all (the plain eye, seen before any choice; provisional §11).
+ * Crossed out while they're hidden.
+ */
+export function HideButtonIcon({
+  mode,
+  hidden = false,
+}: {
+  mode: 'drawings' | 'indicators' | 'all';
+  hidden?: boolean;
+}) {
   return (
     <Icon>
       <path d="M5 13s3.5-5.5 9-5.5 9 5.5 9 5.5-3.5 5.5-9 5.5S5 13 5 13z" />
       <circle cx="14" cy="13" r="2.75" />
-      <path d="M17.5 24.5c.8-1.4 2-2.1 3.3-2.3M21.5 21.7l1.6-1.6" />
+      {mode === 'drawings' && <path d="M17.5 24.5c.8-1.4 2-2.1 3.3-2.3M21.5 21.7l1.6-1.6" />}
+      {mode === 'indicators' && (
+        <path d="M18.6 25.4c.7 0 1-.4 1.1-1.1l.8-3.9c.1-.7.5-1.1 1.2-1.1M19 21.4h2.6M22.4 22.9l2.6 2.7M25 22.9l-2.6 2.7" />
+      )}
       {hidden && <path d="M6 22 22 5" />}
     </Icon>
   );
@@ -562,6 +576,62 @@ export function RowPadlockIcon({ locked = false }: { locked?: boolean }) {
       <rect x="4.5" y="8.5" width="9" height="7" rx="1.5" />
       <path d={locked ? 'M6.5 8.5v-2a2.5 2.5 0 0 1 5 0v2' : 'M6.5 8.5v-2.5a2.5 2.5 0 0 1 5 0'} />
       <path d="M9 11.5v1" />
+    </svg>
+  );
+}
+
+/**
+ * "Manage layout drawings", the Object tree toolbar's right button: a folder whose lower right is
+ * a pitchfork's three points and lines (traced from TradingView's Help Center image, 43000473337,
+ * November 2026, at 2×).
+ */
+export function ManageDrawingsIcon() {
+  return (
+    <Icon>
+      <path d="M9 21.5H5.5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1h4.2l1.8 2h9.5a1 1 0 0 1 1 1v1.8M4.5 10.5h17.8" />
+      <circle cx="13.3" cy="17.3" r="1.3" />
+      <circle cx="13.3" cy="23.2" r="1.3" />
+      <circle cx="19.2" cy="23.2" r="1.3" />
+      <path d="M14.2 16.4l3.4-3.4M14.2 18.2l4.1 4.1M14.2 22.3l6.6-6.6M20.1 22.3l3.6-3.6" />
+    </Icon>
+  );
+}
+
+/** A list's › while closed, ⌄ while open ("Manage layout drawings": 4.5 × 9.5 px, measured). */
+export function ListChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" {...line} aria-hidden>
+      <path d={open ? 'm1.5 3.75 4.5 4.5 4.5-4.5' : 'm3.75 1.25 4.5 4.75-4.5 4.75'} />
+    </svg>
+  );
+}
+
+/**
+ * The sort menu's arrows (TradingView's ↑≡ and ↓≡, its blog's image, May 2025): an arrow beside
+ * three lines, each shorter.
+ */
+export function SortIcon({ descending, menu = false }: { descending: boolean; menu?: boolean }) {
+  // In a menu, centred in its 28 px icon column; on a row's button, 18 px.
+  const size = menu ? 28 : 18;
+  const box = menu ? '-5 -5 28 28' : '0 0 18 18';
+  return (
+    <svg width={size} height={size} viewBox={box} {...line} aria-hidden>
+      <path
+        d={
+          descending
+            ? 'M4.5 3v11.5M2 12l2.5 2.5L7 12M9.5 4.5h7M9.5 9h5M9.5 13.5h3'
+            : 'M4.5 14.5V3M2 5.5 4.5 3 7 5.5M9.5 4.5h7M9.5 9h5M9.5 13.5h3'
+        }
+      />
+    </svg>
+  );
+}
+
+/** A dialog's close button: a 14.5 px cross (TradingView's, "Manage layout drawings"). */
+export function DialogCloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" {...line} aria-hidden>
+      <path d="M1 1l14 14M15 1 1 15" />
     </svg>
   );
 }

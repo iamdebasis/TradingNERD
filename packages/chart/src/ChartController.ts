@@ -216,6 +216,8 @@ export interface ChartDebugState {
   lastBar: Bar | null;
   paneWidth: number;
   paneHeight: number;
+  /** The symbol's bars drawn: false while the Object tree's eye hides them (D3c3). */
+  seriesVisible: boolean;
   /** The last-price label as drawn on the price axis. */
   lastPriceLabel: { text: string; countdown: string | null; color: string } | null;
   /** The pre/post-market price line's label, when one shows. */
@@ -286,6 +288,10 @@ export class ChartController {
   private readonly font: string;
   private readonly lastPrice: LastPricePrimitive;
   private readonly extendedPrice: ExtendedPricePrimitive;
+  /** The pre/post-market price asked for, shown while the bars are (setSeriesHidden). */
+  private extendedWanted: ExtendedPrice | null = null;
+  /** The symbol's bars hidden (D3c3). */
+  private seriesHidden = false;
   private readonly sessionShade: SessionShadePrimitive;
   private readonly crosshair: CrosshairPrimitive;
   private readonly cleanups: (() => void)[] = [];
@@ -765,7 +771,24 @@ export class ChartController {
 
   /** TradingView's pre/post-market price line, for a chart showing regular hours; null hides it. */
   setExtendedPrice(price: ExtendedPrice | null): void {
-    this.extendedPrice.update(price ? { ...price, text: this.format(price.price) } : null);
+    this.extendedWanted = price;
+    this.extendedPrice.update(
+      price && !this.seriesHidden ? { ...price, text: this.format(price.price) } : null,
+    );
+  }
+
+  /**
+   * The symbol's bars hidden or shown (the Object tree's eye on its row, D3c3): hidden, no candles
+   * and none of their price labels, the scales as they were (Lightweight Charts leaves a hidden
+   * series out of the autoscale and keeps the range when nothing else is on it), as TradingView's
+   * GIF of October 2025 shows. Drawings, indicators and the crosshair stay.
+   */
+  setSeriesHidden(hidden: boolean): void {
+    if (hidden === this.seriesHidden) return;
+    this.seriesHidden = hidden;
+    this.series.applyOptions({ visible: !hidden });
+    this.refreshLastPrice();
+    this.setExtendedPrice(this.extendedWanted);
   }
 
   /** The latest bar and the one before it, for the legend when nothing is hovered. */
@@ -850,6 +873,7 @@ export class ChartController {
       lastBar: this.bars.at(-1) ?? null,
       paneWidth: pane.width,
       paneHeight: pane.height,
+      seriesVisible: this.series.options().visible,
       lastPriceLabel: this.lastPrice.current(),
       extendedPriceLabel: extendedLabel(this.extendedPrice.current()),
       sessionBands: this.sessionShade.drawnBands(),
@@ -1372,7 +1396,7 @@ export class ChartController {
 
   private refreshLastPrice(): void {
     const last = this.bars.at(-1);
-    if (!last || !this.instrument) {
+    if (!last || !this.instrument || this.seriesHidden) {
       this.lastPrice.update(null);
       return;
     }

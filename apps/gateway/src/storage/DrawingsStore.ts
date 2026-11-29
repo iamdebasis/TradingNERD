@@ -2,12 +2,17 @@ import { join } from 'node:path';
 import {
   type Drawing,
   type DrawingsFile,
+  type DrawingsRemoved,
   drawingsKey,
+  type LayoutDrawings,
+  layoutDrawingOf,
   MAX_DRAWING_SYMBOLS,
   normalizeGroups,
   parseDrawingsFile,
+  parseDrawingsRemoval,
   parseSymbolDrawings,
   type SymbolDrawings,
+  stampDrawings,
 } from '@tradingnerd/core';
 import { MarketError } from '../market/types.ts';
 import { JsonFile } from './jsonFile.ts';
@@ -16,14 +21,21 @@ import { JsonFile } from './jsonFile.ts';
  * The user's drawings (docs/SPEC.md §5.27), kept by the gateway in `data/drawings.json`
  * (gitignored), every symbol's in one file. A drawing belongs to its symbol, as on TradingView,
  * and shows on every interval. The file is read once; each save changes one symbol's drawings
- * and writes the whole file, whole or not at all (JsonFile).
+ * and writes the whole file, whole or not at all (JsonFile). Each drawing keeps when it last
+ * changed, set here as it's saved ("Manage layout drawings", D3c3).
  */
 export class DrawingsStore {
   private readonly file: JsonFile<DrawingsFile>;
   private state: Promise<DrawingsFile> | null = null;
   private saves: Promise<unknown> = Promise.resolve();
+  private readonly now: () => number;
 
-  constructor(dataDir: string, onWarning: (message: string) => void = () => {}) {
+  constructor(
+    dataDir: string,
+    onWarning: (message: string) => void = () => {},
+    now: () => number = Date.now,
+  ) {
+    this.now = now;
     // One compact line: brushes (D4) hold hundreds of points each.
     this.file = new JsonFile(join(dataDir, 'drawings.json'), parseDrawingsFile, {
       indent: 0,
@@ -41,8 +53,8 @@ export class DrawingsStore {
 
   /**
    * Replaces a symbol's drawings; returns them as stored (normalized, the group rules holding:
-   * D3c2). Saves run one after another, each building on the last, so two symbols saved
-   * together both stay.
+   * D3c2; each new or changed one stamped with the time: D3c3). Saves run one after another,
+   * each building on the last, so two symbols saved together both stay.
    */
   put(value: unknown): Promise<SymbolDrawings> {
     const parsed = parseSymbolDrawings(value);
@@ -68,6 +80,53 @@ export class DrawingsStore {
     return run;
   }
 
+  /**
+   * Every symbol with drawings, each drawing's tool, name and last change, for "Manage layout
+   * drawings" (D3c3): after the saves before it, so a drawing saved just before is listed.
+   */
+  summary(): Promise<LayoutDrawings> {
+    const run = this.saves.then(async (): Promise<LayoutDrawings> => {
+      const state = await this.load();
+      return {
+        symbols: Object.entries(state.symbols).map(([symbol, drawings]) => ({
+          symbol,
+          drawings: drawings.map(layoutDrawingOf),
+        })),
+      };
+    });
+    this.saves = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Removes a symbol's drawings from "Manage layout drawings" (D3c3): those named, or every one
+   * ("Remove all drawings for this symbol"). It waits for the saves before it, as they wait for
+   * each other, so a save on its way can't bring them back; nothing is written when none goes.
+   */
+  remove(value: unknown): Promise<DrawingsRemoved> {
+    const removal = parseDrawingsRemoval(value);
+    if (!removal) {
+      return Promise.reject(new MarketError('bad_request', 'Those are not drawings to remove'));
+    }
+    const run = this.saves.then(async (): Promise<DrawingsRemoved> => {
+      const state = await this.load();
+      const drawings = state.symbols[removal.symbol] ?? [];
+      const going = removal.ids ? new Set(removal.ids) : null;
+      const kept = going ? drawings.filter((drawing) => !going.has(drawing.id)) : [];
+      const removed = drawings.length - kept.length;
+      if (removed === 0) return { symbol: removal.symbol, removed };
+      const symbols = { ...state.symbols };
+      if (kept.length > 0) symbols[removal.symbol] = kept;
+      else delete symbols[removal.symbol];
+      const next: DrawingsFile = { version: 1, symbols };
+      await this.file.write(next);
+      this.state = Promise.resolve(next);
+      return { symbol: removal.symbol, removed };
+    });
+    this.saves = run.catch(() => {});
+    return run;
+  }
+
   private async drop(panes: ReadonlySet<string>): Promise<{ removed: number }> {
     const state = await this.load();
     let removed = 0;
@@ -86,8 +145,9 @@ export class DrawingsStore {
 
   private async save(parsed: SymbolDrawings): Promise<SymbolDrawings> {
     const state = await this.load();
+    const drawings = stampDrawings(state.symbols[parsed.symbol] ?? [], parsed.drawings, this.now());
     const symbols = { ...state.symbols };
-    if (parsed.drawings.length > 0) symbols[parsed.symbol] = parsed.drawings;
+    if (drawings.length > 0) symbols[parsed.symbol] = drawings;
     else delete symbols[parsed.symbol];
     if (Object.keys(symbols).length > MAX_DRAWING_SYMBOLS) {
       throw new MarketError('bad_request', 'Too many symbols with drawings');
@@ -97,7 +157,7 @@ export class DrawingsStore {
     // Kept once written, as the watchlists are: a save that couldn't be written leaves the
     // drawings as stored. The next save waits for this one (`saves`), so it builds on it.
     this.state = Promise.resolve(next);
-    return parsed;
+    return { symbol: parsed.symbol, drawings };
   }
 
   private load(): Promise<DrawingsFile> {

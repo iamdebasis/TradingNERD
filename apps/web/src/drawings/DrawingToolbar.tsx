@@ -21,11 +21,17 @@ import { indicatorStore, useIndicators } from '../indicators/indicatorStore';
 import { altShortcut, commandShortcut, isMac } from '../lib/platform';
 import { StarIcon } from '../toolbar/icons';
 import styles from './DrawingToolbar.module.css';
-import { drawingStore, useDrawings } from './drawingStore';
+import {
+  drawingStore,
+  HIDE_MODES,
+  type HideMode,
+  type ToolbarPrefs,
+  useDrawings,
+} from './drawingStore';
 import {
   CURSOR_ICONS,
   GroupArrowIcon,
-  HideDrawingsIcon,
+  HideButtonIcon,
   KeepDrawingIcon,
   MagnetIcon,
   PadlockIcon,
@@ -58,12 +64,29 @@ export function toolTitle(tool: DrawingTool): string {
   return key ? `${TOOL_NAMES[tool]} (${altShortcut(key)})` : TOOL_NAMES[tool];
 }
 
-/** TradingView's Hide all drawings shortcut: Ctrl+Alt+H (⌘⌥H on a Mac). */
+/**
+ * The Hide button's shortcut, TradingView's Ctrl+Alt+H (⌘⌥H on a Mac): "Hide all drawings" in
+ * its Charting Library's list; it toggles the button, whatever its mode (its Masterclass lists it
+ * with the button's options; D3c3).
+ */
 export function hideShortcut(mac = isMac()): string {
   return mac ? '⌘⌥H' : 'Ctrl+Alt+H';
 }
 
-type MenuName = 'cursors' | 'lines' | 'magnet' | 'remove';
+/** The Hide menu's items, TradingView's words (its Help Center GIF, November 2024). */
+export const HIDE_NAMES: Record<HideMode, string> = {
+  drawings: 'Hide drawings',
+  indicators: 'Hide indicators',
+  all: 'Hide all',
+};
+
+/** The Hide button's name: what a click does now, and its shortcut ("Show drawings (⌘⌥H)"). */
+export function hideTitle(prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): string {
+  const what = HIDE_NAMES[prefs.hideMode].replace(/^Hide /, '');
+  return `${prefs.hideOn ? 'Show' : 'Hide'} ${what} (${hideShortcut()})`;
+}
+
+type MenuName = 'cursors' | 'lines' | 'magnet' | 'hide' | 'remove';
 
 /** The trend line tools' menu: Lines, Channels and Pitchforks (the user's screenshot). */
 const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
@@ -75,8 +98,9 @@ const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[]
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors and the trend line tools
  * (Lines, D1; Channels and Pitchforks, D2), each group's button holding its last choice and a
- * tab opening its menu; then the magnet (weak or strong), Keep drawing, Lock all drawings, Hide
- * all drawings and Remove objects. Later milestones add their groups (shapes, text, measuring).
+ * tab opening its menu; then the magnet (weak or strong), Keep drawing, Lock all drawings, the
+ * Hide button with its menu (Hide drawings, Hide indicators, Hide all: D3c3) and Remove objects.
+ * Later milestones add their groups (shapes, text, measuring).
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
@@ -88,6 +112,7 @@ export function DrawingToolbar() {
     cursors: useRef<HTMLDivElement>(null),
     lines: useRef<HTMLDivElement>(null),
     magnet: useRef<HTMLDivElement>(null),
+    hide: useRef<HTMLDivElement>(null),
     remove: useRef<HTMLDivElement>(null),
   };
   const toggle = (name: MenuName) => setMenu((open) => (open === name ? null : name));
@@ -163,13 +188,19 @@ export function DrawingToolbar() {
       >
         <PadlockIcon locked={prefs.lockAll} />
       </ToggleButton>
-      <ToggleButton
-        label={`${prefs.hideAll ? 'Show' : 'Hide'} all drawings (${hideShortcut()})`}
-        pressed={prefs.hideAll}
-        onClick={() => drawingStore.setPrefs({ hideAll: !prefs.hideAll })}
+      {/* Lit blue while on, as TradingView's (its Help Center GIF, November 2024). */}
+      <Group
+        anchor={anchors.hide}
+        label={hideTitle(prefs)}
+        menuLabel="Hide options"
+        pressed={prefs.hideOn}
+        lit
+        menuOpen={menu === 'hide'}
+        onClick={() => drawingStore.toggleHide()}
+        onMenu={() => toggle('hide')}
       >
-        <HideDrawingsIcon hidden={prefs.hideAll} />
-      </ToggleButton>
+        <HideButtonIcon mode={prefs.hideMode} hidden={prefs.hideOn} />
+      </Group>
       <span className={styles.separator} />
       <div ref={anchors.remove} className={styles.group}>
         <button
@@ -260,6 +291,30 @@ export function DrawingToolbar() {
           ))}
         </ToolMenu>
       )}
+      {menu === 'hide' && (
+        <ToolMenu
+          anchor={anchors.hide}
+          toolbar={toolbar}
+          label="Hide options"
+          width="narrow"
+          onClose={close}
+        >
+          {HIDE_MODES.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="menuitem"
+              className={`${styles.item} ${styles.plain}`}
+              onClick={() => {
+                close();
+                drawingStore.hide(mode);
+              }}
+            >
+              <span className={styles.itemName}>{HIDE_NAMES[mode]}</span>
+            </button>
+          ))}
+        </ToolMenu>
+      )}
       {menu === 'remove' && (
         <RemoveMenu
           anchor={anchors.remove}
@@ -314,7 +369,13 @@ function RemoveMenu({
     </button>
   );
   return (
-    <ToolMenu anchor={anchor} toolbar={toolbar} label="Remove objects" wide onClose={onClose}>
+    <ToolMenu
+      anchor={anchor}
+      toolbar={toolbar}
+      label="Remove objects"
+      width="wide"
+      onClose={onClose}
+    >
       {item(`Remove ${counted(drawings, 'drawing')}`, drawings === 0, () =>
         drawingStore.removeAll(),
       )}
@@ -351,6 +412,7 @@ function Group({
   label,
   menuLabel,
   pressed,
+  lit = false,
   menuOpen,
   onClick,
   onMenu,
@@ -360,6 +422,8 @@ function Group({
   label: string;
   menuLabel: string;
   pressed: boolean;
+  /** Pressed, it lights up in the accent blue rather than gray (the Hide button). */
+  lit?: boolean;
   menuOpen: boolean;
   onClick(): void;
   onMenu(): void;
@@ -373,6 +437,7 @@ function Group({
         aria-label={label}
         title={label}
         aria-pressed={pressed}
+        data-lit={lit || undefined}
         onClick={onClick}
       >
         {children}
@@ -427,15 +492,18 @@ function ToolMenu({
   anchor,
   toolbar,
   label,
-  wide = false,
+  width,
   onClose,
   children,
 }: {
   anchor: RefObject<HTMLDivElement | null>;
   toolbar: RefObject<HTMLElement | null>;
   label: string;
-  /** Remove objects' menu, its switch's row wider than the tools' menus. */
-  wide?: boolean;
+  /**
+   * Remove objects' menu is wider, for its switch's row; the Hide menu narrower, its words
+   * alone (TradingView's, measured). The tools' menus have neither.
+   */
+  width?: 'wide' | 'narrow';
   onClose(): void;
   children: ReactNode;
 }) {
@@ -480,7 +548,7 @@ function ToolMenu({
       className={styles.menu}
       role="menu"
       aria-label={label}
-      data-wide={wide || undefined}
+      data-width={width}
       style={position ? { left: position.left, top: position.top } : { visibility: 'hidden' }}
     >
       {children}

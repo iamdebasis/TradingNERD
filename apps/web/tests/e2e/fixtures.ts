@@ -7,6 +7,7 @@ import {
   DEFAULT_FLAG_STATE,
   DEFAULT_WATCHLIST,
   type Drawing,
+  type DrawingsRemoval,
   type DrawingTemplates,
   drawingsKey,
   type ExchangeSummary,
@@ -14,9 +15,11 @@ import {
   type FlagState,
   isComplete,
   type LogoStatus,
+  layoutDrawingOf,
   MarketSchedule,
   type OlderCapsStatus,
   PROTOCOL_VERSION,
+  parseDrawingsRemoval,
   parseFlagState,
   parseFormula,
   parseResolution,
@@ -35,6 +38,7 @@ import {
   type SymbolKind,
   searchCatalog,
   sessionClock,
+  stampDrawings,
   type ToolTemplates,
   uniqueListName,
   type Watchlist,
@@ -614,6 +618,8 @@ export interface MockMarket {
   readonly drawingSaves: SymbolDrawings[];
   /** The panes of every drop the page sent (an indicator removed, D3c), in order. */
   readonly droppedPanes: string[][];
+  /** Every removal "Manage layout drawings" sent (D3c3), in order. */
+  readonly drawingRemovals: DrawingsRemoval[];
   /** While true, drawings loads and saves fail as if the gateway were unreachable. */
   failDrawings(failing: boolean): void;
   /** The drawing templates GET /api/drawing-templates serves; PUTs replace a tool's (D3b). */
@@ -800,6 +806,7 @@ class MockGateway implements MockMarket {
   drawings = new Map<string, Drawing[]>();
   readonly drawingSaves: SymbolDrawings[] = [];
   readonly droppedPanes: string[][] = [];
+  readonly drawingRemovals: DrawingsRemoval[] = [];
   templates: DrawingTemplates = { tools: {} };
   readonly templateSaves: ToolTemplates[] = [];
   readonly barRequests: URLSearchParams[] = [];
@@ -905,9 +912,12 @@ class MockGateway implements MockMarket {
       const request = route.request();
       if (this.failingDrawings) return route.abort('connectionrefused');
       if (request.method() === 'PUT') {
-        const saved = parseSymbolDrawings(request.postDataJSON());
-        if (!saved)
+        const sent = parseSymbolDrawings(request.postDataJSON());
+        if (!sent)
           return route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
+        // Each new or changed drawing stamped with the time, as the gateway does (D3c3).
+        const before = this.drawings.get(sent.symbol) ?? [];
+        const saved = { ...sent, drawings: stampDrawings(before, sent.drawings, Date.now()) };
         this.drawings.set(saved.symbol, saved.drawings);
         this.drawingSaves.push(saved);
         return route.fulfill({ json: saved });
@@ -935,6 +945,28 @@ class MockGateway implements MockMarket {
         if (kept.length !== list.length) this.drawings.set(symbol, kept);
       }
       return route.fulfill({ json: { removed } });
+    });
+    // "Manage layout drawings" (D3c3; the gateway's GET /api/drawings/symbols and POST
+    // /api/drawings/remove): every symbol's drawings listed, and removed; never the real file.
+    await this.page.route(/\/api\/drawings\/symbols$/, (route) => {
+      if (this.failingDrawings) return route.abort('connectionrefused');
+      const symbols = [...this.drawings]
+        .filter(([, list]) => list.length > 0)
+        .map(([symbol, list]) => ({ symbol, drawings: list.map(layoutDrawingOf) }));
+      return route.fulfill({ json: { symbols } });
+    });
+    await this.page.route(/\/api\/drawings\/remove$/, (route) => {
+      if (this.failingDrawings) return route.abort('connectionrefused');
+      const removal = parseDrawingsRemoval(route.request().postDataJSON());
+      if (!removal)
+        return route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
+      this.drawingRemovals.push(removal);
+      const list = this.drawings.get(removal.symbol) ?? [];
+      const kept = removal.ids ? list.filter((drawing) => !removal.ids?.includes(drawing.id)) : [];
+      this.drawings.set(removal.symbol, kept);
+      return route.fulfill({
+        json: { symbol: removal.symbol, removed: list.length - kept.length },
+      });
     });
     // The user's drawing templates (apps/gateway/src/routes/drawingTemplates.ts): never the
     // real file.
@@ -1480,6 +1512,8 @@ export interface ChartState {
   lastBar: Bar | null;
   paneWidth: number;
   paneHeight: number;
+  /** The symbol's bars drawn: false while the Object tree's eye hides them (D3c3). */
+  seriesVisible: boolean;
   lastPriceLabel: { text: string; countdown: string | null; color: string } | null;
   extendedPriceLabel: { text: string; tag: string; color: string } | null;
   sessionBands: { left: number; right: number; color: string }[];

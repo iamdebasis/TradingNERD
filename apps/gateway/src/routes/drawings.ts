@@ -14,4 +14,7 @@ export function registerDrawingRoutes(app: FastifyInstance, store: DrawingsStore
     store.put(request.body),
   ); // A removed indicator's drawings, from every symbol (item 159; D3c).
   app.post(`${API_PREFIX}/drawings/drop-panes`, (request) => store.dropPanes(request.body));
+  // "Manage layout drawings": every symbol's drawings listed, and removed by symbol or one (D3c3).
+  app.get(`${API_PREFIX}/drawings/symbols`, () => store.summary());
+  app.post(`${API_PREFIX}/drawings/remove`, (request) => store.remove(request.body));
 }

@@ -6,6 +6,7 @@ import {
 } from '@tradingnerd/chart';
 import { type MarketStatus, type PriceFormat, resolutionLabel } from '@tradingnerd/core';
 import { type ReactNode, type Ref, useImperativeHandle, useRef, useState } from 'react';
+import { EyeCrossedIcon } from '../indicators/icons';
 import { CoinLogo } from '../logos/CoinLogo';
 import { groupThousands } from '../watchlist/numbers';
 import type { LegendView } from './ChartSession';
@@ -21,9 +22,23 @@ const setText = (element: HTMLElement | null, text: string) => {
  * The chart's top-left overlay: symbol title, the market status and data pill, OHLC of the
  * hovered bar with its change, and the Sell / spread / Buy quote, then the price pane's
  * indicator rows (`children`). Updated imperatively by ChartSession, so cursor moves and live
- * ticks never re-render React.
+ * ticks never re-render React. With the bars hidden (D3c3) its title grays and its values go, a
+ * crossed eye after the title showing them again, as TradingView's legend (its Help Center GIF,
+ * Candles have disappeared from the chart, October 2025).
  */
-export function Legend({ ref, children }: { ref: Ref<LegendView>; children?: ReactNode }) {
+export function Legend({
+  ref,
+  seriesHidden = false,
+  onShowSeries,
+  children,
+}: {
+  ref: Ref<LegendView>;
+  /** The symbol's bars hidden by the Object tree's eye. */
+  seriesHidden?: boolean;
+  /** The crossed eye's click: the bars shown again. */
+  onShowSeries?: () => void;
+  children?: ReactNode;
+}) {
   const root = useRef<HTMLDivElement>(null);
   // The symbol changes rarely, so its logo is rendered by React; everything else is imperative.
   const [coin, setCoin] = useState<{ id: string; base: string; letter: string } | null>(null);
@@ -121,6 +136,7 @@ export function Legend({ ref, children }: { ref: Ref<LegendView>; children?: Rea
       data-status="loading"
       data-direction="up"
       data-book="false"
+      data-series-hidden={seriesHidden || undefined}
     >
       <div className={styles.titleRow}>
         {coin ? (
@@ -156,6 +172,17 @@ export function Legend({ ref, children }: { ref: Ref<LegendView>; children?: Rea
             D
           </span>
         </span>
+        {seriesHidden && (
+          <button
+            type="button"
+            className={styles.showSeries}
+            aria-label="Show"
+            title="Show"
+            onClick={onShowSeries}
+          >
+            <EyeCrossedIcon />
+          </button>
+        )}
         <span className={styles.values}>
           <span className={styles.key}>O</span>
           <span ref={open} className={styles.value} data-field="open" />

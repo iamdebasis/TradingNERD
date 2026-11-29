@@ -11,6 +11,7 @@ import {
   drawingName,
   drawingsKey,
   intervalVisibility,
+  layoutDrawingOf,
   MAX_DRAWING_NAME,
   MAX_DRAWING_TEXT,
   MAX_DRAWINGS_PER_SYMBOL,
@@ -19,8 +20,12 @@ import {
   PITCHFORK_TOOLS,
   parseDrawing,
   parseDrawingsFile,
+  parseDrawingsRemoval,
+  parseLayoutDrawings,
   parseSymbolDrawings,
   recolorDrawing,
+  sameDrawing,
+  stampDrawings,
   TOOL_NAMES,
   TOOL_POINTS,
   TREND_LINE_TOOLS,
@@ -454,5 +459,137 @@ describe('one color for the whole drawing (the floating toolbar’s Line color)'
       '#00FF00',
       '#00FF00',
     ]);
+  });
+});
+
+describe('a drawing’s last change (Manage layout drawings, D3c3)', () => {
+  const at = Date.UTC(2026, 10, 29, 9, 30);
+
+  it('has none when made: the gateway gives it one as it saves it', () => {
+    expect(line().modified).toBeNull();
+  });
+
+  it('reads back as written, in whole ms, and as none when missing, bad or out of range', () => {
+    const read = (modified: unknown) => parseDrawing({ ...line(), modified })?.modified;
+    expect(read(at)).toBe(at);
+    expect(read(at + 0.4)).toBe(at);
+    expect(read(undefined)).toBeNull();
+    expect(read('2026-11-29')).toBeNull();
+    expect(read(-5)).toBeNull();
+    expect(read(0)).toBeNull();
+    expect(read(Number.NaN)).toBeNull();
+    expect(read(9e15)).toBeNull();
+  });
+
+  it('reads a protocol 18 file’s drawings, written without it, as not yet known', () => {
+    const { modified: _, ...older } = { ...line(), modified: at };
+    expect(parseDrawing(older)?.modified).toBeNull();
+  });
+
+  it('counts as the same drawing whatever its time; any other change makes it another', () => {
+    const one = { ...line(), modified: at };
+    expect(sameDrawing(one, { ...one, modified: null })).toBe(true);
+    expect(sameDrawing(one, { ...one, locked: true })).toBe(false);
+    expect(sameDrawing(one, { ...one, name: 'Top' })).toBe(false);
+    expect(
+      sameDrawing(one, { ...one, points: [{ time: 1, price: 1 }, ...one.points.slice(1)] }),
+    ).toBe(false);
+  });
+});
+
+describe('the gateway’s stamps on a save (D3c3)', () => {
+  const before = Date.UTC(2026, 10, 1);
+  const now = Date.UTC(2026, 10, 29, 10, 0);
+  const a = { ...line(), id: 'a', modified: before };
+  const b = { ...line(), id: 'b', modified: null };
+
+  it('gives a new drawing the time of the save', () => {
+    const fresh = { ...line(), id: 'c' };
+    expect(stampDrawings([a], [a, fresh], now).map((d) => d.modified)).toEqual([before, now]);
+  });
+
+  it('keeps an unchanged drawing’s own time, none included, and the very same object', () => {
+    const stamped = stampDrawings([a, b], [a, b], now);
+    expect(stamped.map((d) => d.modified)).toEqual([before, null]);
+    expect(stamped[0]).toBe(a);
+  });
+
+  it('gives a changed drawing the time of the save: moved, restyled, locked, hidden, renamed', () => {
+    const changes = [
+      { ...a, points: [{ time: 5, price: 5 }, ...a.points.slice(1)] },
+      { ...a, style: { ...a.style, color: '#FF0000' } },
+      { ...a, locked: true },
+      { ...a, hidden: true },
+      { ...a, name: 'Support' },
+      { ...a, groups: [{ id: 'g1', name: 'Group 1' }] },
+      { ...a, below: true },
+    ];
+    for (const changed of changes) {
+      expect(stampDrawings([a], [changed], now)[0]?.modified).toBe(now);
+    }
+  });
+
+  it('never takes the time the page sends: only what changed counts', () => {
+    expect(stampDrawings([a], [{ ...a, modified: now + 1000 }], now)[0]?.modified).toBe(before);
+    expect(stampDrawings([a], [{ ...a, hidden: true, modified: 1 }], now)[0]?.modified).toBe(now);
+  });
+
+  it('counts a move in the visual order as no change (provisional §11)', () => {
+    expect(stampDrawings([a, b], [b, a], now).map((d) => d.modified)).toEqual([null, before]);
+  });
+});
+
+describe('the list “Manage layout drawings” shows (GET /api/drawings/symbols)', () => {
+  const drawing = { ...layoutDrawingOf({ ...line(), name: 'Top' }), modified: 1_764_400_000_000 };
+
+  it('names each drawing by its id, tool, own name and last change', () => {
+    expect(drawing).toEqual({
+      id: 'd1',
+      tool: 'trend-line',
+      name: 'Top',
+      modified: 1_764_400_000_000,
+    });
+  });
+
+  it('reads back as sent, its symbols as the chart names them, and leaves out a symbol with none', () => {
+    const parsed = parseLayoutDrawings({
+      symbols: [
+        { symbol: 'binance:xrpusdt', drawings: [drawing] },
+        { symbol: 'BINANCE:BTCUSDT', drawings: [] },
+      ],
+    });
+    expect(parsed).toEqual({ symbols: [{ symbol: 'BINANCE:XRPUSDT', drawings: [drawing] }] });
+  });
+
+  it('is refused when a symbol comes twice, a drawing isn’t one or the list isn’t one', () => {
+    const twice = { symbol: 'BINANCE:XRPUSDT', drawings: [drawing] };
+    expect(parseLayoutDrawings({ symbols: [twice, twice] })).toBeNull();
+    expect(
+      parseLayoutDrawings({
+        symbols: [{ symbol: 'A', drawings: [{ ...drawing, tool: 'brush' }] }],
+      }),
+    ).toBeNull();
+    expect(parseLayoutDrawings({ symbols: 'all' })).toBeNull();
+    expect(parseLayoutDrawings(null)).toBeNull();
+  });
+});
+
+describe('a removal’s body (POST /api/drawings/remove)', () => {
+  it('names the drawings to go, each once, or every one of the symbol without ids', () => {
+    expect(parseDrawingsRemoval({ symbol: 'binance:xrpusdt', ids: ['a', 'b', 'a'] })).toEqual({
+      symbol: 'BINANCE:XRPUSDT',
+      ids: ['a', 'b'],
+    });
+    expect(parseDrawingsRemoval({ symbol: 'BINANCE:XRPUSDT' })).toEqual({
+      symbol: 'BINANCE:XRPUSDT',
+      ids: null,
+    });
+  });
+
+  it('is refused without a symbol, or with an id that isn’t one', () => {
+    expect(parseDrawingsRemoval({ ids: ['a'] })).toBeNull();
+    expect(parseDrawingsRemoval({ symbol: '  ' })).toBeNull();
+    expect(parseDrawingsRemoval({ symbol: 'A', ids: ['a b'] })).toBeNull();
+    expect(parseDrawingsRemoval({ symbol: 'A', ids: 'a' })).toBeNull();
   });
 });

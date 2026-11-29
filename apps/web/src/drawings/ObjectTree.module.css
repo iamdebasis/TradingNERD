@@ -92,6 +92,11 @@
   cursor: default;
 }
 
+/* "Manage layout drawings", at the toolbar's right end (TradingView's Help Center images, 2026). */
+.manage {
+  margin-left: auto;
+}
+
 /* The rows: 38 px, 6 px under the line; a 28 px icon 22 px in, the name 58 px in; each level of
    groups 36 px further in (the blog image of October 2026). */
 .list {

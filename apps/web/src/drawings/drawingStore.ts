@@ -16,6 +16,7 @@ import {
   isDrawingTool,
   itemLevels,
   joinPath,
+  type LayoutDrawings,
   MAX_DRAWINGS_PER_SYMBOL,
   moveItems,
   newDrawingId,
@@ -74,6 +75,14 @@ const later: Later = (run, ms) => {
 
 const CURSORS: readonly CursorMode[] = ['cross', 'dot', 'arrow', 'eraser'];
 
+/**
+ * What the left toolbar's Hide button hides: its menu's choices, TradingView's "Hide drawings",
+ * "Hide indicators" and "Hide all" (its Help Center GIF, November 2024; "Hide positions & orders"
+ * has nothing to hide here, with no trading; docs/SPEC.md §5.27, D3c3).
+ */
+export const HIDE_MODES = ['drawings', 'indicators', 'all'] as const;
+export type HideMode = (typeof HIDE_MODES)[number];
+
 /** The left toolbar's modes, kept in this browser. */
 export interface ToolbarPrefs {
   cursor: CursorMode;
@@ -82,7 +91,18 @@ export interface ToolbarPrefs {
   magnet: MagnetMode;
   keepDrawing: boolean;
   lockAll: boolean;
-  hideAll: boolean;
+  /**
+   * What the Hide button hides: the Hide menu's last choice, which its badge shows (TradingView's
+   * Help Center GIFs: a brush for drawings, "fx" for indicators). Drawings at first, as the
+   * button was before the menu (D1) and as the user's own TradingView shows it (26 October 2026).
+   */
+  hideMode: HideMode;
+  /**
+   * The Hide button is on: what its mode names is hidden, the button lit. Nothing's own Hide
+   * changes (TradingView's blog: hiding all drawings "does not change their visibility
+   * settings"). D1 kept this as `hideAll`, for drawings.
+   */
+  hideOn: boolean;
   /** The trend line tools' button shows the last of them chosen (Lines, Channels, Pitchforks). */
   lineTool: DrawingTool;
   /** The drawings toolbar shows (TradingView's Drawings toolbar switch; shown at first). */
@@ -105,7 +125,8 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   magnet: 'weak',
   keepDrawing: false,
   lockAll: false,
-  hideAll: false,
+  hideMode: 'drawings',
+  hideOn: false,
   lineTool: 'trend-line',
   toolbarShown: true,
   favorites: Object.freeze([]),
@@ -125,7 +146,11 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
     magnet: raw.magnet === 'strong' ? 'strong' : 'weak',
     keepDrawing: bool('keepDrawing'),
     lockAll: bool('lockAll'),
-    hideAll: bool('hideAll'),
+    hideMode: HIDE_MODES.includes(raw.hideMode as HideMode)
+      ? (raw.hideMode as HideMode)
+      : DEFAULT_TOOLBAR.hideMode,
+    // This browser's Hide all drawings from before the menu (D1) is Hide drawings, on.
+    hideOn: typeof raw.hideOn === 'boolean' ? raw.hideOn : raw.hideAll === true,
     lineTool:
       isDrawingTool(raw.lineTool) && (TREND_LINE_TOOLS as readonly string[]).includes(raw.lineTool)
         ? raw.lineTool
@@ -135,6 +160,14 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
     removeLocked: bool('removeLocked'),
   };
 }
+
+/** The drawings are hidden by the left toolbar: Hide drawings or Hide all, on. */
+export const drawingsHidden = (prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): boolean =>
+  prefs.hideOn && prefs.hideMode !== 'indicators';
+
+/** The indicators are hidden by the left toolbar: Hide indicators or Hide all, on. */
+export const indicatorsHidden = (prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): boolean =>
+  prefs.hideOn && prefs.hideMode !== 'drawings';
 
 /** The favorite tools as kept: each known tool once, in the order starred. */
 function favoritesOf(value: unknown): DrawingTool[] {
@@ -172,8 +205,12 @@ export interface DrawingsState {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** What the store asks of the gateway; tests give fakes (dropping panes is optional there). */
-type StoreApi = Pick<DrawingsApi, 'load' | 'save'> & Partial<Pick<DrawingsApi, 'dropPanes'>>;
+/**
+ * What the store asks of the gateway; tests give fakes (dropping panes, and listing and removing
+ * every symbol's drawings, are optional there).
+ */
+type StoreApi = Pick<DrawingsApi, 'load' | 'save'> &
+  Partial<Pick<DrawingsApi, 'dropPanes' | 'layout' | 'removeOn'>>;
 
 export class DrawingStore {
   private value: DrawingsState;
@@ -330,6 +367,7 @@ export class DrawingStore {
               : { ...drawing, groups: join },
           );
     this.apply(placeNewDrawings(before, joined), true);
+    if (drawings.some((drawing) => !known.has(drawing.id))) this.showDrawings();
   }
 
   /** Changes a drawing (the floating toolbar, a lock): one undo step. */
@@ -473,7 +511,17 @@ export class DrawingStore {
     }));
     if (copies.length === 0) return [];
     this.apply(placeNewDrawings(this.value.drawings, [...this.value.drawings, ...copies]), true);
+    this.showDrawings();
     return copies.map((drawing) => drawing.id);
+  }
+
+  /**
+   * A new drawing (drawn, cloned, pasted) brings the drawings back while the Hide button hides
+   * them, as TradingView's: "All drawings are brought back to the chart when a new object is
+   * created" (its blog, New Features on TradingView!; D3c3).
+   */
+  private showDrawings(): void {
+    if (drawingsHidden(this.value.prefs)) this.setPrefs({ hideOn: false });
   }
 
   /** Remove objects → Remove drawings: every drawing of the chart's symbol, one undo step. */
@@ -695,6 +743,16 @@ export class DrawingStore {
     if (this.value.tool !== null) this.commit({ ...this.value, tool: null });
   }
 
+  /** A choice in the Hide menu: its objects hidden at once, the button keeping it (D3c3). */
+  hide(mode: HideMode): void {
+    this.setPrefs({ hideMode: mode, hideOn: true });
+  }
+
+  /** The Hide button and ⌘⌥H: what its mode names hidden, or shown again (D3c3). */
+  toggleHide(): void {
+    this.setPrefs({ hideOn: !this.value.prefs.hideOn });
+  }
+
   setPrefs(change: Partial<ToolbarPrefs>): void {
     const prefs = sanitizeToolbar({ ...this.value.prefs, ...change });
     writeJson(DRAWING_TOOLBAR_KEY, prefs);
@@ -768,6 +826,41 @@ export class DrawingStore {
   /** Every save asked for so far has been made (or has failed, to be tried again later). */
   async whenSaved(): Promise<void> {
     while (this.saving) await this.saving;
+  }
+
+  /**
+   * Every symbol's drawings, for "Manage layout drawings" (D3c3): asked of the gateway once the
+   * saves asked for so far are made, so what was just drawn is listed with its time.
+   */
+  async layout(signal?: AbortSignal): Promise<LayoutDrawings> {
+    await this.whenSaved();
+    return this.api.layout ? this.api.layout(signal) : { symbols: [] };
+  }
+
+  /**
+   * "Manage layout drawings" removes a symbol's drawings, those named or every one (D3c3). The
+   * chart's own go as an edit, one undo step (TradingView: only those of a symbol not on the
+   * chart can't be undone). Another symbol's go at the gateway once the saves asked for are made,
+   * its list waiting to be tried again (a save that failed) losing them too, so no save brings
+   * them back.
+   */
+  async removeOn(symbol: string, ids: readonly string[] | null): Promise<void> {
+    const key = drawingsKey(symbol);
+    const going = ids ? new Set(ids) : null;
+    const keep = (drawings: readonly Drawing[]) =>
+      going ? drawings.filter((drawing) => !going.has(drawing.id)) : [];
+    if (key === this.value.symbol && this.value.status === 'ready') {
+      const drawings = keep(this.value.drawings);
+      if (drawings.length !== this.value.drawings.length) this.apply(drawings, true);
+      await this.whenSaved();
+      return;
+    }
+    const failed = this.unsaved.get(key);
+    if (failed) this.unsaved.set(key, keep(failed));
+    await this.whenSaved();
+    await this.api.removeOn?.(key, ids);
+    // The chart's symbol, not loaded yet: loaded again, without them.
+    if (key === this.value.symbol) void this.load(key);
   }
 
   private apply(drawings: readonly Drawing[], history: boolean): void {
@@ -867,13 +960,17 @@ const indicatorIds = (): ReadonlySet<string> =>
 /** The drawings the app uses. */
 export const drawingStore = new DrawingStore(drawingsApi, indicatorIds, later, toolStyles);
 
-// An indicator removed from the chart takes the drawings on its pane with it.
+// An indicator removed from the chart takes the drawings on its pane with it. A new one brings
+// the indicators back while the Hide button hides them, as a new drawing brings the drawings
+// (ours, by TradingView's rule for drawings; provisional §11, D3c3).
 let indicatorsBefore = indicatorIds();
 indicatorStore.subscribe(() => {
   const now = indicatorIds();
   const removed = [...indicatorsBefore].filter((id) => !now.has(id));
+  const added = [...now].some((id) => !indicatorsBefore.has(id));
   indicatorsBefore = now;
   drawingStore.dropPanes(removed);
+  if (added && indicatorsHidden(drawingStore.get().prefs)) drawingStore.setPrefs({ hideOn: false });
 });
 
 /** The drawings and the toolbar's state; re-renders when they change. */

@@ -1,0 +1,335 @@
+/*
+ * "Manage layout drawings" (D3c3), measured from TradingView's Help Center images (43000473337,
+ * images 5 to 7, November 2026, at 2×; CSS px): 480 wide, about 540 tall, 16 px corners; the title
+ * 20 px, 20 px in; the ✕ a 14.5 px cross centred 35 px from the right; rows 50 px, a symbol's
+ * chevron centred 25 px in and its name 43.5 px in, a drawing's icon centred 54 px in and its name
+ * 89.5 px in; names 14 px, counts and dates 12 px; a row's buttons 22 px squares 20 px from the
+ * right. Its colors are TradingView's light theme turned dark as the Object tree's are (§7.8):
+ * white to the popup's gray, its #F2F2F2 hover to --color-gutter, its #707070 text to
+ * --color-text-secondary; a symbol under the pointer, black in its light theme, #F2F2F2 here, as
+ * its dark theme turns black (docs/reference/01-chart-layout.png). Provisional (§11).
+ */
+.backdrop {
+  position: fixed;
+  z-index: 200;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 50%);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  height: min(540px, calc(100vh - 32px));
+  border-radius: 16px;
+  background: var(--color-popup);
+  box-shadow: 0 4px 24px rgb(0 0 0 / 50%);
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 18px;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  margin: 17px 18px 12px 20px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+}
+
+.close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--color-gutter);
+}
+
+.problem {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin: 0 20px 8px;
+  color: var(--color-unavailable);
+  font-size: 13px;
+}
+
+.retry {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-separator);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.empty {
+  margin: 24px 20px;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.list,
+.drawings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.symbolRow,
+.drawingRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 50px;
+}
+
+.symbolButton {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0 0 19px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chevron {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  margin-right: 12.5px;
+  color: var(--color-text);
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* A symbol under the pointer: filled, its text dark (TradingView's #222 with white text). */
+.symbolRow:hover,
+.symbolRow:has(:focus-visible) {
+  background: var(--color-bright);
+  color: var(--color-bg);
+}
+
+.symbolRow:hover .detail,
+.symbolRow:has(:focus-visible) .detail,
+.symbolRow:hover .chevron,
+.symbolRow:has(:focus-visible) .chevron {
+  color: #707070;
+}
+
+.icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 21.5px 0 40px;
+}
+
+.drawingRow:hover,
+.drawingRow:has(:focus-visible) {
+  background: var(--color-gutter);
+}
+
+.buttons {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin: 0 20px 0 12px;
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+/* The buttons sit on a square a step from their row (TradingView's #464646 and #DBDBDB). */
+.symbolRow .button {
+  background: #dbdbdb;
+}
+
+.drawingRow .button {
+  background: var(--color-chip);
+}
+
+.symbolRow .button:hover {
+  background: #c2c2c2;
+}
+
+.drawingRow .button:hover {
+  background: var(--color-separator);
+}
+
+.symbolRow:hover .button,
+.symbolRow:has(:focus-visible) .button,
+.drawingRow:hover .button,
+.drawingRow:has(:focus-visible) .button {
+  visibility: visible;
+}
+
+.button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.button:focus-visible,
+.symbolButton:focus-visible,
+.close:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/*
+ * "Remove drawings?", over the dialog (TradingView's Help Center image 6, at 2×): 480 wide, 40 px
+ * in on every side, the ✕ centred 25 px from the top right; the title 20 px; its words 16 px on
+ * 24 px lines, 12 px under it; 34 px buttons 12 px apart, 24 px under the words, 16 px text, a
+ * red Remove (#F23645).
+ */
+.questionBackdrop {
+  position: fixed;
+  z-index: 220;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 40%);
+}
+
+.question {
+  position: relative;
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  padding: 40px;
+  border-radius: 16px;
+  background: var(--color-popup);
+  box-shadow: 0 4px 24px rgb(0 0 0 / 50%);
+  color: var(--color-text);
+}
+
+.questionClose {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.questionText {
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.cancel,
+.remove {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.cancel {
+  border: 1px solid var(--color-separator);
+  background: transparent;
+  color: var(--color-text);
+}
+
+.cancel:hover {
+  background: var(--color-gutter);
+}
+
+.remove {
+  border: 0;
+  background: var(--color-down);
+  color: #ffffff;
+}
+
+.remove:hover {
+  background: #e0313f;
+}
+
+.cancel:focus-visible,
+.remove:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}

@@ -17,6 +17,11 @@ export interface PopupMenuItem {
   shortcut?: string;
   /** Shown greyed out, and not chosen. */
   disabled?: boolean;
+  /**
+   * One of a set of choices, this one the chosen one when true (a sort menu's: D3c3): marked as
+   * TradingView marks it, its row filled.
+   */
+  checked?: boolean;
   /** A submenu, opening beside the item (a › marks it); the item itself then does nothing. */
   items?: readonly PopupMenuEntry[];
   onSelect?(): void;
@@ -39,7 +44,8 @@ const isItem = (entry: PopupMenuEntry): entry is PopupMenuItem =>
 const SUBMENU_INSET = 6;
 
 /** A level's items: its rows, and those inside a removable row's wrapper. */
-const ROWS = ':scope > [role="menuitem"], :scope > [data-removable] > [role="menuitem"]';
+const ROWS =
+  ':scope > [role="menuitem"], :scope > [role="menuitemradio"], :scope > [data-removable] > [role="menuitem"]';
 
 /**
  * A menu at a point (right-click) or under a button: 32 px rows and full-width dividers. With
@@ -292,7 +298,9 @@ function Entry({
   const row = (
     <button
       type="button"
-      role="menuitem"
+      {...(entry.checked === undefined
+        ? { role: 'menuitem' }
+        : { role: 'menuitemradio', 'aria-checked': entry.checked })}
       className={styles.item}
       data-entry={index}
       disabled={entry.disabled}
