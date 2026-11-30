@@ -1,8 +1,9 @@
 import type { CursorMode } from '@tradingnerd/chart';
 import {
+  BRUSH_TOOLS,
   CHANNEL_TOOLS,
   type DrawingTool,
-  isShapeTool,
+  isGeometricTool,
   LINE_TOOLS,
   PITCHFORK_TOOLS,
   SHAPE_TOOLS,
@@ -112,20 +113,22 @@ const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[]
 ];
 
 /**
- * The geometric shapes' menu (D4a): its Shapes section, in TradingView's order (its Help Center
- * images of 2025 and 2026). Its Brushes and Arrows sections come with D4b and D4c, its Path and
- * Polyline with D4b.
+ * The geometric shapes' menu: its Brushes (D4b) and Shapes (D4a, the Path and Polyline D4b's)
+ * sections, in TradingView's order (its Help Center images of 2025 and 2026). Its Arrows section,
+ * between them, comes with D4c.
  */
 const SHAPE_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
+  { name: 'Brushes', tools: BRUSH_TOOLS },
   { name: 'Shapes', tools: SHAPE_TOOLS },
 ];
 
 /**
- * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors and the trend line tools
- * (Lines, D1; Channels and Pitchforks, D2), each group's button holding its last choice and a
- * tab opening its menu; then the magnet (weak or strong), Keep drawing, Lock all drawings, the
- * Hide button with its menu (Hide drawings, Hide indicators, Hide all: D3c3) and Remove objects.
- * Later milestones add their groups (shapes, text, measuring).
+ * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
+ * (Lines, D1; Channels and Pitchforks, D2) and the geometric shapes (Brushes and Shapes, D4a and
+ * D4b), each group's button holding its last choice and a tab opening its menu; then the magnet
+ * (weak or strong), Keep drawing, Lock all drawings, the Hide button with its menu (Hide
+ * drawings, Hide indicators, Hide all: D3c3) and Remove objects. Later milestones add their
+ * groups (text, measuring).
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
@@ -147,7 +150,7 @@ export function DrawingToolbar() {
   const CursorIcon = CURSOR_ICONS[prefs.cursor];
   const LineIcon = TOOL_ICONS[lineTool];
   const shapeTool = prefs.shapeTool;
-  const drawingShape = isShapeTool(tool);
+  const drawingShape = isGeometricTool(tool);
   const ShapeIcon = TOOL_ICONS[shapeTool];
   const close = () => setMenu(null);
 

@@ -52,6 +52,7 @@ describe('drawings, kept in data/drawings.json', () => {
     expect(stored.symbol).toBe('BINANCE:XRPUSDT');
     expect(fileOf(dataDir)).toEqual({
       version: 1,
+      curvesThrough: true,
       symbols: { 'BINANCE:XRPUSDT': [saved(line('a'))] },
     });
     // A fresh gateway reads the file.
@@ -73,6 +74,49 @@ describe('drawings, kept in data/drawings.json', () => {
     ]);
     expect(fileOf(dataDir).symbols['A:B']?.map((d) => d.id)).toEqual(['x', 'a', 'b']);
     expect((await at(dataDir).get('A:B')).drawings[2]?.groups).toEqual([group]);
+  });
+
+  it('turns an older file’s curves’ control points into points on them, once (D4b)', async () => {
+    const dataDir = freshDir();
+    await at(dataDir).put({ symbol: 'A:B', drawings: [line('x')] });
+    // Written by protocol 20: a curve's third point and a double curve's last two were Bézier
+    // control points, and the file says nothing of it.
+    const t = (day: number) => 1_700_000_000 + day * 86_400;
+    const curve = newDrawing('c', 'curve', [
+      { time: t(0), price: 1 },
+      { time: t(4), price: 1 },
+      { time: t(2), price: 3 },
+    ]);
+    const double = newDrawing('d', 'double-curve', [
+      { time: t(0), price: 1 },
+      { time: t(3), price: 1 },
+      { time: t(1), price: 4 },
+      { time: t(2), price: -2 },
+    ]);
+    writeFileSync(
+      join(dataDir, 'drawings.json'),
+      JSON.stringify({ version: 1, symbols: { 'A:B': [curve, double, line('a')] } }),
+    );
+    const store = at(dataDir);
+    const [c, d, a] = (await store.get('A:B')).drawings as [Drawing, Drawing, Drawing];
+    // The curve's middle: (start + 2 × control + end) / 4.
+    expect(c.points[2]).toEqual({ time: t(2), price: 2 });
+    // The double curve's a third and two thirds of the way along its cubic.
+    expect(d.points[2]?.time).toBeCloseTo(t(1), 6);
+    expect(d.points[2]?.price).toBeCloseTo((8 + 12 * 4 + 6 * -2 + 1) / 27, 9);
+    expect(d.points[3]?.price).toBeCloseTo((1 + 6 * 4 + 12 * -2 + 8) / 27, 9);
+    expect(a).toEqual(line('a'));
+    // Not a change of the user's: no time set. Saved, the file says its curves bend through
+    // their points, and a fresh gateway reads them as they are.
+    expect(c.modified).toBeNull();
+    await store.put({ symbol: 'A:B', drawings: [c, d, a] });
+    const file = fileOf(dataDir) as { curvesThrough?: boolean; symbols: Record<string, Drawing[]> };
+    expect(file.curvesThrough).toBe(true);
+    expect(file.symbols['A:B']?.[0]?.points[2]).toEqual({ time: t(2), price: 2 });
+    expect(file.symbols['A:B']?.[0]?.modified).toBeNull();
+    const again = (await at(dataDir).get('A:B')).drawings;
+    expect(again[0]?.points[2]).toEqual({ time: t(2), price: 2 });
+    expect(again[1]?.points).toEqual(d.points);
   });
 
   it('drops a symbol from the file when its last drawing goes', async () => {

@@ -150,7 +150,7 @@ async function withDrawings(
   return at;
 }
 
-test('lists the Shapes section under Geometric shapes, the Rectangle with ⌥⇧R', async ({
+test('lists the Shapes section under Geometric shapes, after the Brushes, the Rectangle with ⌥⇧R', async ({
   page,
 }) => {
   await openChart(page);
@@ -163,23 +163,28 @@ test('lists the Shapes section under Geometric shapes, the Rectangle with ⌥⇧
   const menu = await openShapes(page);
   // 240 px wide, as TradingView's 2026 image measures (docs/SPEC.md §7.8).
   expect((await menu.boundingBox())?.width).toBe(240);
-  await expect(menu.getByRole('heading')).toHaveText(['Shapes']);
+  // The Brushes first (D4b; brushes.spec.ts), then the Shapes, the Path and Polyline among them.
+  await expect(menu.getByRole('heading')).toHaveText(['Brushes', 'Shapes']);
   const rows = menu.getByRole('menuitemradio');
-  await expect(rows).toHaveCount(8);
+  await expect(rows).toHaveCount(12);
   const names = await rows.evaluateAll((items) =>
     items.map((item) => item.querySelector('[class*="itemName"]')?.textContent ?? ''),
   );
-  expect(names).toEqual([
+  expect(names.slice(2)).toEqual([
     'Rectangle',
     'Rotated rectangle',
+    'Path',
     'Circle',
     'Ellipse',
+    'Polyline',
     'Triangle',
     'Arc',
     'Curve',
     'Double curve',
   ]);
-  await expect(rows.first()).toContainText(/(⌥ ⇧ R|Alt \+ Shift \+ R)$/);
+  await expect(menu.getByRole('menuitemradio', { name: /^Rectangle/ })).toContainText(
+    /(⌥ ⇧ R|Alt \+ Shift \+ R)$/,
+  );
   // The group's button holds its last choice.
   await menu.getByRole('menuitemradio', { name: /^Circle/ }).click();
   await expect(
@@ -518,7 +523,10 @@ test('writes a circle’s text in its middle whatever its alignment, and wraps a
   expect(text.bottom - text.top).toBeGreaterThan(2 * 14);
 });
 
-test('shows a curve’s guide lines only while it’s selected', async ({ page, market }) => {
+test('puts a curve’s and a double curve’s handles on them, with no guide lines (D4b)', async ({
+  page,
+  market,
+}) => {
   await withDrawings(page, market, async (at) => {
     const curve = await stored(page, 'curve', 'curve', [
       [at.bar(0.3), at.price(0.6)],
@@ -526,14 +534,32 @@ test('shows a curve’s guide lines only while it’s selected', async ({ page, 
       [at.bar(0.5), at.price(0.2)],
     ]);
     curve.style.color = '#00FFFF';
-    return [curve];
+    const double = await stored(page, 'double', 'double-curve', [
+      [at.bar(0.75), at.price(0.5)],
+      [at.bar(0.95), at.price(0.5)],
+      [at.bar(0.8), at.price(0.3)],
+      [at.bar(0.9), at.price(0.7)],
+    ]);
+    return [curve, double];
   });
   await page.mouse.move(2, 2);
   await settle(page);
+  // Each handle on its curve, as TradingView's are (the user's screenshots, 30 November 2026).
+  for (const id of ['curve', 'double']) {
+    const { handles, paths } = await shapeOf(page, id);
+    const line = paths[0] ?? [];
+    for (const handle of handles) {
+      const off = Math.min(...line.map((p) => Math.hypot(p.x - handle.x, p.y - handle.y)));
+      expect(off, `${id}'s handle at ${handle.x}, ${handle.y}`).toBeLessThan(0.5);
+    }
+  }
   const [start, , bend] = (await shapeOf(page, 'curve')).handles as [Pt, Pt, Pt];
-  // Round the middle of the guide from its start to its bend point, away from the curve and its
-  // handles.
+  // Round the middle of the line from its start to its bend point, where D4a drew a guide, away
+  // from the curve and its handles.
   const middle = { x: (start.x + bend.x) / 2, y: (start.y + bend.y) / 2 };
+  const curveLine = (await shapeOf(page, 'curve')).paths[0] ?? [];
+  const clear = Math.min(...curveLine.map((p) => Math.hypot(p.x - middle.x, p.y - middle.y)));
+  expect(clear).toBeGreaterThan(14);
   const clip = { x: middle.x - 8, y: middle.y - 8, width: 16, height: 16 };
   const unselected = await page.screenshot({ clip });
   await page.evaluate(() =>
@@ -547,9 +573,81 @@ test('shows a curve’s guide lines only while it’s selected', async ({ page, 
     toolbar.x + toolbar.width < clip.x ||
     toolbar.y > clip.y + clip.height ||
     toolbar.y + toolbar.height < clip.y;
-  expect(apart, 'the floating toolbar is clear of the guide').toBe(true);
+  expect(apart, 'the floating toolbar is clear of the place').toBe(true);
+  // Selected, nothing is drawn there.
   const selected = await page.screenshot({ clip });
-  expect(selected.equals(unselected)).toBe(false);
+  expect(selected.equals(unselected)).toBe(true);
+});
+
+test('gives every shape its line’s color, thickness and style on the floating toolbar (D4b)', async ({
+  page,
+  market,
+}) => {
+  // Five of D4a's shapes had none (the user's screenshot of an arc's, 30 November 2026).
+  const tools: DrawingTool[] = [
+    'rectangle',
+    'rotated-rectangle',
+    'circle',
+    'ellipse',
+    'triangle',
+    'arc',
+    'curve',
+    'double-curve',
+    'path',
+    'polyline',
+    'brush',
+    'highlighter',
+  ];
+  await withDrawings(page, market, async (at) =>
+    Promise.all(
+      tools.map((tool, i) => {
+        const x = 0.1 + (i % 6) * 0.14;
+        const y = i < 6 ? 0.25 : 0.65;
+        const three: [number, number][] = [
+          [at.bar(x), at.price(y)],
+          [at.bar(x + 0.08), at.price(y + 0.1)],
+          [at.bar(x + 0.04), at.price(y - 0.1)],
+        ];
+        const points =
+          tool === 'rectangle' || tool === 'circle'
+            ? three.slice(0, 2)
+            : tool === 'double-curve'
+              ? [...three, [at.bar(x + 0.06), at.price(y)] as [number, number]]
+              : three;
+        return stored(page, tool, tool, points);
+      }),
+    ),
+  );
+  const line = ['Line color', 'Line thickness', 'Line style'];
+  const rest = ['Settings', 'Lock', 'Remove', 'More'];
+  for (const tool of tools) {
+    await page.evaluate(
+      (id) => (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings([id]),
+      tool,
+    );
+    const bar = page.getByRole('toolbar', { name: 'Drawing toolbar' });
+    await expect(bar).toBeVisible();
+    // A filled shape's background has a button of its own; a curve's, a path's and a brush's
+    // don't; a highlighter's line is its color alone.
+    const filled = !['curve', 'double-curve', 'path', 'brush', 'highlighter'].includes(tool);
+    const want = [
+      'Templates',
+      ...(tool === 'highlighter' ? ['Line color'] : line),
+      ...(filled ? ['Background color'] : []),
+      ...rest,
+    ];
+    await expect
+      .poll(() =>
+        bar
+          .getByRole('button')
+          .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label'))),
+      )
+      .toEqual(want);
+    // Its thickness in pixels.
+    if (tool !== 'highlighter') {
+      await expect(bar.getByRole('button', { name: 'Line thickness' })).toHaveText('2px');
+    }
+  }
 });
 
 test('cuts a rectangle’s middle line round the text written on it', async ({ page, market }) => {
@@ -603,10 +701,9 @@ test('cuts a rectangle’s middle line round the text written on it', async ({ p
   expect(cyanIn(left, right)).toBe(0);
 });
 
-test('dragging a circle among a hundred drawings, forty of them filled shapes, keeps every task short', async ({
-  page,
-  market,
-}) => {
+test('dragging a circle among a hundred drawings, forty of them filled shapes, keeps every task short', {
+  tag: '@speed',
+}, async ({ page, market }) => {
   // Sixty trend lines, twenty rectangles, ten circles and ten ellipses, all over one another.
   await withDrawings(page, market, async (at) => {
     const many: Drawing[] = [];

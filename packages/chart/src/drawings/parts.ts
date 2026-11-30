@@ -70,11 +70,9 @@ export interface ShapeParts {
   handles: PartHandle[];
   frame: TextFrame | null;
   label?: PartLabel | null;
-  /** Lines of many points in the drawing's look (D4a's shapes). */
+  /** Lines of many points in the drawing's look (D4a's and D4b's shapes). */
   paths?: ShapePath[];
-  /** Thin lines shown only while it's selected: a curve's ends to its bend points. */
-  guides?: [Pt, Pt][];
-  /** Its ends' arrows: each tip, and the point it points away from (a curve's). */
+  /** Its ends' arrows: each tip, and the point it points away from (a curve's, a path's). */
   arrows?: [Pt, Pt][];
 }
 

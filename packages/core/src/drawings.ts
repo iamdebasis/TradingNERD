@@ -49,26 +49,48 @@ export const PITCHFORK_TOOLS = [
 export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_TOOLS] as const;
 
 /**
- * The Shapes section of TradingView's Geometric shapes group with a set number of points, in its
- * menu's order (its Help Center images of 2025 and 2026; D4a). Its Path and Polyline, which take
- * any number of points, come with D4b, its Brushes and Arrows sections with D4b and D4c.
+ * The Brushes section of TradingView's Geometric shapes group, its first (its menu, Help Center
+ * images of 2025 and 2026; D4b): strokes drawn freehand, pressed, dragged and let go.
+ */
+export const BRUSH_TOOLS = ['brush', 'highlighter'] as const;
+
+/**
+ * The Shapes section of TradingView's Geometric shapes group, in its menu's order (its Help
+ * Center images of 2025 and 2026): D4a's shapes with a set number of points, and D4b's Path and
+ * Polyline, drawn click by click. Its Arrows section, between the Brushes and the Shapes, comes
+ * with D4c.
  */
 export const SHAPE_TOOLS = [
   'rectangle',
   'rotated-rectangle',
+  'path',
   'circle',
   'ellipse',
+  'polyline',
   'triangle',
   'arc',
   'curve',
   'double-curve',
 ] as const;
 
+/** TradingView's Geometric shapes group: its Brushes, then its Shapes (D4a, D4b). */
+export const GEOMETRIC_TOOLS = [...BRUSH_TOOLS, ...SHAPE_TOOLS] as const;
+
+/**
+ * The tools drawn click by click with as many points as clicked (TradingView's Help Center,
+ * Path: "an unlimited number of pivot points"; Polyline), finished by a double-click, Esc or a
+ * right-click, a polyline also by a click on its first point (D4b).
+ */
+export const CLICK_TOOLS = ['path', 'polyline'] as const;
+
 /** Every tool a drawing can be made with (later milestones add text and measuring). */
-export const DRAWING_TOOLS = [...TREND_LINE_TOOLS, ...SHAPE_TOOLS] as const;
+export const DRAWING_TOOLS = [...TREND_LINE_TOOLS, ...GEOMETRIC_TOOLS] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
 export type ShapeTool = (typeof SHAPE_TOOLS)[number];
+export type BrushTool = (typeof BRUSH_TOOLS)[number];
+export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
+export type ClickTool = (typeof CLICK_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -78,9 +100,39 @@ export function isPitchforkTool(value: unknown): value is PitchforkTool {
   return typeof value === 'string' && (PITCHFORK_TOOLS as readonly string[]).includes(value);
 }
 
+/** In the Geometric shapes group's Shapes section. */
 export function isShapeTool(value: unknown): value is ShapeTool {
   return typeof value === 'string' && (SHAPE_TOOLS as readonly string[]).includes(value);
 }
+
+/** In the Geometric shapes group's Brushes section. */
+export function isBrushTool(value: unknown): value is BrushTool {
+  return typeof value === 'string' && (BRUSH_TOOLS as readonly string[]).includes(value);
+}
+
+/** In TradingView's Geometric shapes group: its toolbar button, menu and look (D4a, D4b). */
+export function isGeometricTool(value: unknown): value is GeometricTool {
+  return typeof value === 'string' && (GEOMETRIC_TOOLS as readonly string[]).includes(value);
+}
+
+/** Drawn click by click, its points as many as clicked (Path, Polyline). */
+export function isClickTool(value: unknown): value is ClickTool {
+  return typeof value === 'string' && (CLICK_TOOLS as readonly string[]).includes(value);
+}
+
+/**
+ * Kept with any number of points: the Path's and Polyline's clicks, a stroke's samples
+ * (TradingView's "unlimited number of pivot points"; D4b).
+ */
+export function hasAnyPoints(tool: DrawingTool): boolean {
+  return isClickTool(tool) || isBrushTool(tool);
+}
+
+/**
+ * The most points such a drawing keeps (ours: TradingView sets no limit; this keeps a symbol's
+ * saves well under the gateway's 16 MB, a stroke thinned to fit as it's drawn; provisional §11).
+ */
+export const MAX_DRAWING_POINTS = 1_000;
 
 /** TradingView's names, as its menu writes them (the user's screenshot of 25 November). */
 export const TOOL_NAMES: Record<DrawingTool, string> = {
@@ -102,10 +154,14 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'modified-schiff-pitchfork': 'Modified Schiff pitchfork',
   'inside-pitchfork': 'Inside pitchfork',
   // TradingView's 2026 menu writes them in sentence case, as the Lines (its Help Center image).
+  brush: 'Brush',
+  highlighter: 'Highlighter',
   rectangle: 'Rectangle',
   'rotated-rectangle': 'Rotated rectangle',
+  path: 'Path',
   circle: 'Circle',
   ellipse: 'Ellipse',
+  polyline: 'Polyline',
   triangle: 'Triangle',
   arc: 'Arc',
   curve: 'Curve',
@@ -130,9 +186,11 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * the third-party capture's point counts). A shape's (D4a): a rectangle's two opposite corners; a
  * rotated rectangle's first edge and a point its width reaches; a circle's centre and a point on
  * it; an ellipse's first axis and a point its other one reaches; a triangle's corners; an arc's
- * two ends and a point its bulge reaches; a curve's two ends then its bend point, a double
- * curve's two (TradingView's Coordinates tab lists them in that order: its Help Center, Curve and
- * double curve drawing tools).
+ * two ends and a point its bulge reaches; a curve's two ends then the point it bends through, a
+ * double curve's two (TradingView's Coordinates tab lists them in that order: its Help Center,
+ * Curve and double curve drawing tools). The bend points lie on the curve, where its handles
+ * are (the user's screenshots of TradingView, 30 November 2026; D4b, protocol 21: D4a kept
+ * Bézier control points). The tools of any number of points (`hasAnyPoints`) keep at least two.
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -152,15 +210,25 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'schiff-pitchfork': 3,
   'modified-schiff-pitchfork': 3,
   'inside-pitchfork': 3,
+  brush: 2,
+  highlighter: 2,
   rectangle: 2,
   'rotated-rectangle': 3,
+  path: 2,
   circle: 2,
   ellipse: 3,
+  polyline: 2,
   triangle: 3,
   arc: 3,
   curve: 3,
   'double-curve': 4,
 };
+
+/** Whether a drawing of this tool may keep this many points. */
+export function pointsFit(tool: DrawingTool, count: number): boolean {
+  if (hasAnyPoints(tool)) return count >= TOOL_POINTS[tool] && count <= MAX_DRAWING_POINTS;
+  return count === TOOL_POINTS[tool];
+}
 
 /**
  * How many clicks place each tool, where that isn't its points: a curve's and a double curve's
@@ -220,6 +288,19 @@ export interface ToolOptions {
    * in its middle, with no alignment to choose ('centre', a circle's and an ellipse's).
    */
   textPlace: 'line' | 'box' | 'centre';
+  /**
+   * Its line is a color alone, with its opacity: no thickness or line style to choose (the
+   * Highlighter: "You can change the color and transparency": TradingView's blog, 11 December
+   * 2020; D4b, provisional §11).
+   */
+  colorOnly: boolean;
+  /**
+   * The floating toolbar's Background button, for one drawing of the tool: the shapes filled at
+   * first (TradingView's toolbar for a rectangle and an ellipse, its GIFs of November 2024), not
+   * the curves (the user's screenshots of TradingView's, 30 November 2026), nor a tool whose
+   * background starts off (D4b, provisional §11).
+   */
+  toolbarFill: boolean;
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -241,6 +322,8 @@ const NO_OPTIONS: ToolOptions = {
   middleLine: false,
   coordinates: true,
   textPlace: 'line',
+  colorOnly: false,
+  toolbarFill: false,
 };
 const TREND_OPTIONS: ToolOptions = {
   ...NO_OPTIONS,
@@ -272,7 +355,12 @@ const PITCHFORK_OPTIONS: ToolOptions = {
  * A filled shape's Style tab, Border and Background (TradingView's Help Center for each shape,
  * and its images of their dialogs, 2025 and 2026).
  */
-const SHAPE_OPTIONS: ToolOptions = { ...NO_OPTIONS, lineName: 'Border', fill: 'color' };
+const SHAPE_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  lineName: 'Border',
+  fill: 'color',
+  toolbarFill: true,
+};
 /** A curve's: Line with its ends, Extend, Background (Help Center, Curve and double curve). */
 const CURVE_OPTIONS: ToolOptions = { ...NO_OPTIONS, ends: true, extendMenu: true, fill: 'color' };
 
@@ -316,6 +404,14 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   arc: { ...SHAPE_OPTIONS, coordinates: false },
   curve: CURVE_OPTIONS,
   'double-curve': CURVE_OPTIONS,
+  // D4b. A Path's Line with its ends ("the arrow can mark the beginning as well as the end":
+  // TradingView's blog, 18 September 2020); no Coordinates for any number of points (ours).
+  path: { ...NO_OPTIONS, ends: true, coordinates: false },
+  // Border and Background; Style and Visibility only (Help Center, Polyline, and its images).
+  polyline: { ...SHAPE_OPTIONS, coordinates: false },
+  // Line with its ends, and Background; Style and Visibility only (its image, September 2025).
+  brush: { ...NO_OPTIONS, ends: true, fill: 'color', coordinates: false },
+  highlighter: { ...NO_OPTIONS, colorOnly: true, coordinates: false },
 };
 
 /** A drawing's anchor: a bar's time (UTC seconds) and a price, on its pane's scale. */
@@ -702,11 +798,37 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
     case 'double-curve':
       shapeLook(style, '#673AB7', false);
       break;
+    // D4b: TradingView's own defaults (Charting Library docs, each tool's overrides, read
+    // 2026-11-30), measured on its Help Center images where they show them.
+    case 'path':
+      // Blue at 2 px, an arrow at its end (rightEnd 1).
+      style.rightEnd = 'arrow';
+      break;
+    case 'polyline':
+      // #00BCD4, its background on at 20% (rgba(0, 188, 212, 0.2); its image: 17 to 23% over
+      // white).
+      shapeLook(style, '#00BCD4');
+      break;
+    case 'brush':
+      // #00BCD4 at 2 px, its background off; turned on, its color at 10% (its image of September
+      // 2025 measures 9 to 12% over white: the library's 20% at transparency 50).
+      shapeLook(style, '#00BCD4', false);
+      style.fill.color = '#00BCD41A';
+      break;
+    case 'highlighter':
+      // Red at 20%, 20 px wide (linecolor rgba(242, 54, 69, 0.2), width 20; its image of 2026:
+      // 0.199 over white, 40 device px at 2x).
+      style.color = '#F2364533';
+      style.width = HIGHLIGHTER_WIDTH;
+      break;
     default:
       break;
   }
   return style;
 }
+
+/** The Highlighter's stroke, in CSS px (TradingView's width 20; its image, measured 2026-11-30). */
+export const HIGHLIGHTER_WIDTH = 20;
 
 /** A fill's color with another color's hue, its own opacity kept. */
 function hueOf(color: string, fill: string): string {
@@ -725,8 +847,9 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   style.color = color;
   // A shape's background has a button of its own beside it (TradingView's floating toolbar for a
   // rectangle and an ellipse: a pencil, then a bucket; its GIFs of November 2024): the line
-  // color is its border's alone.
-  if (isShapeTool(drawing.tool)) return { ...drawing, style };
+  // color is its border's alone, a brush's its line's (the Highlighter's with the opacity the
+  // color editor keeps).
+  if (isGeometricTool(drawing.tool)) return { ...drawing, style };
   if (options.levels) for (const level of style.levels) level.color = color;
   if (options.regression) {
     style.regression.up.color = color;
@@ -926,6 +1049,12 @@ export interface Drawing {
    * changes (docs/SPEC.md §5.27, D3c3). Protocol 19.
    */
   modified: number | null;
+  /**
+   * A polyline closed into a shape, its last point joined to its first ("once the last point is
+   * connected with the first point of the figure, the shape will be completed": TradingView's
+   * Help Center, Polyline; docs/SPEC.md §5.27, D4b). Protocol 21; false for every other drawing.
+   */
+  closed: boolean;
 }
 
 /** A group of drawings, as each drawing in it names it: the same id and name on each. */
@@ -959,6 +1088,7 @@ export function newDrawing(
     name: '',
     groups: [],
     modified: null,
+    closed: false,
   };
 }
 
@@ -1144,7 +1274,7 @@ export function parseDrawing(value: unknown): Drawing | null {
   if (!isRecord(value)) return null;
   const { id, tool, points, pane } = value;
   if (typeof id !== 'string' || !ID.test(id) || !isDrawingTool(tool)) return null;
-  if (!Array.isArray(points) || points.length !== TOOL_POINTS[tool]) return null;
+  if (!Array.isArray(points) || !pointsFit(tool, points.length)) return null;
   const anchors: DrawingPoint[] = [];
   for (const point of points) {
     if (!isRecord(point)) return null;
@@ -1169,6 +1299,8 @@ export function parseDrawing(value: unknown): Drawing | null {
     name: typeof value.name === 'string' ? drawingName(value.name) : '',
     groups: parseGroups(value.groups),
     modified: parseModified(value.modified),
+    // Three corners at least make a closed shape.
+    closed: tool === 'polyline' && anchors.length >= 3 && bool(value.closed, false),
   };
 }
 
@@ -1250,20 +1382,60 @@ export function parseSymbolDrawings(value: unknown): SymbolDrawings | null {
 /** `data/drawings.json`: every symbol's drawings, in drawing order (the last on top). */
 export interface DrawingsFile {
   version: 1;
+  /**
+   * Its curves bend through the points they keep, where their handles are (D4b, protocol 21). A
+   * file without it is older: its curves keep Bézier control points (D4a), turned into their
+   * curve's points once as it's read (`curveThroughPoints`); an older app still reads it.
+   */
+  curvesThrough: true;
   symbols: Record<string, Drawing[]>;
+}
+
+/** The drawings file as the gateway writes it. */
+export function drawingsFileOf(symbols: Record<string, Drawing[]>): DrawingsFile {
+  return { version: 1, curvesThrough: true, symbols };
 }
 
 export function parseDrawingsFile(value: unknown): DrawingsFile | null {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.symbols)) return null;
   const entries = Object.entries(value.symbols);
   if (entries.length > MAX_DRAWING_SYMBOLS) return null;
+  const older = value.curvesThrough !== true;
   const symbols: Record<string, Drawing[]> = {};
   for (const [symbol, drawings] of entries) {
     const parsed = parseSymbolDrawings({ symbol, drawings });
     if (!parsed) return null;
-    if (parsed.drawings.length > 0) symbols[parsed.symbol] = parsed.drawings;
+    const kept = older ? parsed.drawings.map(curveThroughPoints) : parsed.drawings;
+    if (kept.length > 0) symbols[parsed.symbol] = kept;
   }
-  return { version: 1, symbols };
+  return drawingsFileOf(symbols);
+}
+
+/**
+ * A curve or double curve from a file of before D4b, whose bend points were a Bézier curve's
+ * control points, as it's kept now, bending through its points (`TOOL_POINTS`): a curve through
+ * its old curve's middle, (start + 2 × control + end) / 4, the same curve; a double curve through
+ * its old cubic's points a third and two thirds of the way, nearly the same. Worked out on times
+ * and prices, exact where the bars are evenly spaced on a linear price scale (D4a drew on the
+ * pane), close elsewhere. Every other drawing as it is.
+ */
+export function curveThroughPoints(drawing: Drawing): Drawing {
+  const [s, e, c1, c2] = drawing.points;
+  if (!s || !e || !c1) return drawing;
+  const at = (weights: readonly number[], points: readonly DrawingPoint[]): DrawingPoint => ({
+    time: points.reduce((sum, point, i) => sum + (weights[i] as number) * point.time, 0),
+    price: points.reduce((sum, point, i) => sum + (weights[i] as number) * point.price, 0),
+  });
+  if (drawing.tool === 'curve') {
+    return { ...drawing, points: [s, e, at([0.25, 0.5, 0.25], [s, c1, e])] };
+  }
+  if (drawing.tool === 'double-curve' && c2) {
+    // The cubic's weights at a third and two thirds: (1-t)³, 3(1-t)²t, 3(1-t)t², t³.
+    const third = at([8 / 27, 12 / 27, 6 / 27, 1 / 27], [s, c1, c2, e]);
+    const twoThirds = at([1 / 27, 6 / 27, 12 / 27, 8 / 27], [s, c1, c2, e]);
+    return { ...drawing, points: [s, e, third, twoThirds] };
+  }
+  return drawing;
 }
 
 /** A drawing as "Manage layout drawings" lists it: its tool, its own name, its last change. */

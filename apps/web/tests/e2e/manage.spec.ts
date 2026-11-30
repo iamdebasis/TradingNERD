@@ -636,10 +636,9 @@ test.describe('copy, paste and the keys (D3a)', () => {
   });
 });
 
-test('dragging ten selected among a hundred drawings, ten of them filled, keeps every task short', async ({
-  page,
-  market,
-}) => {
+test('dragging ten selected among a hundred drawings, ten of them filled, keeps every task short', {
+  tag: '@speed',
+}, async ({ page, market }) => {
   // As D2's: ninety trend lines, five channels and five pitchforks over one another; ten of them
   // selected, spread through the pile, moved together.
   await openChart(page);

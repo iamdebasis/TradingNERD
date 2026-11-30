@@ -97,6 +97,13 @@ const SCALE_MARGINS = { top: 0.1, bottom: 0.08 };
 const PANE_SEPARATOR_HOVER = 'rgba(178, 181, 189, 0.2)';
 /** The library's separator between panes, in CSS px. */
 const PANE_SEPARATOR = 1;
+/**
+ * A double-click this soon after a click finished a Path or Polyline was the one that finished it
+ * (its second click on its last point, or a click there and a double-click on it): it opens no
+ * settings. Ours: a second, longer than a double-click's two clicks usually take (provisional,
+ * docs/SPEC.md §11, item 246).
+ */
+const DOUBLE_CLICK_MS = 1_000;
 
 export interface ChartInstrument {
   pricePrecision: number;
@@ -305,6 +312,8 @@ export class ChartController {
   private readonly takenPresses = new WeakSet<PointerEvent>();
   /** The pointer whose press the drawings took, while it's down. */
   private drawingPointer: number | null = null;
+  /** When a release last finished a Path or Polyline by a click on its point (event time, ms). */
+  private placedByClickAt = Number.NEGATIVE_INFINITY;
   private drawingCursor: string | null = null;
   private bars: Bar[] = [];
   /** Some bar's body has a script's barcolor() color. */
@@ -1006,6 +1015,10 @@ export class ChartController {
       label: string | null;
       /** A shape's outlines and curves (D4a), and whether each closes. */
       paths: { points: Pt[]; closed: boolean }[];
+      /** Its ends' arrows: each tip, and the point it points away from (a path's, D4b). */
+      arrows: Pt[][];
+      /** Its axis marks have labels: a drawing of any number of points' have none (D4b). */
+      axisLabels: boolean;
     }[];
   } {
     const tops = this.paneTops();
@@ -1029,6 +1042,8 @@ export class ChartController {
             points: path.points.map(move),
             closed: path.closed,
           })),
+          arrows: shape.arrows.map((arrow) => arrow.map(move)),
+          axisLabels: shape.axisLabels,
         };
       }),
     );
@@ -1243,9 +1258,15 @@ export class ChartController {
 
   /**
    * A right-click on a drawing opens its menu (D3a), in place of the browser's; elsewhere the
-   * browser's own stays.
+   * browser's own stays. While drawing, it finishes a Path or Polyline being placed, or leaves a
+   * Brush or Highlighter, and opens no menu (D4b).
    */
   private drawingMenu(event: MouseEvent): void {
+    if (this.drawings.rightClick()) {
+      event.preventDefault();
+      this.drawingPointer = null;
+      return;
+    }
     const input = this.pointerInput(event);
     const id = input ? this.drawings.contextAt(input) : null;
     if (id === null) return;
@@ -1254,8 +1275,12 @@ export class ChartController {
     this.options.drawings?.onMenu?.(id, event.clientX, event.clientY);
   }
 
-  /** A double-click on a drawing opens its settings. */
+  /**
+   * A double-click on a drawing opens its settings, but not the one that finished a Path or
+   * Polyline: its clicks on the last point (D4b).
+   */
   private drawingOpen(event: MouseEvent): void {
+    if (event.timeStamp - this.placedByClickAt < DOUBLE_CLICK_MS) return;
     const input = this.pointerInput(event);
     const hit = input ? this.drawings.hitTest(input.pane, input.x, input.y) : null;
     if (hit) this.options.drawings?.onOpen?.(hit.id);
@@ -1265,11 +1290,13 @@ export class ChartController {
     if (this.drawingPointer !== event.pointerId) return;
     this.drawingPointer = null;
     if (cancelled) {
-      this.drawings.cancel();
+      this.drawings.pointerCancel();
       return;
     }
     const active = this.drawings.activePane();
-    this.drawings.pointerUp(this.pointerInput(event, active ?? undefined));
+    if (this.drawings.pointerUp(this.pointerInput(event, active ?? undefined))) {
+      this.placedByClickAt = event.timeStamp;
+    }
   }
 
   /** Tells the app of indicator panes resized by dragging a separator. */

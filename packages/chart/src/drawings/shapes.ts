@@ -1,31 +1,25 @@
-import type { DrawingStyle, ShapeTool } from '@tradingnerd/core';
+import type { DrawingStyle, GeometricTool } from '@tradingnerd/core';
 import type { Pt, Size } from './geometry';
 import type { FillArea, PartHandle, ShapeParts, ShapePath, TextFrame } from './parts';
 
 /**
- * TradingView's geometric shapes with a set number of points (docs/SPEC.md §5.27, D4a), worked
- * out in CSS px from the pane's top left, as TradingView draws them from its anchors on screen:
- * a rectangle, a rotated rectangle, a circle, an ellipse, a triangle, an arc, a curve and a
- * double curve. Pure, so each construction is tested on its own; `DrawingEngine` turns their
+ * TradingView's Geometric shapes group (docs/SPEC.md §5.27), worked out in CSS px from the pane's
+ * top left, as TradingView draws them from its anchors on screen: D4a's rectangle, rotated
+ * rectangle, circle, ellipse, triangle, arc, curve and double curve; D4b's Path, Polyline, Brush
+ * and Highlighter. Pure, so each construction is tested on its own; `DrawingEngine` turns their
  * points into pixels and back.
  *
  * Sources: TradingView's Help Center article for each shape (how it's drawn, its settings) and
- * its images of 2024 to 2026 (the handles, the fills, the shapes themselves); where those don't
- * show a construction, the third-party capture (lightweight-charts-drawing 0.11.1, MIT, which
- * says it follows TradingView 3.4.1), checked on TradingView's images where it could be: its arc
- * fits TradingView's own (Help Center 43000516989, image 1) within 0.47 px. Provisional where
- * marked (§11).
+ * its images of 2024 to 2026 (the handles, the fills, the shapes themselves); the user's
+ * screenshots of its curves (30 November 2026), measured; where those don't show a
+ * construction, the third-party capture (lightweight-charts-drawing 0.11.1, MIT, which says it
+ * follows TradingView 3.4.1), checked on TradingView's images where it could be: its arc fits
+ * TradingView's own (Help Center 43000516989, image 1) within 0.47 px. Provisional where marked
+ * (§11).
  */
 
 /** Beyond the pane's edges an extended edge runs this far, so its end never shows (as lines'). */
 export const SHAPE_EDGE = 4;
-
-/**
- * A curve's first bend, from its two clicks: its bend point off the middle of the line between
- * them by 15% of that line's length, a quarter turn from it on screen (the capture's "curve
- * controls"; provisional, §11). A double curve's two, a third and two thirds of the way along.
- */
-export const CURVE_BEND = 0.15;
 
 const sub = (a: Pt, b: Pt): Pt => ({ x: a.x - b.x, y: a.y - b.y });
 const add = (a: Pt, b: Pt): Pt => ({ x: a.x + b.x, y: a.y + b.y });
@@ -470,47 +464,128 @@ export function dragArc(points: readonly Pt[], handle: number, to: Pt): Pt[] | n
 
 // ---- the curves ----
 
-/** A curve's or double curve's bend points from its two ends: its first bend (CURVE_BEND). */
+/**
+ * A curve's bend point, or a double curve's two, from its two ends as placed: on the curve, off
+ * the line between its ends by a share of that line's length, a quarter turn from it on screen.
+ * A curve's middle 7.5% off (D4a's control point 15% off: the same curve); a double curve's a
+ * third and two thirds of the way along, 10% off (D4a's curve's own points there; provisional §11).
+ */
+export const CURVE_BEND = 0.075;
+export const DOUBLE_CURVE_BEND = 0.1;
+
+/** A curve's or double curve's bend points from its two ends (CURVE_BEND, DOUBLE_CURVE_BEND). */
 export function curveBends(start: Pt, end: Pt, count: 1 | 2): Pt[] {
   const d = sub(end, start);
-  const off = { x: -d.y * CURVE_BEND, y: d.x * CURVE_BEND };
-  if (count === 1) return [add(mid(start, end), off)];
-  return [add(add(start, scale(d, 1 / 3)), off), add(add(start, scale(d, 2 / 3)), off)];
+  const off = (k: number): Pt => ({ x: -d.y * k, y: d.x * k });
+  if (count === 1) return [add(mid(start, end), off(CURVE_BEND))];
+  return [
+    add(add(start, scale(d, 1 / 3)), off(DOUBLE_CURVE_BEND)),
+    add(add(start, scale(d, 2 / 3)), off(DOUBLE_CURVE_BEND)),
+  ];
 }
 
-/** How far past its ends a curve runs when it extends, in its own steps (the capture's). */
-const CURVE_RUN = { curve: 4, 'double-curve': 3 } as const;
+/**
+ * A curve's Bézier control point, from its ends and the point it bends through at its middle.
+ * TradingView's curve is one quadratic curve through its bend handle at t = 0.5: fitted to the
+ * user's screenshot of it (30 November 2026) within 1.09 px over 3,089 pixels; one step either
+ * side (t = 0.49, 0.51) is 2.5 px off.
+ */
+export function curveControl(start: Pt, end: Pt, through: Pt): Pt {
+  return sub(scale(through, 2), scale(add(start, end), 0.5));
+}
 
-/** A point of a curve (start, end, bend) or a double curve (start, end, bend, bend) at `t`. */
-export function curveAt(points: readonly Pt[], t: number): Pt {
-  const [s, e, c1, c2] = points as [Pt, Pt, Pt, Pt | undefined];
+/** A cubic Bézier piece: its start, two controls and end. */
+type Cubic = [Pt, Pt, Pt, Pt];
+
+/**
+ * A double curve's three pieces through its four points, in order along it: its start, its
+ * first bend, its second, its end. TradingView's double curve passes through all four of its
+ * handles; each bend's controls lie a quarter of (next − previous) either side of it, an end's a
+ * quarter of the way to the next bend's near control (in slopes: ¾ of next − previous at a bend,
+ * half the natural end slope). Fitted to the user's screenshot of it (30 November 2026) within
+ * 1.12 px over 4,736 pixels, where no single cubic Bézier comes closer than 3.73 px. From that
+ * one, nearly symmetric curve: provisional (§11).
+ */
+export function doubleCurvePieces(
+  start: Pt,
+  end: Pt,
+  first: Pt,
+  second: Pt,
+): [Cubic, Cubic, Cubic] {
+  const quarter = (a: Pt, b: Pt) => scale(sub(b, a), 0.25);
+  const firstIn = sub(first, quarter(start, second));
+  const firstOut = add(first, quarter(start, second));
+  const secondIn = sub(second, quarter(first, end));
+  const secondOut = add(second, quarter(first, end));
+  const startOut = add(start, quarter(start, firstIn));
+  const endIn = add(end, quarter(end, secondOut));
+  return [
+    [start, startOut, firstIn, first],
+    [first, firstOut, secondIn, second],
+    [second, secondOut, endIn, end],
+  ];
+}
+
+function cubicAt([p0, c0, c1, p1]: Cubic, t: number): Pt {
   const r = 1 - t;
-  if (!c2) {
-    return {
-      x: r * r * s.x + 2 * r * t * c1.x + t * t * e.x,
-      y: r * r * s.y + 2 * r * t * c1.y + t * t * e.y,
-    };
-  }
+  const a = r * r * r;
+  const b = 3 * r * r * t;
+  const c = 3 * r * t * t;
+  const d = t * t * t;
   return {
-    x: r * r * r * s.x + 3 * r * r * t * c1.x + 3 * r * t * t * c2.x + t * t * t * e.x,
-    y: r * r * r * s.y + 3 * r * r * t * c1.y + 3 * r * t * t * c2.y + t * t * t * e.y,
+    x: a * p0.x + b * c0.x + c * c1.x + d * p1.x,
+    y: a * p0.y + b * c0.y + c * c1.y + d * p1.y,
   };
 }
 
-function curveRun(points: readonly Pt[], from: number, to: number): Pt[] {
-  const steps = Math.max(2, Math.ceil(64 * (to - from)));
+/** A point of a curve (start, end, the point it bends through) at `t`, 0 at its start. */
+export function curveAt(points: readonly Pt[], t: number): Pt {
+  const [s, e, through] = points as [Pt, Pt, Pt];
+  const c = curveControl(s, e, through);
+  const r = 1 - t;
+  return {
+    x: r * r * s.x + 2 * r * t * c.x + t * t * e.x,
+    y: r * r * s.y + 2 * r * t * c.y + t * t * e.y,
+  };
+}
+
+/** How far past its ends a curve runs when it extends: in a curve's steps, a double curve's end pieces' (the capture's). */
+const CURVE_RUN = { curve: 4, 'double-curve': 3 } as const;
+
+function sampled(at: (t: number) => Pt, from: number, to: number, perUnit: number): Pt[] {
+  const steps = Math.max(2, Math.ceil(perUnit * (to - from)));
   const out: Pt[] = [];
-  for (let i = 0; i <= steps; i++) out.push(curveAt(points, from + ((to - from) * i) / steps));
+  for (let i = 0; i <= steps; i++) out.push(at(from + ((to - from) * i) / steps));
   return out;
 }
 
 /**
- * A curve (its two ends and a bend point between: a quadratic Bézier) or a double curve (two
- * bend points: a cubic one), "useful for rounded tops or bottoms and parabolic trends"
- * (TradingView's Help Center). It runs on past an end it extends to ("Extend: left, right, or
- * both"), its ends arrows where set; its background, when on, between it and the line joining its
- * ends. Handles at its ends and its bend points, each moving its own; while it's selected, thin
- * lines from its ends to its bend points (the capture's, provisional §11).
+ * A curve's or double curve's points on screen, start to end, run on past an end it extends to:
+ * `from` below 0 before its start, `to` above 1 after its end (a double curve's end pieces run on).
+ */
+export function curvePoints(
+  tool: 'curve' | 'double-curve',
+  points: readonly Pt[],
+  from = 0,
+  to = 1,
+): Pt[] {
+  if (tool === 'curve') return sampled((t) => curveAt(points, t), from, to, 64);
+  const [s, e, a, b] = points as [Pt, Pt, Pt, Pt];
+  const [one, two, three] = doubleCurvePieces(s, e, a, b);
+  return [
+    ...sampled((t) => cubicAt(one, t), from, 1, 48),
+    ...sampled((t) => cubicAt(two, t), 0, 1, 48).slice(1),
+    ...sampled((t) => cubicAt(three, t), 0, to, 48).slice(1),
+  ];
+}
+
+/**
+ * A curve (its two ends and the point it bends through) or a double curve (two such points),
+ * "useful for rounded tops or bottoms and parabolic trends" (TradingView's Help Center). It runs
+ * on past an end it extends to ("Extend: left, right, or both"), its ends arrows where set; its
+ * background, when on, between it and the line joining its ends. Its handles sit on it, at its
+ * ends and the points it bends through, each moving its own, with no guide lines (the user's
+ * screenshots of TradingView's, 30 November 2026).
  */
 export function curveShape(
   tool: 'curve' | 'double-curve',
@@ -518,27 +593,161 @@ export function curveShape(
   style: DrawingStyle,
 ): ShapeParts {
   const parts = emptyParts();
-  const own = curveRun(points, 0, 1);
+  const own = curvePoints(tool, points);
   const run = CURVE_RUN[tool];
   const from = style.extendLeft ? -run : 0;
   const to = style.extendRight ? 1 + run : 1;
-  const drawn = from === 0 && to === 1 ? own : curveRun(points, from, to);
+  const drawn = from === 0 && to === 1 ? own : curvePoints(tool, points, from, to);
   const path: ShapePath = { points: drawn, closed: false };
   parts.paths = [path];
   parts.fills = fillOf(own, style);
   // A curve's background doesn't take a click: only its line does (the capture's; §11).
   parts.fillsTakeClicks = false;
   parts.handles = points.map((point, i) => round(point, i));
-  const [s, e, c1, c2] = points as [Pt, Pt, Pt, Pt | undefined];
-  parts.guides = [
-    [s, c1],
-    [e, c2 ?? c1],
-  ];
+  const [s, e] = points as [Pt, Pt];
   parts.arrows = [];
   const first = own[1];
   const last = own[own.length - 2];
   if (style.leftEnd === 'arrow' && !style.extendLeft && first) parts.arrows.push([s, first]);
   if (style.rightEnd === 'arrow' && !style.extendRight && last) parts.arrows.push([e, last]);
+  return parts;
+}
+
+// ---- the Path and Polyline (D4b) ----
+
+/**
+ * A Path: straight segments through its points, "a chain of segments that ends with an arrow"
+ * (TradingView's blog, 18 September 2020), an arrow at an end set to one ("the arrow can mark the
+ * beginning as well as the end"). A handle on each point, each moving its own; no background.
+ */
+export function pathShape(points: readonly Pt[], style: DrawingStyle): ShapeParts {
+  const parts = emptyParts();
+  parts.paths = [{ points: [...points], closed: false }];
+  parts.fillsTakeClicks = false;
+  parts.handles = points.map((point, i) => round(point, i));
+  parts.arrows = endArrows(points, style);
+  return parts;
+}
+
+/**
+ * A Polyline: straight segments through its points, closed into a shape when its last point was
+ * put on its first ("the shape will be completed"), its background then filled; open otherwise,
+ * with no background ("the shape will remain open": TradingView's Help Center, Polyline). A
+ * handle on each corner (its images, September 2025), each moving its own.
+ */
+export function polylineShape(
+  points: readonly Pt[],
+  style: DrawingStyle,
+  closed: boolean,
+): ShapeParts {
+  const parts = emptyParts();
+  const shut = closed && points.length >= 3;
+  parts.paths = [{ points: [...points], closed: shut }];
+  parts.fills = shut ? fillOf([...points], style) : [];
+  parts.handles = points.map((point, i) => round(point, i));
+  return parts;
+}
+
+/** Arrows at a line's ends set to one: each tip, and the point before it along the line. */
+function endArrows(points: readonly Pt[], style: DrawingStyle): [Pt, Pt][] {
+  const arrows: [Pt, Pt][] = [];
+  const [first, second] = points;
+  const last = points[points.length - 1];
+  const beforeLast = points[points.length - 2];
+  if (style.leftEnd === 'arrow' && first && second) arrows.push([first, second]);
+  if (style.rightEnd === 'arrow' && last && beforeLast) arrows.push([last, beforeLast]);
+  return arrows;
+}
+
+// ---- the Brush and Highlighter (D4b) ----
+
+/**
+ * How much a stroke is smoothed: TradingView's `smooth` for both, 5 (Charting Library docs,
+ * BrushLineToolOverrides, HighlighterLineToolOverrides), which they don't describe. Ours is the
+ * third-party capture's reading of it: each step of the pointer's path cut into pieces about 5 px
+ * long (at most 5), then each point the mean of the 10 around it (provisional, §11).
+ */
+export const STROKE_SMOOTH = 5;
+
+/**
+ * A stroke's points smoothed as drawn (STROKE_SMOOTH): its ends where they were. Each point the
+ * mean of the n before it (itself among them) and the n after it (itself again), the first and
+ * last points standing in for those past the ends; worked out with running sums, so a
+ * thousand-point stroke costs a few thousand steps whatever n is.
+ */
+export function smoothStroke(points: readonly Pt[], smooth = STROKE_SMOOTH): Pt[] {
+  if (points.length < 3) return [...points];
+  const n = Math.max(1, Math.round(smooth));
+  const dense: Pt[] = [points[0] as Pt];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1] as Pt;
+    const b = points[i] as Pt;
+    const pieces = Math.min(5, Math.floor(length(sub(b, a)) / n));
+    for (let k = 1; k < pieces; k++) dense.push(add(a, scale(sub(b, a), k / pieces)));
+    dense.push(b);
+  }
+  const count = dense.length;
+  const last = count - 1;
+  // sumX[j]: the x of the points before j, added up (and y's).
+  const sumX = new Float64Array(count + 1);
+  const sumY = new Float64Array(count + 1);
+  for (let j = 0; j < count; j++) {
+    const point = dense[j] as Pt;
+    sumX[j + 1] = (sumX[j] as number) + point.x;
+    sumY[j + 1] = (sumY[j] as number) + point.y;
+  }
+  const first = dense[0] as Pt;
+  const end = dense[last] as Pt;
+  const out: Pt[] = new Array(count);
+  for (let i = 0; i < count; i++) {
+    // The n points from i − n + 1 to i, the first standing in for any before it…
+    const from = Math.max(0, i - n + 1);
+    const early = n - (i - from + 1);
+    // …and the n from i to i + n − 1, the last standing in for any after it.
+    const to = Math.min(last, i + n - 1);
+    const late = n - (to - i + 1);
+    const x =
+      (sumX[i + 1] as number) -
+      (sumX[from] as number) +
+      early * first.x +
+      (sumX[to + 1] as number) -
+      (sumX[i] as number) +
+      late * end.x;
+    const y =
+      (sumY[i + 1] as number) -
+      (sumY[from] as number) +
+      early * first.y +
+      (sumY[to + 1] as number) -
+      (sumY[i] as number) +
+      late * end.y;
+    out[i] = { x: x / (2 * n), y: y / (2 * n) };
+  }
+  out[0] = first;
+  out[last] = end;
+  return out;
+}
+
+/**
+ * A Brush or Highlighter stroke: its points smoothed, drawn as one line with round joins and
+ * ends, so a highlighter's color is never darker where it crosses itself (its image, 2026). A
+ * brush's background, when on, fills it to the line joining its ends (its image, September 2025);
+ * its ends' arrows where set. Its handles at its two ends (the capture's; TradingView's image shows
+ * one, a loop's ends together), each moving it whole, as its line does (ours, provisional §11).
+ */
+export function strokeShape(
+  tool: 'brush' | 'highlighter',
+  points: readonly Pt[],
+  style: DrawingStyle,
+): ShapeParts {
+  const parts = emptyParts();
+  const line = smoothStroke(points);
+  parts.paths = [{ points: line, closed: false }];
+  parts.fills = tool === 'brush' ? fillOf(line, style) : [];
+  parts.fillsTakeClicks = false;
+  const first = points[0];
+  const last = points[points.length - 1];
+  parts.handles = first && last ? [round(first, 0), round(last, points.length - 1)] : [];
+  parts.arrows = tool === 'brush' ? endArrows(line, style) : [];
   return parts;
 }
 
@@ -554,12 +763,13 @@ function lineOnly(points: readonly Pt[]): ShapeParts {
   return parts;
 }
 
-/** A shape on its pane: its parts from its points on screen. */
+/** A shape on its pane: its parts from its points on screen (a polyline's `closed`, D4b). */
 export function shapeParts(
-  tool: ShapeTool,
+  tool: GeometricTool,
   points: readonly Pt[],
   style: DrawingStyle,
   size: Size,
+  closed = false,
 ): ShapeParts {
   switch (tool) {
     case 'rectangle':
@@ -577,16 +787,24 @@ export function shapeParts(
     case 'curve':
     case 'double-curve':
       return curveShape(tool, points, style);
+    case 'path':
+      return pathShape(points, style);
+    case 'polyline':
+      return polylineShape(points, style, closed);
+    case 'brush':
+    case 'highlighter':
+      return strokeShape(tool, points, style);
   }
 }
 
 /**
  * A shape's handle dragged to `to`, by its tool's rule: its points as they are then; undefined
- * for a handle that moves only its own point (a triangle's, a curve's), null when it can't be
- * worked out (its points in one place).
+ * for a handle that moves only its own point (a triangle's, a curve's, a path's, a polyline's),
+ * null when it can't be worked out (its points in one place). A stroke's ends aren't dragged on
+ * their own: they move it whole, as its line does (DrawingEngine).
  */
 export function dragShapeHandle(
-  tool: ShapeTool,
+  tool: GeometricTool,
   points: readonly Pt[],
   handle: number,
   to: Pt,

@@ -778,7 +778,9 @@ test.describe('the toolbar', () => {
   });
 });
 
-test('dragging a drawing among a hundred keeps every task short', async ({ page, market }) => {
+test('dragging a drawing among a hundred keeps every task short', {
+  tag: '@speed',
+}, async ({ page, market }) => {
   await openChart(page);
   const { left, right, low, high } = await spots(page);
   const many: Drawing[] = [];

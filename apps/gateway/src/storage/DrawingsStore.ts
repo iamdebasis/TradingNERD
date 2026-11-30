@@ -3,6 +3,7 @@ import {
   type Drawing,
   type DrawingsFile,
   type DrawingsRemoved,
+  drawingsFileOf,
   drawingsKey,
   type LayoutDrawings,
   layoutDrawingOf,
@@ -118,7 +119,7 @@ export class DrawingsStore {
       const symbols = { ...state.symbols };
       if (kept.length > 0) symbols[removal.symbol] = kept;
       else delete symbols[removal.symbol];
-      const next: DrawingsFile = { version: 1, symbols };
+      const next = drawingsFileOf(symbols);
       await this.file.write(next);
       this.state = Promise.resolve(next);
       return { symbol: removal.symbol, removed };
@@ -137,7 +138,7 @@ export class DrawingsStore {
       if (kept.length > 0) symbols[symbol] = kept;
     }
     if (removed === 0) return { removed };
-    const next: DrawingsFile = { version: 1, symbols };
+    const next = drawingsFileOf(symbols);
     await this.file.write(next);
     this.state = Promise.resolve(next);
     return { removed };
@@ -152,7 +153,7 @@ export class DrawingsStore {
     if (Object.keys(symbols).length > MAX_DRAWING_SYMBOLS) {
       throw new MarketError('bad_request', 'Too many symbols with drawings');
     }
-    const next: DrawingsFile = { version: 1, symbols };
+    const next = drawingsFileOf(symbols);
     await this.file.write(next);
     // Kept once written, as the watchlists are: a save that couldn't be written leaves the
     // drawings as stored. The next save waits for this one (`saves`), so it builds on it.
@@ -164,7 +165,7 @@ export class DrawingsStore {
     if (this.state) return this.state;
     const loading = this.file
       .read()
-      .then((stored): DrawingsFile => stored ?? { version: 1, symbols: {} })
+      .then((stored): DrawingsFile => stored ?? drawingsFileOf({}))
       .catch((error: unknown) => {
         // Not kept: the next call reads the file again.
         this.state = null;

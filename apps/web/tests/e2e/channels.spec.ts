@@ -643,10 +643,9 @@ test.describe('channels and pitchforks (D2)', () => {
   });
 });
 
-test('dragging a channel among a hundred drawings, ten of them filled, keeps every task short', async ({
-  page,
-  market,
-}) => {
+test('dragging a channel among a hundred drawings, ten of them filled, keeps every task short', {
+  tag: '@speed',
+}, async ({ page, market }) => {
   // Ninety trend lines, five channels and five pitchforks, all over one another. (A hundred
   // channels and pitchforks, all filled, repaint in about 110 ms in the cloud's software canvas,
   // measured 2026-11-26: docs/SPEC.md §9.)

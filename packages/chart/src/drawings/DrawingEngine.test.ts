@@ -5,6 +5,7 @@ import {
   type DrawingStyle,
   type DrawingTool,
   defaultDrawingStyle,
+  MAX_DRAWING_POINTS,
   newDrawing,
   type Resolution,
 } from '@tradingnerd/core';
@@ -38,11 +39,13 @@ class FakeHost implements DrawingHost {
     { key: null, height: 500 },
     { key: 'rsi', height: 200 },
   ];
+  /** The chart scrolled this many px to the right (a test's pan). */
+  shift = 0;
   logicalToX(logical: number) {
-    return 10 * logical + 5;
+    return 10 * logical + 5 + this.shift;
   }
   xToLogical(x: number) {
-    return (x - 5) / 10;
+    return (x - 5 - this.shift) / 10;
   }
   priceToY(pane: number, price: number) {
     return pane === 0 ? 500 - price : 200 - 2 * price;
@@ -1119,20 +1122,21 @@ describe('the geometric shapes (D4a)', () => {
     // It shows whole while its second end follows the pointer.
     expect(engine.shapes(0).at(-1)?.drawing.points).toHaveLength(3);
     click(305, 300);
-    // 15% of its 200 px off its middle, a quarter turn round: 30 px down.
+    // On the curve, 7.5% of its 200 px off its middle, a quarter turn round: 15 px down (D4b).
     expect(lastEdit()[0]?.points).toEqual([
       { time: at(10), price: 200 },
       { time: at(30), price: 200 },
-      { time: at(20), price: 170 },
+      { time: at(20), price: 185 },
     ]);
     engine.setSettings({ tool: 'double-curve' });
     click(105, 300);
     click(405, 300);
+    // A third and two thirds of the way along, 10% of its 300 px off: 30 px down.
     expect(lastEdit()[1]?.points).toEqual([
       { time: at(10), price: 200 },
       { time: at(40), price: 200 },
-      { time: at(20), price: 155 },
-      { time: at(30), price: 155 },
+      { time: at(20), price: 170 },
+      { time: at(30), price: 170 },
     ]);
   });
 
@@ -1258,5 +1262,300 @@ describe('the geometric shapes (D4a)', () => {
     // Round the top of the ring, its centre and edge point outside the box.
     drag([290, 190], [320, 210], { mod: true });
     expect(engine.selection()).toEqual(['ring']);
+  });
+});
+
+describe('the Path, Polyline, Brush and Highlighter (D4b)', () => {
+  it('places a path click by click, its next point following the pointer, finished by a double-click', () => {
+    engine.setSettings({ tool: 'path' });
+    click(105, 300);
+    click(205, 250);
+    engine.pointerMove(input(305, 300), false);
+    expect(engine.debug().placing?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(20), price: 250 },
+      { time: at(30), price: 200 },
+    ]);
+    // A double-click: its first click places the point, its second, on it, finishes the path.
+    click(305, 300);
+    expect(edits).toHaveLength(0);
+    engine.pointerDown(input(306, 301));
+    expect(engine.pointerUp(input(306, 301))).toBe(true);
+    const [path] = lastEdit();
+    expect(path).toMatchObject({ tool: 'path', closed: false });
+    expect(path?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(20), price: 250 },
+      { time: at(30), price: 200 },
+    ]);
+    expect(engine.selection()).toEqual(['n1']);
+    expect(toolDone).toBe(1);
+  });
+
+  it('finishes a path or polyline on Escape and on a right-click, the point at the pointer left out', () => {
+    engine.setSettings({ tool: 'path' });
+    click(105, 300);
+    click(205, 250);
+    engine.pointerMove(input(305, 300), false);
+    expect(engine.cancel()).toBe(true);
+    expect(lastEdit()[0]?.points).toHaveLength(2);
+    expect(toolDone).toBe(1);
+    engine.setSettings({ tool: 'polyline' });
+    click(105, 300);
+    click(205, 250);
+    click(305, 300);
+    engine.pointerMove(input(405, 250), false);
+    expect(engine.rightClick()).toBe(true);
+    expect(engine.debug().placing).toBeNull();
+    expect(lastEdit()[1]).toMatchObject({ tool: 'polyline', closed: false });
+    expect(lastEdit()[1]?.points).toHaveLength(3);
+    expect(toolDone).toBe(2);
+  });
+
+  it('closes a polyline with a click on its first point once it has three, and fills it', () => {
+    engine.setSettings({ tool: 'polyline' });
+    click(105, 300);
+    click(205, 300);
+    click(205, 200);
+    engine.pointerDown(input(108, 304));
+    expect(engine.debug().placing?.closed).toBe(true);
+    expect(engine.pointerUp(input(108, 304))).toBe(true);
+    const [shape] = lastEdit();
+    expect(shape).toMatchObject({ tool: 'polyline', closed: true });
+    expect(shape?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(20), price: 200 },
+      { time: at(20), price: 300 },
+    ]);
+    const [placed] = engine.shapes(0);
+    expect(placed?.paths[0]?.closed).toBe(true);
+    expect(placed?.fills).toHaveLength(1);
+    // Its inside takes a press, as a shape's does.
+    expect(engine.hitTest(0, 180, 270)).toEqual({ id: 'n1', handle: null });
+  });
+
+  it('places a point on a polyline’s first with only two placed, and leaves it open', () => {
+    engine.setSettings({ tool: 'polyline' });
+    click(105, 300);
+    click(205, 300);
+    click(105, 300);
+    expect(engine.debug().placing?.index).toBe(3);
+    engine.cancel();
+    expect(lastEdit()[0]).toMatchObject({ closed: false });
+    expect(lastEdit()[0]?.points).toHaveLength(3);
+    // Open, its inside takes no press and it has no background.
+    expect(engine.shapes(0)[0]?.fills).toEqual([]);
+  });
+
+  it('leaves out a point repeating the one before it, and makes nothing of one place', () => {
+    // The strong magnet takes both presses on bar 10 to its high, 120.
+    engine.setSettings({ tool: 'path', magnetOn: true, magnet: 'strong' });
+    click(105, 381);
+    click(105, 360);
+    click(305, 300);
+    engine.cancel();
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 120 },
+      { time: at(30), price: 140 },
+    ]);
+    // A double-click where it starts: nothing.
+    engine.setSettings({ tool: 'path', magnetOn: false });
+    click(105, 300);
+    click(105, 300);
+    expect(engine.debug().placing).toBeNull();
+    expect(edits).toHaveLength(1);
+  });
+
+  it('finishes a path the click its magnet moved, pressed again where it was clicked', () => {
+    engine.setSettings({ tool: 'path', magnetOn: true, magnet: 'strong' });
+    click(105, 300);
+    // Bar 20's nearest price to y = 250 is its high, 130, at y = 370: 120 px from the press.
+    click(205, 250);
+    click(205, 250);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 120 },
+      { time: at(20), price: 130 },
+    ]);
+  });
+
+  it('has no 45° rule for a path’s points with Shift', () => {
+    engine.setSettings({ tool: 'path' });
+    click(105, 300);
+    engine.pointerMove(input(203, 281, { shift: true }), false);
+    expect(engine.debug().placing?.points[1]).toEqual({ time: at(20), price: 219 });
+  });
+
+  it('keeps a path’s points when the browser takes the press away', () => {
+    engine.setSettings({ tool: 'path' });
+    click(105, 300);
+    engine.pointerDown(input(205, 250));
+    engine.pointerCancel();
+    expect(engine.debug().placing?.index).toBe(1);
+    click(205, 250);
+    expect(engine.debug().placing?.index).toBe(2);
+  });
+
+  it('stops a path at the most points a drawing keeps', () => {
+    engine.setSettings({ tool: 'path' });
+    for (let i = 0; i < MAX_DRAWING_POINTS; i++) click(5 + 20 * (i % 40), 100 + 30 * (i % 2));
+    expect(engine.debug().placing).toBeNull();
+    expect(lastEdit()[0]?.points.length).toBeLessThanOrEqual(MAX_DRAWING_POINTS);
+  });
+
+  it('draws a brush stroke as the pointer goes, between bars, with no magnet, and keeps the tool', () => {
+    engine.setSettings({ tool: 'brush', magnetOn: true, magnet: 'strong' });
+    engine.pointerDown(input(100, 300));
+    // A point each time the pointer is 3 px from the last.
+    engine.pointerMove(input(101, 300), true);
+    engine.pointerMove(input(103, 300), true);
+    engine.pointerMove(input(110, 305), true);
+    engine.pointerMove(input(111, 305), true);
+    // It shows as it's drawn, with no handles yet.
+    const drawn = engine.shapes(0).at(-1);
+    expect(drawn?.drawing.tool).toBe('brush');
+    expect(drawn?.handles).toEqual([]);
+    engine.pointerUp(input(120, 310));
+    const [stroke] = lastEdit();
+    expect(stroke?.tool).toBe('brush');
+    expect(stroke?.points).toEqual([
+      { time: at(9.5), price: 200 },
+      { time: at(9.8), price: 200 },
+      { time: at(10.5), price: 195 },
+      { time: at(11.5), price: 190 },
+    ]);
+    expect(engine.selection()).toEqual(['n1']);
+    expect(toolDone).toBe(0);
+    // The tool is still chosen: the next stroke.
+    drag([300, 200], [400, 250]);
+    expect(lastEdit()).toHaveLength(2);
+    expect(lastEdit()[1]?.tool).toBe('brush');
+  });
+
+  it('makes nothing of a press with a brush that doesn’t move', () => {
+    engine.setSettings({ tool: 'highlighter' });
+    click(100, 300);
+    expect(edits).toHaveLength(0);
+    expect(toolDone).toBe(0);
+  });
+
+  it('thins a long stroke to the most points a drawing keeps, its ends kept', () => {
+    engine.setSettings({ tool: 'highlighter' });
+    engine.pointerDown(input(0, 250));
+    let x = 0;
+    let way = 3;
+    for (let i = 0; i < 4_000; i++) {
+      if (x + way > 800 || x + way < 0) way = -way;
+      x += way;
+      engine.pointerMove(input(x, 250 + (i % 7)), true);
+    }
+    engine.pointerUp(input(x, 250));
+    const points = lastEdit()[0]?.points ?? [];
+    expect(points.length).toBeLessThanOrEqual(MAX_DRAWING_POINTS);
+    expect(points.length).toBeGreaterThan(MAX_DRAWING_POINTS / 4);
+    expect(points[0]).toEqual({ time: at(-0.5), price: 250 });
+  });
+
+  it('leaves a brush on a right-click, a stroke its press began let go', () => {
+    engine.setSettings({ tool: 'brush' });
+    expect(engine.rightClick()).toBe(true);
+    expect(toolDone).toBe(1);
+    // A Mac's Ctrl + click: the press comes first.
+    engine.setSettings({ tool: 'highlighter' });
+    engine.pointerDown(input(100, 300, { mod: true }));
+    expect(engine.rightClick()).toBe(true);
+    expect(engine.debug().placing).toBeNull();
+    expect(edits).toHaveLength(0);
+    expect(toolDone).toBe(2);
+    // Any other tool's right-click is the chart's.
+    engine.setSettings({ tool: 'trend-line' });
+    expect(engine.rightClick()).toBe(false);
+  });
+
+  it('moves a stroke whole by either end, as by its line', () => {
+    engine.setDrawings([
+      given('s', 'brush', [
+        [10, 200],
+        [12, 210],
+        [14, 200],
+      ]),
+    ]);
+    engine.select(['s']);
+    expect(engine.hitTest(0, 145, 300)).toEqual({ id: 's', handle: 2 });
+    drag([145, 300], [195, 280]);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(15), price: 220 },
+      { time: at(17), price: 230 },
+      { time: at(19), price: 220 },
+    ]);
+  });
+
+  it('marks only the band its points span on the axes, for any number of points', () => {
+    engine.setDrawings([
+      given('p', 'polyline', [
+        [10, 200],
+        [20, 250],
+        [30, 220],
+      ]),
+      given('t', 'trend-line', [
+        [10, 200],
+        [20, 250],
+      ]),
+    ]);
+    const [polyline, line] = engine.shapes(0);
+    expect(polyline?.axisLabels).toBe(false);
+    expect(polyline?.axis).toHaveLength(3);
+    expect(line?.axisLabels).toBe(true);
+  });
+
+  it('shows a path’s arrow at its end, and takes a press on its line only', () => {
+    engine.setDrawings([
+      given('p', 'path', [
+        [10, 200],
+        [20, 250],
+        [30, 200],
+      ]),
+    ]);
+    const [path] = engine.shapes(0);
+    expect(path?.arrows).toEqual([
+      [
+        { x: 305, y: 300 },
+        { x: 205, y: 250 },
+      ],
+    ]);
+    expect(engine.hitTest(0, 255, 275)).toEqual({ id: 'p', handle: null });
+    expect(engine.hitTest(0, 205, 290)).toBeNull();
+  });
+
+  it('keeps each drawing’s shape while it and the view stay, working out only the one placed', () => {
+    engine.setDrawings([
+      given('line', 'trend-line', [
+        [10, 200],
+        [20, 250],
+      ]),
+      given('stroke', 'brush', [
+        [30, 200],
+        [31, 210],
+        [32, 205],
+      ]),
+    ]);
+    const [line, stroke] = engine.shapes(0);
+    engine.setSettings({ tool: 'path' });
+    click(105, 300);
+    engine.pointerMove(input(205, 250), false);
+    const placing = engine.shapes(0);
+    // The same shapes, and the path being placed after them.
+    expect(placing[0]).toBe(line);
+    expect(placing[1]).toBe(stroke);
+    expect(placing).toHaveLength(3);
+    engine.pointerMove(input(305, 250), false);
+    expect(engine.shapes(0)[1]).toBe(stroke);
+    // A pan: worked out again, where they are now.
+    host.shift = 20;
+    const panned = engine.shapes(0);
+    expect(panned[0]).not.toBe(line);
+    expect(panned[0]?.points[0]).toEqual({ x: 125, y: 300 });
+    // New bars: again.
+    engine.barsChanged();
+    expect(engine.shapes(0)[1]).not.toBe(panned[1]);
   });
 });

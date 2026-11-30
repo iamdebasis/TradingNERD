@@ -693,7 +693,7 @@ describe('templates, last styles and favorites (D3b)', () => {
     ]);
     // What isn't a tool, and a tool twice, aren't kept.
     expect(
-      sanitizeToolbar({ favorites: ['ray', 'brush', 'ray', 7, 'pitchfork'] }).favorites,
+      sanitizeToolbar({ favorites: ['ray', 'not-a-tool', 'ray', 7, 'pitchfork'] }).favorites,
     ).toEqual(['ray', 'pitchfork']);
     expect(sanitizeToolbar({ favorites: 'ray' }).favorites).toEqual([]);
   });
@@ -968,6 +968,16 @@ describe('the left toolbar’s state', () => {
     // A line tool kept as a shape's choice, or a shape as a line's, isn't taken.
     expect(sanitizeToolbar({ shapeTool: 'ray' }).shapeTool).toBe('rectangle');
     expect(sanitizeToolbar({ lineTool: 'circle' }).lineTool).toBe('trend-line');
+  });
+
+  it('keeps a brush or a path as the geometric shapes’ choice too (D4b)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    store.setTool('highlighter');
+    expect(new DrawingStore(new FakeGateway()).get().prefs.shapeTool).toBe('highlighter');
+    store.setTool('polyline');
+    expect(new DrawingStore(new FakeGateway()).get().prefs.shapeTool).toBe('polyline');
+    expect(sanitizeToolbar({ shapeTool: 'brush' }).shapeTool).toBe('brush');
+    expect(sanitizeToolbar({ shapeTool: 'path' }).shapeTool).toBe('path');
   });
 
   it('puts the tool down when a cursor is chosen, or when a drawing is done', () => {
