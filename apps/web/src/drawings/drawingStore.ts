@@ -14,6 +14,7 @@ import {
   type IntervalPreset,
   intervalVisibility,
   isDrawingTool,
+  isShapeTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
@@ -30,6 +31,7 @@ import {
   renameGroup,
   reorderDrawings,
   reorderItems,
+  type ShapeTool,
   TREND_LINE_TOOLS,
   type TreePlace,
   type TreeTarget,
@@ -105,6 +107,8 @@ export interface ToolbarPrefs {
   hideOn: boolean;
   /** The trend line tools' button shows the last of them chosen (Lines, Channels, Pitchforks). */
   lineTool: DrawingTool;
+  /** The geometric shapes group's button: its last choice (D4a). */
+  shapeTool: ShapeTool;
   /** The drawings toolbar shows (TradingView's Drawings toolbar switch; shown at first). */
   toolbarShown: boolean;
   /**
@@ -128,6 +132,7 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   hideMode: 'drawings',
   hideOn: false,
   lineTool: 'trend-line',
+  shapeTool: 'rectangle',
   toolbarShown: true,
   favorites: Object.freeze([]),
   removeLocked: false,
@@ -155,6 +160,7 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
       isDrawingTool(raw.lineTool) && (TREND_LINE_TOOLS as readonly string[]).includes(raw.lineTool)
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
+    shapeTool: isShapeTool(raw.shapeTool) ? raw.shapeTool : DEFAULT_TOOLBAR.shapeTool,
     toolbarShown: bool('toolbarShown'),
     favorites: favoritesOf(raw.favorites),
     removeLocked: bool('removeLocked'),
@@ -723,13 +729,15 @@ export class DrawingStore {
    * up, it notes the group its drawings join: the one picked now (D3c2).
    */
   setTool(tool: DrawingTool | null): void {
+    const current = this.value.prefs;
+    // A trend line tool becomes its group's button, a shape the geometric shapes' (D4a).
     const prefs =
-      tool &&
-      (TREND_LINE_TOOLS as readonly string[]).includes(tool) &&
-      tool !== this.value.prefs.lineTool
-        ? { ...this.value.prefs, lineTool: tool }
-        : this.value.prefs;
-    if (prefs !== this.value.prefs) writeJson(DRAWING_TOOLBAR_KEY, prefs);
+      tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
+        ? { ...current, lineTool: tool }
+        : isShapeTool(tool) && tool !== current.shapeTool
+          ? { ...current, shapeTool: tool }
+          : current;
+    if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
     if (tool === null) this.joining = [];
     else if (this.value.tool === null) {
       this.joining = joinPath(this.value.drawings, this.pickedItems());

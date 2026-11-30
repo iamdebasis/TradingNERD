@@ -1052,3 +1052,211 @@ describe('hidden drawings (D3c)', () => {
     expect(engine.selection()).toEqual(['a']);
   });
 });
+
+describe('the geometric shapes (D4a)', () => {
+  it('places a rectangle by two clicks at its opposite corners, or by a drag', () => {
+    engine.setSettings({ tool: 'rectangle' });
+    click(105, 300);
+    click(205, 250);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(20), price: 250 },
+    ]);
+    engine.setSettings({ tool: 'rectangle' });
+    drag([305, 300], [405, 200]);
+    expect(lastEdit()[1]?.points).toEqual([
+      { time: at(30), price: 200 },
+      { time: at(40), price: 300 },
+    ]);
+  });
+
+  it('makes a square of a rectangle with Shift, as wide as the pointer is across', () => {
+    engine.setSettings({ tool: 'rectangle' });
+    click(105, 300);
+    click(207, 280, { shift: true });
+    // 100 px across (bar 20), so 100 px up: price 300.
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(20), price: 300 },
+    ]);
+  });
+
+  it('places a rotated rectangle, an arc and a triangle by three clicks, first as a line', () => {
+    for (const tool of ['rotated-rectangle', 'arc', 'triangle'] as const) {
+      engine.setSettings({ tool });
+      click(105, 300);
+      engine.pointerMove(input(205, 300), false);
+      expect(engine.shapes(0).at(-1)?.drawing.tool).toBe('trend-line');
+      click(205, 300);
+      engine.pointerMove(input(155, 350), false);
+      expect(engine.shapes(0).at(-1)?.drawing.tool).toBe(tool);
+      click(155, 350);
+      expect(lastEdit().at(-1)?.points).toEqual([
+        { time: at(10), price: 200 },
+        { time: at(20), price: 200 },
+        { time: at(15), price: 150 },
+      ]);
+    }
+  });
+
+  it('finishes an ellipse at its second click with Shift held, a circle', () => {
+    engine.setSettings({ tool: 'ellipse' });
+    click(105, 300);
+    click(205, 300, { shift: true });
+    expect(engine.debug().placing).toBeNull();
+    // Its other axis as long as its first: 50 px below the middle.
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(20), price: 200 },
+      { time: at(15), price: 150 },
+    ]);
+  });
+
+  it('places a curve by its two ends, its bend point worked out from them', () => {
+    engine.setSettings({ tool: 'curve' });
+    click(105, 300);
+    engine.pointerMove(input(305, 300), false);
+    // It shows whole while its second end follows the pointer.
+    expect(engine.shapes(0).at(-1)?.drawing.points).toHaveLength(3);
+    click(305, 300);
+    // 15% of its 200 px off its middle, a quarter turn round: 30 px down.
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(30), price: 200 },
+      { time: at(20), price: 170 },
+    ]);
+    engine.setSettings({ tool: 'double-curve' });
+    click(105, 300);
+    click(405, 300);
+    expect(lastEdit()[1]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(40), price: 200 },
+      { time: at(20), price: 155 },
+      { time: at(30), price: 155 },
+    ]);
+  });
+
+  it('leaves Shift out of a triangle’s second point', () => {
+    engine.setSettings({ tool: 'triangle' });
+    click(105, 300);
+    engine.pointerMove(input(203, 281, { shift: true }), false);
+    expect(engine.debug().placing?.points[1]).toEqual({ time: at(20), price: 219 });
+  });
+
+  it('takes a line under a filled shape before the shape, and the shape inside it elsewhere', () => {
+    engine.setDrawings([
+      given('line', 'trend-line', [
+        [10, 200],
+        [50, 200],
+      ]),
+      given('box', 'rectangle', [
+        [5, 250],
+        [60, 150],
+      ]),
+    ]);
+    expect(engine.hitTest(0, 255, 300)).toEqual({ id: 'line', handle: null });
+    expect(engine.hitTest(0, 255, 330)).toEqual({ id: 'box', handle: null });
+    // Outside it, nothing.
+    expect(engine.hitTest(0, 700, 330)).toBeNull();
+  });
+
+  it('lets a press through an arc’s background, taking its line', () => {
+    engine.setDrawings([
+      given('arc', 'arc', [
+        [10, 200],
+        [50, 200],
+        [30, 100],
+      ]),
+    ]);
+    expect(engine.hitTest(0, 305, 320)).toBeNull();
+    expect(engine.hitTest(0, 305, 400)).toEqual({ id: 'arc', handle: null });
+  });
+
+  it('drags a rectangle’s corner and its edge’s middle by their own rules', () => {
+    engine.setDrawings([
+      given('box', 'rectangle', [
+        [10, 200],
+        [30, 100],
+      ]),
+    ]);
+    engine.select(['box']);
+    // Corner 1 is the second point's bar at the first point's price.
+    drag([305, 300], [405, 250]);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 250 },
+      { time: at(40), price: 100 },
+    ]);
+    // The middle of the second point's column moves only it.
+    drag([405, 325], [455, 999]);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 250 },
+      { time: at(45), price: 100 },
+    ]);
+  });
+
+  it('moves a circle whole from its centre, and turns its edge point at 45° with Shift', () => {
+    engine.setDrawings([
+      given('ring', 'circle', [
+        [20, 200],
+        [25, 200],
+      ]),
+    ]);
+    engine.select(['ring']);
+    drag([205, 300], [305, 250]);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(30), price: 250 },
+      { time: at(35), price: 250 },
+    ]);
+    // 100 px across and 90 up: turned to 45°, as far up as across.
+    drag([355, 250], [404, 160], { shift: true });
+    const [, edge] = lastEdit()[0]?.points ?? [];
+    expect(edge).toEqual({ time: at(40), price: 350 });
+  });
+
+  it('makes nothing of a shape whose points lie in one place', () => {
+    engine.setSettings({ tool: 'circle' });
+    click(105, 300);
+    click(105, 300);
+    expect(edits).toHaveLength(0);
+    engine.setSettings({ tool: 'triangle' });
+    click(105, 300);
+    click(105, 300);
+    click(105, 300);
+    expect(edits).toHaveLength(0);
+    // Only when all three meet: two corners in one place and the third elsewhere still make one,
+    // as a pitchfork's points do.
+    engine.setSettings({ tool: 'triangle' });
+    click(105, 300);
+    click(105, 300);
+    click(205, 250);
+    expect(edits).toHaveLength(1);
+  });
+
+  it('keeps a square as a rectangle’s corner is dragged with Shift, the corner across staying', () => {
+    engine.setDrawings([
+      given('box', 'rectangle', [
+        [10, 200],
+        [30, 100],
+      ]),
+    ]);
+    engine.select(['box']);
+    // Corner 2, the second point, 150 px left of where it was and 10 px down: as tall as wide.
+    drag([305, 400], [255, 410], { shift: true });
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(25), price: 50 },
+    ]);
+  });
+
+  it('takes a shape into a Ctrl/⌘ box that crosses only its outline', () => {
+    const ring = given('ring', 'circle', [
+      [30, 200],
+      [40, 200],
+    ]);
+    ring.style.fill.on = false;
+    engine.setDrawings([ring]);
+    // Round the top of the ring, its centre and edge point outside the box.
+    drag([290, 190], [320, 210], { mod: true });
+    expect(engine.selection()).toEqual(['ring']);
+  });
+});

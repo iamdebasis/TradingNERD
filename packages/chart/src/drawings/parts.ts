@@ -49,6 +49,18 @@ export interface PartLabel {
   size: number;
 }
 
+/**
+ * A line of many points drawn as one, in the drawing's own look, so its dashes run on round its
+ * corners and curves: a shape's border, a circle, an arc, a curve (D4a).
+ */
+export interface ShapePath {
+  points: Pt[];
+  /** Back to its first point (a shape's outline), else open (an arc, a curve). */
+  closed: boolean;
+  /** Its edges run along the pixels (a rectangle's): drawn on whole device pixels, as sharp. */
+  square?: boolean;
+}
+
 export interface ShapeParts {
   lines: [Pt, Pt][];
   looks: LookLine[];
@@ -58,6 +70,12 @@ export interface ShapeParts {
   handles: PartHandle[];
   frame: TextFrame | null;
   label?: PartLabel | null;
+  /** Lines of many points in the drawing's look (D4a's shapes). */
+  paths?: ShapePath[];
+  /** Thin lines shown only while it's selected: a curve's ends to its bend points. */
+  guides?: [Pt, Pt][];
+  /** Its ends' arrows: each tip, and the point it points away from (a curve's). */
+  arrows?: [Pt, Pt][];
 }
 
 /** The upper and lower of two lines on screen, by where they are halfway across the first. */

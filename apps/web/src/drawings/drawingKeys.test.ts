@@ -28,6 +28,16 @@ describe('the drawing tools’ keys', () => {
     expect(key('KeyR', '®', { alt: true })).toBeNull();
   });
 
+  it('choose the Rectangle with ⌥⇧R, by the key’s place (D4a)', () => {
+    expect(key('KeyR', '‰', { alt: true, shift: true })).toEqual({
+      kind: 'tool',
+      tool: 'rectangle',
+    });
+    expect(key('KeyT', 'ˇ', { alt: true, shift: true })).toBeNull();
+    // ⌘⌥⇧R is no drawing's.
+    expect(key('KeyR', '‰', { alt: true, shift: true, meta: true })).toBeNull();
+  });
+
   it('undo with Ctrl/⌘ + Z and redo with Ctrl+Y or Ctrl/⌘ + Shift + Z', () => {
     expect(key('KeyZ', 'z', { meta: true })).toEqual({ kind: 'undo' });
     expect(key('KeyZ', 'z', { ctrl: true })).toEqual({ kind: 'undo' });

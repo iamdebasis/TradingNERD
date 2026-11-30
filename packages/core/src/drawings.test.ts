@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHANNEL_TOOLS,
+  copyStyle,
   DRAWING_BLUE,
   DRAWING_RED,
+  DRAWING_TOOLS,
   type DrawingLevel,
   type DrawingVisibility,
   defaultDrawingStyle,
@@ -11,6 +13,7 @@ import {
   drawingName,
   drawingsKey,
   intervalVisibility,
+  isShapeTool,
   layoutDrawingOf,
   MAX_DRAWING_NAME,
   MAX_DRAWING_TEXT,
@@ -24,11 +27,14 @@ import {
   parseLayoutDrawings,
   parseSymbolDrawings,
   recolorDrawing,
+  SHAPE_TOOLS,
   sameDrawing,
   stampDrawings,
   TOOL_NAMES,
+  TOOL_OPTIONS,
   TOOL_POINTS,
   TREND_LINE_TOOLS,
+  toolClicks,
   visibilityRowOf,
   visibleOn,
 } from './drawings.ts';
@@ -591,5 +597,163 @@ describe('a removal’s body (POST /api/drawings/remove)', () => {
     expect(parseDrawingsRemoval({ symbol: '  ' })).toBeNull();
     expect(parseDrawingsRemoval({ symbol: 'A', ids: ['a b'] })).toBeNull();
     expect(parseDrawingsRemoval({ symbol: 'A', ids: 'a' })).toBeNull();
+  });
+});
+
+describe('the geometric shapes (D4a)', () => {
+  it('lists the Shapes section in TradingView’s menu order, after the trend line tools', () => {
+    expect(SHAPE_TOOLS).toEqual([
+      'rectangle',
+      'rotated-rectangle',
+      'circle',
+      'ellipse',
+      'triangle',
+      'arc',
+      'curve',
+      'double-curve',
+    ]);
+    expect(DRAWING_TOOLS).toEqual([...TREND_LINE_TOOLS, ...SHAPE_TOOLS]);
+    expect(SHAPE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Rectangle',
+      'Rotated rectangle',
+      'Circle',
+      'Ellipse',
+      'Triangle',
+      'Arc',
+      'Curve',
+      'Double curve',
+    ]);
+    expect(isShapeTool('ellipse')).toBe(true);
+    expect(isShapeTool('trend-line')).toBe(false);
+  });
+
+  it('keeps each shape’s points, a curve’s bend points placed for it from its two clicks', () => {
+    expect(SHAPE_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 3, 2, 3, 3, 3, 3, 4]);
+    expect(SHAPE_TOOLS.map((tool) => toolClicks(tool))).toEqual([2, 3, 2, 3, 3, 3, 2, 2]);
+    expect(toolClicks('pitchfork')).toBe(3);
+  });
+
+  it('starts each shape in TradingView’s own colors, filled at 20% but the curves', () => {
+    const looks = SHAPE_TOOLS.map((tool) => {
+      const { color, width, lineStyle, fill } = defaultDrawingStyle(tool);
+      return [tool, color, width, lineStyle, fill.on, fill.color];
+    });
+    expect(looks).toEqual([
+      ['rectangle', '#9C27B0', 2, 'solid', true, '#9C27B033'],
+      ['rotated-rectangle', '#4CAF50', 2, 'solid', true, '#4CAF5033'],
+      ['circle', '#FF9800', 2, 'solid', true, '#FF980033'],
+      ['ellipse', '#F23645', 2, 'solid', true, '#F2364533'],
+      ['triangle', '#089981', 2, 'solid', true, '#08998133'],
+      ['arc', '#E91E63', 2, 'solid', true, '#E91E6333'],
+      ['curve', DRAWING_BLUE, 2, 'solid', false, '#2962FF33'],
+      ['double-curve', '#673AB7', 2, 'solid', false, '#673AB733'],
+    ]);
+  });
+
+  it('writes a rectangle’s text in its color in its middle, its middle line off, dashed', () => {
+    const style = defaultDrawingStyle('rectangle');
+    expect(style.text).toMatchObject({
+      color: '#9C27B0',
+      size: 14,
+      alignH: 'center',
+      alignV: 'middle',
+    });
+    expect(style.middleLine).toEqual({
+      visible: false,
+      color: '#9C27B0',
+      width: 1,
+      lineStyle: 'dashed',
+    });
+    expect(defaultDrawingStyle('circle').text).toMatchObject({
+      color: '#FF9800',
+      alignV: 'middle',
+    });
+    expect(defaultDrawingStyle('ellipse').text.color).toBe('#F23645');
+    // A copy's middle line is its own (a clone's, a template's).
+    const copy = copyStyle(style);
+    copy.middleLine.visible = true;
+    expect(style.middleLine.visible).toBe(false);
+  });
+
+  it('offers each shape’s settings as TradingView’s dialogs show them', () => {
+    const rows = SHAPE_TOOLS.map((tool) => {
+      const o = TOOL_OPTIONS[tool];
+      return [
+        tool,
+        o.lineName,
+        o.fill,
+        o.text,
+        o.textPlace,
+        o.coordinates,
+        o.extendMenu,
+        o.middleLine,
+        o.ends,
+      ];
+    });
+    expect(rows).toEqual([
+      ['rectangle', 'Border', 'color', true, 'box', true, true, true, false],
+      ['rotated-rectangle', 'Border', 'color', false, 'line', false, false, false, false],
+      ['circle', 'Border', 'color', true, 'centre', true, false, false, false],
+      ['ellipse', 'Border', 'color', true, 'centre', false, false, false, false],
+      ['triangle', 'Border', 'color', false, 'line', true, false, false, false],
+      ['arc', 'Border', 'color', false, 'line', false, false, false, false],
+      ['curve', 'Line', 'color', false, 'line', true, true, false, true],
+      ['double-curve', 'Line', 'color', false, 'line', true, true, false, true],
+    ]);
+    // The tools before them keep theirs.
+    expect(TOOL_OPTIONS['trend-line']).toMatchObject({
+      lineName: 'Line',
+      coordinates: true,
+      middleLine: false,
+    });
+  });
+
+  it('reads a stored shape, its middle line from the defaults where an older file has none', () => {
+    const rect = newDrawing('r1', 'rectangle', [
+      { time: 100, price: 5 },
+      { time: 200, price: 3 },
+    ]);
+    const stored = JSON.parse(JSON.stringify(rect));
+    stored.style.middleLine = { visible: true, color: '#00ff00', width: 3, lineStyle: 'dotted' };
+    expect(parseDrawing(stored)?.style.middleLine).toEqual({
+      visible: true,
+      color: '#00FF00',
+      width: 3,
+      lineStyle: 'dotted',
+    });
+    delete stored.style.middleLine;
+    expect(parseDrawing(stored)?.style.middleLine).toEqual(
+      defaultDrawingStyle('rectangle').middleLine,
+    );
+    // A double curve keeps four points, no more and no fewer.
+    const curve = newDrawing('c1', 'double-curve', [
+      { time: 100, price: 1 },
+      { time: 400, price: 2 },
+      { time: 200, price: 3 },
+      { time: 300, price: 0 },
+    ]);
+    expect(parseDrawing(JSON.parse(JSON.stringify(curve)))?.points).toHaveLength(4);
+    expect(
+      parseDrawing({ ...JSON.parse(JSON.stringify(curve)), points: curve.points.slice(0, 3) }),
+    ).toBeNull();
+  });
+
+  it('gives a shape’s border alone a new color: its background has a button of its own', () => {
+    const ellipse = newDrawing('e1', 'ellipse', [
+      { time: 1, price: 1 },
+      { time: 2, price: 2 },
+      { time: 3, price: 1 },
+    ]);
+    const recolored = recolorDrawing(ellipse, '#2962FF');
+    expect(recolored.style.color).toBe('#2962FF');
+    expect(recolored.style.fill).toEqual(ellipse.style.fill);
+    expect(recolored.style.text.color).toBe('#F23645');
+    // A channel's background still follows its lines (D2).
+    const channel = newDrawing('p1', 'parallel-channel', [
+      { time: 1, price: 1 },
+      { time: 2, price: 2 },
+      { time: 1, price: 3 },
+    ]);
+    expect(recolorDrawing(channel, '#FF0000').style.fill.color).toBe('#FF000033');
   });
 });

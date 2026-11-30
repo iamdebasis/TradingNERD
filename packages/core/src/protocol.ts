@@ -28,8 +28,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 18: groups of drawings: each drawing's `groups`, the groups it's in, the outermost first.
  * 19: "Manage layout drawings": each drawing's last change (`modified`), every symbol's drawings
  *     listed (/api/drawings/symbols) and removed (/api/drawings/remove).
+ * 20: the geometric shapes (D4a): eight tools, up to four points each, and a rectangle's
+ *     `middleLine` in a drawing's style.
  */
-export const PROTOCOL_VERSION = 19;
+export const PROTOCOL_VERSION = 20;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

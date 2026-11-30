@@ -246,6 +246,110 @@ export function InsidePitchforkIcon() {
   );
 }
 
+/*
+ * The geometric shapes' icons (D4a), traced from TradingView's own image of its Geometric shapes
+ * menu (Help Center, Rectangle drawing tool, image 1, September 2025, at 2.5×): their handles as
+ * rings, their lines stopping at them. Ours; provisional until compared with the user's
+ * screenshot of the menu (docs/SPEC.md §11).
+ */
+
+export function RectangleIcon() {
+  return (
+    <Icon>
+      <path d="M7.5 5.5h13M22.5 7.5v13M20.5 22.5h-13M5.5 20.5v-13" />
+      <Point x={5.5} y={5.5} />
+      <Point x={22.5} y={5.5} />
+      <Point x={22.5} y={22.5} />
+      <Point x={5.5} y={22.5} />
+    </Icon>
+  );
+}
+
+/** Its four corners and the middles of its two long edges, as TradingView's six handles. */
+export function RotatedRectangleIcon() {
+  return (
+    <Icon>
+      <path d="M4.4 15.1 8.3 11.2M11.2 8.3 15.1 4.4M17.9 4.4l5.7 5.7M23.6 12.9l-3.9 3.9M16.8 19.7l-3.9 3.9M10.1 23.6 4.4 17.9" />
+      <Point x={16.5} y={3} />
+      <Point x={25} y={11.5} />
+      <Point x={11.5} y={25} />
+      <Point x={3} y={16.5} />
+      <Point x={9.75} y={9.75} />
+      <Point x={18.25} y={18.25} />
+    </Icon>
+  );
+}
+
+/** A circle round its centre, its edge point at its right. */
+export function CircleIcon() {
+  return (
+    <Icon>
+      <path d="M23.8 16A10 10 0 1 1 23.8 12" />
+      <Point x={14} y={14} />
+      <Point x={24} y={14} />
+    </Icon>
+  );
+}
+
+/** An ellipse with its four axes' ends. */
+export function EllipseIcon() {
+  return (
+    <Icon>
+      <path d="M3.3 12A11 8.5 0 0 1 12 5.6M16 5.6A11 8.5 0 0 1 24.7 12M24.7 16A11 8.5 0 0 1 16 22.4M12 22.4A11 8.5 0 0 1 3.3 16" />
+      <Point x={3} y={14} />
+      <Point x={14} y={5.5} />
+      <Point x={25} y={14} />
+      <Point x={14} y={22.5} />
+    </Icon>
+  );
+}
+
+export function TriangleIcon() {
+  return (
+    <Icon>
+      <path d="M6.5 8v12.5M8.5 22.5H20M7.9 7.5l12.7 13.5" />
+      <Point x={6.5} y={6} />
+      <Point x={6.5} y={22.5} />
+      <Point x={22} y={22.5} />
+    </Icon>
+  );
+}
+
+/** An arc's chord and its bulge to the lower right, a handle at its ends and its middle. */
+export function ArcIcon() {
+  return (
+    <Icon>
+      <path d="M6.9 21 20.1 7M7.1 23.7Q13.5 26.5 20.1 23M22.9 20Q24.5 13 21.1 7.5" />
+      <Point x={5.5} y={22.5} />
+      <Point x={21.5} y={5.5} />
+      <Point x={21.5} y={21.5} />
+    </Icon>
+  );
+}
+
+export function CurveIcon() {
+  return (
+    <Icon>
+      <path d="M6.3 21.1Q7.6 15.5 9.4 12.7M12.4 10.3Q16.5 7.3 20.5 6.4" />
+      <Point x={5.5} y={23} />
+      <Point x={10.5} y={11} />
+      <Point x={22.5} y={6} />
+    </Icon>
+  );
+}
+
+export function DoubleCurveIcon() {
+  return (
+    <Icon>
+      <path d="M6.5 24.1Q11.5 25.3 14.6 23.1M17.2 20.2C18.5 15 11 13 10.6 8.5M12.7 5.5Q16.5 3.3 21.5 4.6" />
+      <Point x={4.5} y={23.5} />
+      <Point x={16.5} y={22} />
+      <Point x={11} y={6.5} />
+      <Point x={23.5} y={5} />
+    </Icon>
+  );
+}
+
 export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'trend-line': TrendLineIcon,
   ray: RayIcon,
@@ -264,6 +368,14 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'schiff-pitchfork': SchiffPitchforkIcon,
   'modified-schiff-pitchfork': ModifiedSchiffPitchforkIcon,
   'inside-pitchfork': InsidePitchforkIcon,
+  rectangle: RectangleIcon,
+  'rotated-rectangle': RotatedRectangleIcon,
+  circle: CircleIcon,
+  ellipse: EllipseIcon,
+  triangle: TriangleIcon,
+  arc: ArcIcon,
+  curve: CurveIcon,
+  'double-curve': DoubleCurveIcon,
 };
 
 /** The magnet: a horseshoe, its poles banded; the strong one's poles filled. */

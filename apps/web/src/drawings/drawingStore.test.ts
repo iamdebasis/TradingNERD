@@ -957,6 +957,19 @@ describe('the left toolbar’s state', () => {
     expect(sanitizeToolbar({ lineTool: 'regression-trend' }).lineTool).toBe('regression-trend');
   });
 
+  it('remembers the last shape as the geometric shapes’ choice, apart from the lines’ (D4a)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    expect(store.get().prefs.shapeTool).toBe('rectangle');
+    store.setTool('ellipse');
+    store.setTool('ray');
+    const again = new DrawingStore(new FakeGateway()).get().prefs;
+    expect(again.shapeTool).toBe('ellipse');
+    expect(again.lineTool).toBe('ray');
+    // A line tool kept as a shape's choice, or a shape as a line's, isn't taken.
+    expect(sanitizeToolbar({ shapeTool: 'ray' }).shapeTool).toBe('rectangle');
+    expect(sanitizeToolbar({ lineTool: 'circle' }).lineTool).toBe('trend-line');
+  });
+
   it('puts the tool down when a cursor is chosen, or when a drawing is done', () => {
     const store = new DrawingStore(new FakeGateway());
     store.setTool('ray');

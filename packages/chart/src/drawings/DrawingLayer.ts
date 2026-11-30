@@ -22,6 +22,7 @@ import {
   fillArea,
   fontOf,
   layoutText,
+  strokePath,
   strokeSegments,
   type TextLayout,
   type TextSide,
@@ -63,6 +64,9 @@ const H_TEXT_INSET = 3;
  */
 const BOX_COLOR = '#2962FF';
 const BOX_FILL = 0.1;
+
+/** A curve's guide lines' opacity, its line's color (the capture's 0.3; provisional, §11). */
+const GUIDE_OPACITY = 0.3;
 
 /** TradingView's vertical alignment says which side of the text meets the line. */
 const SIDE_OF: Record<VAlign, TextSide> = { bottom: 'above', middle: 'on', top: 'below' };
@@ -301,14 +305,35 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const { drawing, segment } = shape;
     const { style } = drawing;
     const options = TOOL_OPTIONS[drawing.tool];
-    // A channel's or pitchfork's bands under its lines, its levels under its main lines.
+    // A channel's or pitchfork's bands under its lines, its levels under its main lines; a
+    // shape's background under its outline (D4a).
     for (const fill of shape.fills) fillArea(ctx, fill.points, fill.color, fill.opacity);
-    for (const look of shape.looks) strokeSegments(ctx, [[look.a, look.b]], look);
     const text = options.text ? this.textLayout(ctx, shape) : null;
-    const lines = text?.gap
-      ? shape.lines.flatMap((line) => cutSegment(line, text.gap as [Pt, Pt]))
-      : shape.lines;
+    // Text sitting on a line leaves room in it: a rectangle's middle line (the capture's clip),
+    // else the drawing's own line.
+    const gap = text?.gap ?? null;
+    const looks =
+      gap && options.middleLine
+        ? shape.looks.flatMap((look) =>
+            cutSegment([look.a, look.b], gap).map(([a, b]) => ({ ...look, a, b })),
+          )
+        : shape.looks;
+    for (const look of looks) strokeSegments(ctx, [[look.a, look.b]], look);
+    const lines =
+      gap && !options.middleLine
+        ? shape.lines.flatMap((line) => cutSegment(line, gap))
+        : shape.lines;
     strokeSegments(ctx, lines, style);
+    for (const path of shape.paths) strokePath(ctx, path.points, path.closed, style, path.square);
+    // A curve's ends to its bend points, thin and faint, while it's selected (the capture's;
+    // provisional, §11).
+    if (shape.guides.length > 0 && this.host.engine.isSelected(drawing.id)) {
+      strokeSegments(ctx, shape.guides, {
+        color: withAlpha(style.color, GUIDE_OPACITY),
+        width: 1,
+        lineStyle: 'dashed',
+      });
+    }
     for (const [tip, from] of shape.arrows) {
       drawArrowHead(ctx, tip, from, style.color, style.width);
     }
@@ -347,14 +372,25 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       // lines stay whole (provisional, §11).
       const { upper, lower } = frame;
       const inside: [Pt, Pt] = [along(upper[0], lower[0], 0.5), along(upper[1], lower[1], 0.5)];
+      const place = TOOL_OPTIONS[drawing.tool].textPlace;
+      // A circle's and an ellipse's text sits in their middle, whatever was set (D4a).
+      const alignV = place === 'centre' ? 'middle' : text.alignV;
+      const alignH = place === 'centre' ? 'center' : text.alignH;
       const [line, side]: [[Pt, Pt], TextSide] =
-        text.alignV === 'top'
+        alignV === 'top'
           ? [upper, 'above']
-          : text.alignV === 'middle'
+          : alignV === 'middle'
             ? [inside, 'on']
             : [lower, 'below'];
-      const layout = layoutText(ctx, line[0], line[1], text, family, text.alignH, side);
-      return layout ? { ...layout, gap: null } : null;
+      // A rectangle's text inside it wraps to its width, as the capture does (provisional, §11).
+      const inset = text.size / 3;
+      const wrap =
+        place === 'box' && side === 'on'
+          ? Math.max(0, Math.hypot(line[1].x - line[0].x, line[1].y - line[0].y) - 2 * inset)
+          : null;
+      const layout = layoutText(ctx, line[0], line[1], text, family, alignH, side, inset, wrap);
+      // A channel's lines stay whole; a rectangle's middle line makes room for its text.
+      return layout ? { ...layout, gap: place === 'box' ? layout.gap : null } : null;
     }
     switch (drawing.tool) {
       case 'horizontal-line':

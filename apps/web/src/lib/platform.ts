@@ -27,3 +27,11 @@ export function commandShortcut(key: string, shift = false, mac = isMac()): stri
 export function dragShortcut(mac = isMac()): string {
   return mac ? '⌘Drag' : 'Ctrl+Drag';
 }
+
+/**
+ * An Alt + Shift (⌥⇧) shortcut as TradingView's menus write it: "⌥ ⇧ R" on a Mac, "Alt + Shift +
+ * R" elsewhere (its Geometric shapes menu, Help Center images of 2024 to 2026).
+ */
+export function altShiftShortcut(key: string, mac = isMac()): string {
+  return mac ? `⌥ ⇧ ${key}` : `Alt + Shift + ${key}`;
+}
