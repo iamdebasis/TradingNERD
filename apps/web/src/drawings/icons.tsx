@@ -350,6 +350,59 @@ export function DoubleCurveIcon() {
   );
 }
 
+/*
+ * D4b's icons, traced the same way from the same image (its Brushes and Shapes sections): ours,
+ * provisional until compared with the user's screenshot of the menu (docs/SPEC.md §11).
+ */
+
+/** A brush's head and the hook of its handle. */
+export function BrushIcon() {
+  return (
+    <Icon>
+      <path d="M2.5 21.5 8.5 12.4C10.5 10.4 14.6 10.5 16.4 13.1 18.4 16 16.6 21.5 12.5 21.5Z" />
+      <path d="M18 5.7C16.2 7.4 15.8 9.7 17.6 11 19.2 12.2 21.2 12.6 22.4 11.1L26.6 5.9" />
+    </Icon>
+  );
+}
+
+/** A marker pen, its nib down to the left, and the stroke it leaves. */
+export function HighlighterIcon() {
+  return (
+    <Icon>
+      <path d="M13.5 1.8 7.4 8.6 6.1 15.6M7.6 9.3 17.8 19.6" />
+      <path d="M6.1 15.6.5 20.3 7.4 23.5 10.4 20.6Z" />
+      <path d="M10.4 20.6 15.6 20.3C16.6 20.2 17.4 19.8 18.1 19.1L24 12.8" />
+    </Icon>
+  );
+}
+
+/** Two points of a path and its arrow at the end. */
+export function PathIcon() {
+  return (
+    <Icon>
+      <path d="M1.5 18 8 11.9M10.9 11.9 15.1 16.1M17.9 16.1 26.5 7.5M21.5 7.5h5v5" />
+      <Point x={9.5} y={10.5} />
+      <Point x={16.5} y={17.5} />
+    </Icon>
+  );
+}
+
+/** A polyline closed on its first point: seven corners. */
+export function PolylineIcon() {
+  return (
+    <Icon>
+      <path d="M16.5 5.5h4M22.5 7.5v5M20.5 14.5h-4M14.5 16.5v4M12.5 22.5h-4M6.5 20.5V14M8.1 10.7 13 6.8" />
+      <Point x={14.5} y={5.5} />
+      <Point x={22.5} y={5.5} />
+      <Point x={22.5} y={14.5} />
+      <Point x={14.5} y={14.5} />
+      <Point x={14.5} y={22.5} />
+      <Point x={6.5} y={22.5} />
+      <Point x={6.5} y={12} />
+    </Icon>
+  );
+}
+
 export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'trend-line': TrendLineIcon,
   ray: RayIcon,
@@ -368,10 +421,14 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'schiff-pitchfork': SchiffPitchforkIcon,
   'modified-schiff-pitchfork': ModifiedSchiffPitchforkIcon,
   'inside-pitchfork': InsidePitchforkIcon,
+  brush: BrushIcon,
+  highlighter: HighlighterIcon,
   rectangle: RectangleIcon,
   'rotated-rectangle': RotatedRectangleIcon,
+  path: PathIcon,
   circle: CircleIcon,
   ellipse: EllipseIcon,
+  polyline: PolylineIcon,
   triangle: TriangleIcon,
   arc: ArcIcon,
   curve: CurveIcon,

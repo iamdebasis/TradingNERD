@@ -71,7 +71,29 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'chromium', use: chromium, testIgnore: /perf\.spec\.ts$/ },
+    {
+      name: 'chromium',
+      use: chromium,
+      testIgnore: /perf\.spec\.ts$/,
+      // The drawing speed tests run in their own project (below); the live tests only with LIVE=1.
+      grepInvert: live ? /@speed/ : [/@live/, /@speed/],
+    },
+    // The drawing speed tests (tagged @speed: a hundred drawings, one dragged or drawn, no task
+    // over 100 ms) run after everything else too and one at a time: beside the others, three at
+    // once, one saw a task of 113 ms that neither tree gives alone (docs/SPEC.md §11, item 243).
+    // They draw in software, as they were measured.
+    ...(live
+      ? []
+      : [
+          {
+            name: 'speed',
+            use: chromium,
+            testIgnore: /perf\.spec\.ts$/,
+            grep: /@speed/,
+            dependencies: ['chromium'],
+            workers: 1,
+          },
+        ]),
     // Timing budgets run after everything else and one at a time, so neither other tests nor each
     // other can skew them (five at once in windows on 2026-11-10, a first switch took 152 ms).
     {

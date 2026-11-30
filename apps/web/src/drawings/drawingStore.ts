@@ -9,12 +9,13 @@ import {
   type DrawingTool,
   drawingName,
   drawingsKey,
+  type GeometricTool,
   type GroupItem,
   groupMembers,
   type IntervalPreset,
   intervalVisibility,
   isDrawingTool,
-  isShapeTool,
+  isGeometricTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
@@ -31,7 +32,6 @@ import {
   renameGroup,
   reorderDrawings,
   reorderItems,
-  type ShapeTool,
   TREND_LINE_TOOLS,
   type TreePlace,
   type TreeTarget,
@@ -107,8 +107,8 @@ export interface ToolbarPrefs {
   hideOn: boolean;
   /** The trend line tools' button shows the last of them chosen (Lines, Channels, Pitchforks). */
   lineTool: DrawingTool;
-  /** The geometric shapes group's button: its last choice (D4a). */
-  shapeTool: ShapeTool;
+  /** The geometric shapes group's button: its last choice, a brush too (D4a, D4b). */
+  shapeTool: GeometricTool;
   /** The drawings toolbar shows (TradingView's Drawings toolbar switch; shown at first). */
   toolbarShown: boolean;
   /**
@@ -160,7 +160,7 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
       isDrawingTool(raw.lineTool) && (TREND_LINE_TOOLS as readonly string[]).includes(raw.lineTool)
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
-    shapeTool: isShapeTool(raw.shapeTool) ? raw.shapeTool : DEFAULT_TOOLBAR.shapeTool,
+    shapeTool: isGeometricTool(raw.shapeTool) ? raw.shapeTool : DEFAULT_TOOLBAR.shapeTool,
     toolbarShown: bool('toolbarShown'),
     favorites: favoritesOf(raw.favorites),
     removeLocked: bool('removeLocked'),
@@ -730,11 +730,12 @@ export class DrawingStore {
    */
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
-    // A trend line tool becomes its group's button, a shape the geometric shapes' (D4a).
+    // A trend line tool becomes its group's button, a shape or brush the geometric shapes' (D4a,
+    // D4b).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
-        : isShapeTool(tool) && tool !== current.shapeTool
+        : isGeometricTool(tool) && tool !== current.shapeTool
           ? { ...current, shapeTool: tool }
           : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);

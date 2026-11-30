@@ -104,7 +104,7 @@ describe('drawing templates (D3b)', () => {
     const of = (templates: unknown, tool: unknown = 'trend-line') =>
       parseToolTemplates({ tool, templates });
     expect(of([{ name: 'Red', style }])).not.toBeNull();
-    expect(of([{ name: 'Red', style }], 'brush')).toBeNull();
+    expect(of([{ name: 'Red', style }], 'not-a-tool')).toBeNull();
     expect(of({ name: 'Red', style })).toBeNull();
     expect(of([{ name: '   ', style }])).toBeNull();
     expect(of([{ name: 'x'.repeat(MAX_TEMPLATE_NAME + 1), style }])).toBeNull();
@@ -141,7 +141,7 @@ describe('drawing templates (D3b)', () => {
     });
     expect(parseDrawingTemplatesFile({ ...file, version: 2 })).toBeNull();
     expect(parseDrawingTemplatesFile({ version: 1 })).toBeNull();
-    expect(parseDrawingTemplatesFile({ version: 1, tools: { brush: [] } })).toBeNull();
+    expect(parseDrawingTemplatesFile({ version: 1, tools: { 'not-a-tool': [] } })).toBeNull();
     expect(
       parseDrawingTemplatesFile({ version: 1, tools: { ray: [{ name: '', style }] } }),
     ).toBeNull();

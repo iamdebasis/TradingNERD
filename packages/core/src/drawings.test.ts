@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BRUSH_TOOLS,
   CHANNEL_TOOLS,
   copyStyle,
+  curveThroughPoints,
   DRAWING_BLUE,
   DRAWING_RED,
   DRAWING_TOOLS,
@@ -11,11 +13,19 @@ import {
   defaultVisibility,
   displayName,
   drawingName,
+  drawingsFileOf,
   drawingsKey,
+  GEOMETRIC_TOOLS,
+  HIGHLIGHTER_WIDTH,
+  hasAnyPoints,
   intervalVisibility,
+  isBrushTool,
+  isClickTool,
+  isGeometricTool,
   isShapeTool,
   layoutDrawingOf,
   MAX_DRAWING_NAME,
+  MAX_DRAWING_POINTS,
   MAX_DRAWING_TEXT,
   MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
@@ -26,6 +36,7 @@ import {
   parseDrawingsRemoval,
   parseLayoutDrawings,
   parseSymbolDrawings,
+  pointsFit,
   recolorDrawing,
   SHAPE_TOOLS,
   sameDrawing,
@@ -572,7 +583,7 @@ describe('the list “Manage layout drawings” shows (GET /api/drawings/symbols
     expect(parseLayoutDrawings({ symbols: [twice, twice] })).toBeNull();
     expect(
       parseLayoutDrawings({
-        symbols: [{ symbol: 'A', drawings: [{ ...drawing, tool: 'brush' }] }],
+        symbols: [{ symbol: 'A', drawings: [{ ...drawing, tool: 'not-a-tool' }] }],
       }),
     ).toBeNull();
     expect(parseLayoutDrawings({ symbols: 'all' })).toBeNull();
@@ -600,9 +611,12 @@ describe('a removal’s body (POST /api/drawings/remove)', () => {
   });
 });
 
+/** D4a's eight shapes, of a set number of points. */
+const D4A_SHAPES = SHAPE_TOOLS.filter((tool) => !isClickTool(tool));
+
 describe('the geometric shapes (D4a)', () => {
   it('lists the Shapes section in TradingView’s menu order, after the trend line tools', () => {
-    expect(SHAPE_TOOLS).toEqual([
+    expect(D4A_SHAPES).toEqual([
       'rectangle',
       'rotated-rectangle',
       'circle',
@@ -612,8 +626,8 @@ describe('the geometric shapes (D4a)', () => {
       'curve',
       'double-curve',
     ]);
-    expect(DRAWING_TOOLS).toEqual([...TREND_LINE_TOOLS, ...SHAPE_TOOLS]);
-    expect(SHAPE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+    expect(DRAWING_TOOLS).toEqual([...TREND_LINE_TOOLS, ...GEOMETRIC_TOOLS]);
+    expect(D4A_SHAPES.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Rectangle',
       'Rotated rectangle',
       'Circle',
@@ -628,13 +642,13 @@ describe('the geometric shapes (D4a)', () => {
   });
 
   it('keeps each shape’s points, a curve’s bend points placed for it from its two clicks', () => {
-    expect(SHAPE_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 3, 2, 3, 3, 3, 3, 4]);
-    expect(SHAPE_TOOLS.map((tool) => toolClicks(tool))).toEqual([2, 3, 2, 3, 3, 3, 2, 2]);
+    expect(D4A_SHAPES.map((tool) => TOOL_POINTS[tool])).toEqual([2, 3, 2, 3, 3, 3, 3, 4]);
+    expect(D4A_SHAPES.map((tool) => toolClicks(tool))).toEqual([2, 3, 2, 3, 3, 3, 2, 2]);
     expect(toolClicks('pitchfork')).toBe(3);
   });
 
   it('starts each shape in TradingView’s own colors, filled at 20% but the curves', () => {
-    const looks = SHAPE_TOOLS.map((tool) => {
+    const looks = D4A_SHAPES.map((tool) => {
       const { color, width, lineStyle, fill } = defaultDrawingStyle(tool);
       return [tool, color, width, lineStyle, fill.on, fill.color];
     });
@@ -676,7 +690,7 @@ describe('the geometric shapes (D4a)', () => {
   });
 
   it('offers each shape’s settings as TradingView’s dialogs show them', () => {
-    const rows = SHAPE_TOOLS.map((tool) => {
+    const rows = D4A_SHAPES.map((tool) => {
       const o = TOOL_OPTIONS[tool];
       return [
         tool,
@@ -755,5 +769,182 @@ describe('the geometric shapes (D4a)', () => {
       { time: 1, price: 3 },
     ]);
     expect(recolorDrawing(channel, '#FF0000').style.fill.color).toBe('#FF000033');
+  });
+});
+
+describe('the Path, Polyline, Brush and Highlighter (D4b)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+
+  it('lists the Brushes, then the Shapes with the Path and Polyline, as TradingView’s menu', () => {
+    expect(BRUSH_TOOLS).toEqual(['brush', 'highlighter']);
+    expect(SHAPE_TOOLS).toEqual([
+      'rectangle',
+      'rotated-rectangle',
+      'path',
+      'circle',
+      'ellipse',
+      'polyline',
+      'triangle',
+      'arc',
+      'curve',
+      'double-curve',
+    ]);
+    expect(GEOMETRIC_TOOLS).toEqual([...BRUSH_TOOLS, ...SHAPE_TOOLS]);
+    expect(
+      ['brush', 'highlighter', 'path', 'polyline'].map((t) => TOOL_NAMES[t as 'path']),
+    ).toEqual(['Brush', 'Highlighter', 'Path', 'Polyline']);
+    expect([
+      isBrushTool('brush'),
+      isBrushTool('path'),
+      isClickTool('path'),
+      isClickTool('brush'),
+    ]).toEqual([true, false, true, false]);
+    expect(isGeometricTool('highlighter')).toBe(true);
+    expect(isGeometricTool('ray')).toBe(false);
+    expect(DRAWING_TOOLS.filter(hasAnyPoints)).toEqual([
+      'brush',
+      'highlighter',
+      'path',
+      'polyline',
+    ]);
+  });
+
+  it('keeps 2 to 1,000 points for them, and a set number for every other tool', () => {
+    for (const tool of ['brush', 'highlighter', 'path', 'polyline'] as const) {
+      expect(
+        [1, 2, 3, 40, MAX_DRAWING_POINTS, MAX_DRAWING_POINTS + 1].map((n) => pointsFit(tool, n)),
+      ).toEqual([false, true, true, true, true, false]);
+    }
+    expect([1, 2, 3].map((n) => pointsFit('trend-line', n))).toEqual([false, true, false]);
+    expect([3, 4, 5].map((n) => pointsFit('double-curve', n))).toEqual([false, true, false]);
+    const path = newDrawing('p1', 'path', [at(1, 1), at(2, 3), at(3, 2), at(4, 5)]);
+    expect(parseDrawing(JSON.parse(JSON.stringify(path)))?.points).toHaveLength(4);
+    const long = {
+      ...path,
+      points: Array.from({ length: MAX_DRAWING_POINTS + 1 }, (_, i) => at(i, i)),
+    };
+    expect(parseDrawing(long)).toBeNull();
+    expect(parseDrawing({ ...path, points: [at(1, 1)] })).toBeNull();
+  });
+
+  it('keeps a polyline closed when it has three corners or more; nothing else is ever closed', () => {
+    const corners = [at(1, 1), at(2, 3), at(3, 1)];
+    const polyline = { ...newDrawing('q1', 'polyline', corners), closed: true };
+    expect(newDrawing('q0', 'polyline', corners).closed).toBe(false);
+    expect(parseDrawing(polyline)?.closed).toBe(true);
+    expect(parseDrawing({ ...polyline, points: corners.slice(0, 2) })?.closed).toBe(false);
+    expect(parseDrawing({ ...polyline, closed: 'yes' })?.closed).toBe(false);
+    expect(parseDrawing({ ...newDrawing('x', 'path', corners), closed: true })?.closed).toBe(false);
+    // An older file's drawings read as open.
+    const { closed: _closed, ...older } = newDrawing('q2', 'polyline', corners);
+    expect(parseDrawing(older)?.closed).toBe(false);
+  });
+
+  it('starts each in TradingView’s own look (the Charting Library’s, measured on its images)', () => {
+    const looks = (['path', 'polyline', 'brush', 'highlighter'] as const).map((tool) => {
+      const { color, width, lineStyle, leftEnd, rightEnd, fill } = defaultDrawingStyle(tool);
+      return [tool, color, width, lineStyle, leftEnd, rightEnd, fill.on, fill.color];
+    });
+    expect(looks).toEqual([
+      ['path', DRAWING_BLUE, 2, 'solid', 'normal', 'arrow', false, '#2962FF33'],
+      ['polyline', '#00BCD4', 2, 'solid', 'normal', 'normal', true, '#00BCD433'],
+      ['brush', '#00BCD4', 2, 'solid', 'normal', 'normal', false, '#00BCD41A'],
+      [
+        'highlighter',
+        '#F2364533',
+        HIGHLIGHTER_WIDTH,
+        'solid',
+        'normal',
+        'normal',
+        false,
+        '#2962FF33',
+      ],
+    ]);
+    expect(HIGHLIGHTER_WIDTH).toBe(20);
+    // A stored highlighter keeps its width, though it's none the line picker offers.
+    const stroke = newDrawing('h1', 'highlighter', [at(1, 1), at(2, 2)]);
+    expect(parseDrawing(JSON.parse(JSON.stringify(stroke)))?.style.width).toBe(20);
+  });
+
+  it('offers each one’s settings, and a Background button on the toolbar for the filled shapes', () => {
+    const rows = (['path', 'polyline', 'brush', 'highlighter'] as const).map((tool) => {
+      const o = TOOL_OPTIONS[tool];
+      return [tool, o.lineName, o.fill, o.ends, o.coordinates, o.colorOnly, o.toolbarFill];
+    });
+    expect(rows).toEqual([
+      ['path', 'Line', 'none', true, false, false, false],
+      ['polyline', 'Border', 'color', false, false, false, true],
+      ['brush', 'Line', 'color', true, false, false, false],
+      ['highlighter', 'Line', 'none', false, false, true, false],
+    ]);
+    // D4a's: the filled shapes have the button, the curves (TradingView's toolbar) not.
+    expect(SHAPE_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarFill)).toEqual([
+      'rectangle',
+      'rotated-rectangle',
+      'circle',
+      'ellipse',
+      'polyline',
+      'triangle',
+      'arc',
+    ]);
+    expect(TOOL_OPTIONS['parallel-channel'].toolbarFill).toBe(false);
+  });
+
+  it('gives the line color to a brush’s or polyline’s line alone, the highlighter’s with its opacity', () => {
+    const brush = newDrawing('b1', 'brush', [at(1, 1), at(2, 2)]);
+    const recolored = recolorDrawing(brush, '#FF0000');
+    expect([recolored.style.color, recolored.style.fill.color]).toEqual(['#FF0000', '#00BCD41A']);
+    const polyline = recolorDrawing(newDrawing('q', 'polyline', [at(1, 1), at(2, 2)]), '#00FF00');
+    expect([polyline.style.color, polyline.style.fill.color]).toEqual(['#00FF00', '#00BCD433']);
+    // The color editor keeps the opacity it was opened with.
+    const marker = recolorDrawing(
+      newDrawing('h', 'highlighter', [at(1, 1), at(2, 2)]),
+      '#2962FF33',
+    );
+    expect(marker.style.color).toBe('#2962FF33');
+  });
+});
+
+describe('curves bending through their points, an older file’s converted once (D4b)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+
+  it('turns a curve’s control point into its middle, (start + 2 × control + end) / 4', () => {
+    const curve = newDrawing('c', 'curve', [at(0, 0), at(400, 0), at(200, 100)]);
+    expect(curveThroughPoints(curve).points).toEqual([at(0, 0), at(400, 0), at(200, 50)]);
+  });
+
+  it('turns a double curve’s two controls into its points a third and two thirds along', () => {
+    const double = newDrawing('d', 'double-curve', [
+      at(0, 0),
+      at(270, 0),
+      at(0, 270),
+      at(270, 270),
+    ]);
+    // The cubic (0,0) (0,270) (270,270) (270,0) at t = 1/3 and 2/3.
+    const [, , third, twoThirds] = curveThroughPoints(double).points;
+    expect(third?.time).toBeCloseTo(70, 9);
+    expect(third?.price).toBeCloseTo(180, 9);
+    expect(twoThirds?.time).toBeCloseTo(200, 9);
+    expect(twoThirds?.price).toBeCloseTo(180, 9);
+  });
+
+  it('leaves every other drawing as it is', () => {
+    const line = newDrawing('l', 'trend-line', [at(0, 0), at(10, 10)]);
+    const triangle = newDrawing('t', 'triangle', [at(0, 0), at(10, 10), at(20, 0)]);
+    expect(curveThroughPoints(line)).toBe(line);
+    expect(curveThroughPoints(triangle)).toBe(triangle);
+  });
+
+  it('converts an older file’s curves as it’s read, and not a file that says they bend through', () => {
+    const curve = newDrawing('c', 'curve', [at(0, 0), at(400, 0), at(200, 100)]);
+    const older = JSON.parse(JSON.stringify({ version: 1, symbols: { 'A:B': [curve] } }));
+    expect(parseDrawingsFile(older)?.symbols['A:B']?.[0]?.points[2]).toEqual(at(200, 50));
+    const current = JSON.parse(JSON.stringify(drawingsFileOf({ 'A:B': [curve] })));
+    expect(current.curvesThrough).toBe(true);
+    expect(parseDrawingsFile(current)?.symbols['A:B']?.[0]?.points[2]).toEqual(at(200, 100));
+    // Read again, it stays as it is.
+    expect(parseDrawingsFile(parseDrawingsFile(older))?.symbols['A:B']?.[0]?.points[2]).toEqual(
+      at(200, 50),
+    );
   });
 });

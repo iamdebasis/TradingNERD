@@ -100,7 +100,7 @@ describe('a tool’s last style (D3b)', () => {
       version: 1,
       tools: {
         pitchfork: { color: '#ffb74d', text: { value: 'not kept' } },
-        brush: { color: '#000000' },
+        'not-a-tool': { color: '#000000' },
         ray: 'red',
       },
     });

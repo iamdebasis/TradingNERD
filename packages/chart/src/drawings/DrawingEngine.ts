@@ -5,12 +5,16 @@ import {
   type DrawingStyle,
   type DrawingTool,
   defaultDrawingStyle,
+  type GeometricTool,
+  hasAnyPoints,
+  isBrushTool,
+  isClickTool,
+  isGeometricTool,
   isPitchforkTool,
-  isShapeTool,
+  MAX_DRAWING_POINTS,
   newDrawing,
   newDrawingId,
   type Resolution,
-  type ShapeTool,
   styleWithoutText,
   TOOL_POINTS,
   toolClicks,
@@ -52,14 +56,15 @@ import {
 import { TimeMap } from './timeMap';
 
 /**
- * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D3a): which are drawn on
- * each pane and where, the pointer's work on them (placing a tool's points, selecting one or
- * several, dragging a point or every drawing selected, Shift's 45° and its straight moves, Ctrl/⌘
- * + click to add to the selection, Ctrl/⌘ + drag to clone or to draw a box that selects, the
- * eraser), the arrow keys' moves, a right-click's drawing, and the toolbar's modes (magnet, keep
- * drawing, lock and hide all). The app keeps the drawings (per symbol, saved, with undo); the
- * engine tells it of each edit and is given the new list back. A new drawing, and the one being
- * placed, take the style the app gives its tool: the last one given a drawing of it (D3b).
+ * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D4b): which are drawn on
+ * each pane and where, the pointer's work on them (placing a tool's points, a Path's and a
+ * Polyline's click by click, a Brush's and a Highlighter's stroke as the pointer goes, selecting
+ * one or several, dragging a point or every drawing selected, Shift's 45° and its straight moves,
+ * Ctrl/⌘ + click to add to the selection, Ctrl/⌘ + drag to clone or to draw a box that selects,
+ * the eraser), the arrow keys' moves, a right-click's drawing, and the toolbar's modes (magnet,
+ * keep drawing, lock and hide all). The app keeps the drawings (per symbol, saved, with undo);
+ * the engine tells it of each edit and is given the new list back. A new drawing, and the one
+ * being placed, take the style the app gives its tool: the last one given a drawing of it (D3b).
  */
 
 /** TradingView's cursors (the left toolbar's first button). */
@@ -179,10 +184,11 @@ export interface PlacedShape {
   fillsTakeClicks: boolean;
   /** Ends with an arrow: its tip, and the point it points away from. */
   arrows: [Pt, Pt][];
-  /** Lines of many points in its own look: a shape's outline, a circle, an arc, a curve (D4a). */
+  /**
+   * Lines of many points in its own look: a shape's outline, a circle, an arc, a curve (D4a), a
+   * path, a polyline, a stroke (D4b).
+   */
   paths: ShapePath[];
-  /** Thin lines shown while it's selected: a curve's ends to its bend points (D4a). */
-  guides: [Pt, Pt][];
   handles: Handle[];
   /** Where a channel's text goes. */
   frame: TextFrame | null;
@@ -190,6 +196,12 @@ export interface PlacedShape {
   label: PartLabel | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
+  /**
+   * Its marks on the axes have labels: every drawing's but those of any number of points, whose
+   * axes show only the band they span (TradingView's images of a selected polyline and brush,
+   * September 2025; D4b).
+   */
+  axisLabels: boolean;
   /** Anchored on this pane (not a vertical line from another). */
   own: boolean;
   /** The pane it's shown on, and its size. */
@@ -199,6 +211,12 @@ export interface PlacedShape {
 
 /** The pointer must move this far before a press counts as a drag, CSS px. */
 const DRAG_START = 3;
+/**
+ * A Brush's or Highlighter's stroke takes a point each time the pointer has gone this far from the
+ * last, CSS px, twice as far each time it's thinned to MAX_DRAWING_POINTS (ours: TradingView
+ * doesn't say; provisional §11).
+ */
+export const STROKE_STEP = 3;
 /** Beyond the pane's edges a full-width or full-height line runs this far, so its end never shows. */
 const EDGE = 4;
 /** Where a horizontal line's handle sits across the pane, and a vertical line's down it. */
@@ -228,6 +246,19 @@ interface Placing {
   closing: boolean;
   /** Shift held at the last press or move: an ellipse's second click then finishes a circle. */
   shift: boolean;
+  /**
+   * A Path or Polyline (D4b): where its first point was pressed and where its last placed point
+   * was let go, on the pane, as the pointer was (before the magnet), for the clicks that finish it.
+   */
+  firstAt: Pt;
+  lastAt: Pt;
+  /** A polyline's last press was on its first point: it's closed into a shape when let go. */
+  closed: boolean;
+  /**
+   * A Brush's or Highlighter's stroke (D4b): its last point on the pane, and how far the pointer
+   * goes from it for the next (STROKE_STEP, doubled at each thinning); null for every other tool.
+   */
+  stroke: { last: Pt; step: number } | null;
 }
 
 interface Drag {
@@ -288,6 +319,21 @@ export class DrawingEngine {
       shapes: PlacedShape[];
     }
   >();
+  /**
+   * Each drawing's shape on each pane, kept while the drawing (the same object) and the pane's
+   * view and bars stay as they were: a move while one drawing is placed or dragged works out that
+   * one alone, not a hundred others' (a thousand-point stroke's smoothing each, D4b).
+   */
+  private drawnCache = new Map<
+    number,
+    {
+      stamp: string;
+      bars: readonly Bar[];
+      length: number;
+      last: Bar | undefined;
+      shapes: WeakMap<Drawing, PlacedShape | null>;
+    }
+  >();
   /** Counts the engine's changes: each repaint it asks for. */
   private version = 0;
   /** Regressions worked out on these bars, by their range and inputs. */
@@ -335,9 +381,13 @@ export class DrawingEngine {
     return this.settings;
   }
 
-  /** The bars or their interval changed: anchor times map to new places. */
+  /**
+   * The bars or their interval changed: anchor times map to new places, and a regression waiting
+   * on older history may have it (or know there's none).
+   */
   barsChanged(): void {
     this.map = null;
+    this.drawnCache.clear();
     this.version++;
     this.askHistory();
     this.host.requestUpdate();
@@ -364,8 +414,10 @@ export class DrawingEngine {
   }
 
   /**
-   * Escape: a drawing being placed or dragged is let go, else the selection, else the tool.
-   * True when it did something.
+   * Escape: a drawing being placed or dragged is let go, else the selection, else the tool; a
+   * Path or Polyline being placed is finished at the points placed ("To complete the drawing,
+   * simply double-click on the final point or press the Esc key": TradingView's Help Center,
+   * Path; the Polyline's "remain open"). True when it did something.
    */
   cancel(): boolean {
     if (this.box) {
@@ -375,8 +427,12 @@ export class DrawingEngine {
       return true;
     }
     if (this.placing) {
-      this.stopPlacing();
-      this.events.onToolDone?.();
+      if (isClickTool(this.placing.tool)) {
+        this.finishPlacing();
+      } else {
+        this.stopPlacing();
+        this.events.onToolDone?.();
+      }
       this.update();
       return true;
     }
@@ -416,6 +472,49 @@ export class DrawingEngine {
       return moved;
     });
     if (changed) this.edit(next);
+    return true;
+  }
+
+  /**
+   * The browser took the press away (pointercancel): a Path or Polyline being placed keeps the
+   * points it has and waits for the next click; anything else is let go, as Escape lets it go.
+   */
+  pointerCancel(): void {
+    const placing = this.placing;
+    if (placing && isClickTool(placing.tool)) {
+      placing.pressed = false;
+      placing.dragged = false;
+      placing.advancing = false;
+      placing.closing = false;
+      placing.closed = false;
+      this.update();
+      return;
+    }
+    this.cancel();
+  }
+
+  /**
+   * A right-click while drawing (D4b): a Path or Polyline being placed is finished at the points
+   * placed, open ("finish drawing the polyline by double-clicking, right-clicking, or pressing the
+   * Esc key — in this case the shape will remain open": TradingView's Help Center, Polyline; a
+   * Path is drawn the same way, its blog, 18 September 2020); a Brush or Highlighter is left, a
+   * stroke the same press began let go ("To exit the drawing mode, right-click in an empty area of
+   * the chart or select Crosshair": its blog, Highlighter, 11 December 2020; a Mac's Ctrl + click
+   * presses before it's a right-click). True when it did either: no menu opens, not the
+   * browser's either.
+   */
+  rightClick(): boolean {
+    const placing = this.placing;
+    if (placing && isClickTool(placing.tool)) {
+      this.finishPlacing();
+      this.update();
+      return true;
+    }
+    const tool = placing?.tool ?? this.settings.tool;
+    if (!tool || !isBrushTool(tool)) return false;
+    if (placing) this.stopPlacing();
+    this.events.onToolDone?.();
+    this.update();
     return true;
   }
 
@@ -486,6 +585,8 @@ export class DrawingEngine {
     }
     const drawing = this.find(hit.id);
     if (!drawing) return false;
+    // A stroke's ends move it whole, as its line does (ours: TradingView doesn't say, §11).
+    const handle = hit.handle !== null && isBrushTool(drawing.tool) ? null : hit.handle;
     const fixed = drawing.locked || this.settings.lockAll;
     if (cursor === 'eraser') {
       if (!fixed) {
@@ -496,7 +597,7 @@ export class DrawingEngine {
       this.suspend();
       return true;
     }
-    const body = hit.handle === null;
+    const body = handle === null;
     const among = this.selected.includes(drawing.id);
     // Ctrl/⌘ on a drawing's body: a click adds it to the selection or takes it out, a drag clones
     // it, or every drawing selected with it (Help Center, How to clone drawings: "Multiselected
@@ -514,7 +615,7 @@ export class DrawingEngine {
         : [drawing];
     this.drag = {
       id: drawing.id,
-      handle: hit.handle,
+      handle,
       pane: input.pane,
       start: input,
       startLogical: this.host.xToLogical(input.x),
@@ -562,12 +663,28 @@ export class DrawingEngine {
     else this.updateCursor();
   }
 
-  /** The press was let go. */
-  pointerUp(input: PointerInput | null): void {
+  /**
+   * The press was let go. True when it finished a Path or Polyline being placed by a click on its
+   * last or first point: the double-click that does it then opens no settings (D4b).
+   */
+  pointerUp(input: PointerInput | null): boolean {
     const placing = this.placing;
     if (placing) {
       if (input && input.pane === placing.pane) this.movePlacing(input);
       placing.pressed = false;
+      // A stroke ends where the press is let go (D4b).
+      if (placing.stroke) {
+        this.finishPlacing();
+        this.update();
+        return false;
+      }
+      if (isClickTool(placing.tool)) {
+        const finished = placing.closing;
+        if (finished) this.finishPlacing();
+        else if (placing.advancing || placing.dragged) this.placeClick(placing, input);
+        this.update();
+        return finished;
+      }
       const last = placing.points.length - 1;
       if (last === 0 || placing.closing) {
         this.finishPlacing();
@@ -586,7 +703,7 @@ export class DrawingEngine {
         }
       }
       this.update();
-      return;
+      return false;
     }
     const box = this.box;
     if (box) {
@@ -598,7 +715,7 @@ export class DrawingEngine {
       );
       this.resume();
       this.update();
-      return;
+      return false;
     }
     const drag = this.drag;
     if (drag) {
@@ -624,6 +741,7 @@ export class DrawingEngine {
     }
     this.resume();
     this.update();
+    return false;
   }
 
   // ---- what's drawn ----
@@ -660,13 +778,29 @@ export class DrawingEngine {
     ) {
       return cached.shapes;
     }
+    const last = bars[bars.length - 1];
+    let drawn = this.drawnCache.get(pane);
+    if (
+      !drawn ||
+      drawn.stamp !== stamp ||
+      drawn.bars !== bars ||
+      drawn.length !== bars.length ||
+      drawn.last !== last
+    ) {
+      drawn = { stamp, bars, length: bars.length, last, shapes: new WeakMap() };
+      this.drawnCache.set(pane, drawn);
+    }
     const shapes: PlacedShape[] = [];
     for (const drawing of this.shown()) {
       const own = drawing.pane === key;
       // A vertical line crosses every pane (the capture's extendLine), its handle on its own.
       const across = drawing.tool === 'vertical-line' || drawing.tool === 'cross-line';
       if (!own && !(across && this.host.paneIndex(drawing.pane) !== null)) continue;
-      const shape = this.shapeOf(drawing, pane, size, own);
+      let shape = drawn.shapes.get(drawing);
+      if (shape === undefined) {
+        shape = this.shapeOf(drawing, pane, size, own);
+        drawn.shapes.set(drawing, shape);
+      }
       if (shape) shapes.push(shape);
     }
     this.shapeCache.set(pane, {
@@ -770,7 +904,7 @@ export class DrawingEngine {
   debug(): {
     drawings: Drawing[];
     selection: string[];
-    placing: { tool: DrawingTool; points: DrawingPoint[]; index: number } | null;
+    placing: { tool: DrawingTool; points: DrawingPoint[]; index: number; closed: boolean } | null;
     dragging: string | null;
     box: Rect | null;
     hover: string | null;
@@ -785,6 +919,7 @@ export class DrawingEngine {
             tool: this.placing.tool,
             points: this.placing.points.map((p) => ({ ...p })),
             index: this.placing.index,
+            closed: this.placing.closed,
           }
         : null,
       dragging: this.drag?.id ?? null,
@@ -935,7 +1070,6 @@ export class DrawingEngine {
       fillsTakeClicks: false,
       arrows: [],
       paths: [],
-      guides: [],
       handles: [],
       frame: null,
       label: null,
@@ -945,11 +1079,12 @@ export class DrawingEngine {
         price: point.price,
         time: point.time,
       })),
+      axisLabels: true,
       own,
       pane,
       size,
     };
-    if (isShapeTool(drawing.tool)) return own ? this.shapeToolShape(shape, drawing.tool) : null;
+    if (isGeometricTool(drawing.tool)) return own ? this.shapeToolShape(shape, drawing.tool) : null;
     if (TOOL_POINTS[drawing.tool] === 3 || drawing.tool === 'regression-trend') {
       return own ? this.partsShape(shape) : null;
     }
@@ -1063,19 +1198,22 @@ export class DrawingEngine {
     shape.frame = parts.frame;
     shape.label = parts.label ?? null;
     shape.paths = parts.paths ?? [];
-    shape.guides = parts.guides ?? [];
     if (parts.arrows) shape.arrows = parts.arrows;
   }
 
   /**
-   * A geometric shape on its own pane (D4a), from shapes.ts. A rotated rectangle marks its four
-   * corners on the axes (TradingView's image of a selected one, August 2026); the others their
-   * points.
+   * A geometric shape on its own pane (D4a, D4b), from shapes.ts. A rotated rectangle marks its
+   * four corners on the axes (TradingView's image of a selected one, August 2026); a drawing of
+   * any number of points only the band its points span; the others their points. A stroke being
+   * drawn shows no handles.
    */
-  private shapeToolShape(shape: PlacedShape, tool: ShapeTool): PlacedShape | null {
+  private shapeToolShape(shape: PlacedShape, tool: GeometricTool): PlacedShape | null {
     if (shape.points.some((point) => point === null)) return null;
     const points = shape.points as Pt[];
-    this.takeParts(shape, shapeParts(tool, points, shape.drawing.style, shape.size));
+    const { drawing } = shape;
+    this.takeParts(shape, shapeParts(tool, points, drawing.style, shape.size, drawing.closed));
+    if (hasAnyPoints(tool)) shape.axisLabels = false;
+    if (isBrushTool(tool) && drawing.id === PREVIEW_ID) shape.handles = [];
     if (tool === 'rotated-rectangle') {
       const corners = rotatedCorners(points);
       if (corners) {
@@ -1307,6 +1445,16 @@ export class DrawingEngine {
       placing.downAt = { x: input.x, y: input.y };
       placing.dragged = false;
       placing.shift = input.shift;
+      if (isClickTool(placing.tool)) {
+        // A press on its last point finishes a Path or Polyline (a double-click's second), one
+        // on a polyline's first closes it; anywhere else places its next point (D4b).
+        const end = this.clickEnd(placing, input);
+        if (end) {
+          placing.closing = true;
+          placing.closed = end === 'first';
+        } else placing.advancing = true;
+        return;
+      }
       if (placing.index >= placing.points.length - 1 || this.circleNow(placing)) {
         placing.closing = true;
       } else placing.advancing = true;
@@ -1315,10 +1463,15 @@ export class DrawingEngine {
     // A regression trend is worked out from the symbol's prices: only on the price pane (ours;
     // TradingView doesn't say, §11).
     if (tool === 'regression-trend' && key !== null) return;
-    const point = this.anchorAt(input);
+    // A stroke starts where it's pressed, between bars too and with no magnet: it follows the
+    // pointer's own path (D4b).
+    const stroke = isBrushTool(tool);
+    const point = stroke ? this.strokeAt(input.pane, input.x, input.y) : this.anchorAt(input);
     if (!point) return;
-    // A curve is placed by its two ends, its bend points worked out from them (D4a).
-    const count = toolClicks(tool);
+    // A curve is placed by its two ends, its bend points worked out from them (D4a); a Path and a
+    // Polyline start with their first point and the next following the pointer (D4b).
+    const count = stroke ? 1 : toolClicks(tool);
+    const at = { x: input.x, y: input.y };
     this.placing = {
       tool,
       pane: input.pane,
@@ -1326,17 +1479,25 @@ export class DrawingEngine {
       points: Array.from({ length: count }, () => ({ ...point })),
       index: Math.min(1, count - 1),
       pressed: true,
-      downAt: { x: input.x, y: input.y },
+      downAt: at,
       dragged: false,
       advancing: false,
       closing: false,
       shift: input.shift,
+      firstAt: at,
+      lastAt: at,
+      closed: false,
+      stroke: stroke ? { last: at, step: STROKE_STEP } : null,
     };
   }
 
   private movePlacing(input: PointerInput): void {
     const placing = this.placing;
     if (!placing) return;
+    if (placing.stroke) {
+      this.moveStroke(placing, placing.stroke, input);
+      return;
+    }
     const { index, points } = placing;
     placing.shift = input.shift;
     // Shift keeps the second point at 45° steps from the first, where the tool has that rule; a
@@ -1363,20 +1524,94 @@ export class DrawingEngine {
     this.stopPlacing();
     const points = this.placedOf(placing);
     if (!degenerate(placing.tool, points)) {
-      const drawing = this.newOf(this.newId(), placing.tool, points, placing.key);
+      const made = this.newOf(this.newId(), placing.tool, points, placing.key);
+      // A polyline closed on its first point, with three corners or more (D4b).
+      const drawing = placing.closed && points.length >= 3 ? { ...made, closed: true } : made;
       this.edit([...this.drawings, drawing]);
       this.setSelection([drawing.id]);
     }
-    if (!this.settings.keepDrawing) this.events.onToolDone?.();
+    // A Brush or Highlighter stays chosen after each stroke, until a right-click or the cursor
+    // ("To exit the drawing mode, right-click in an empty area of the chart or select
+    // Crosshair": TradingView's blog, Highlighter, 11 December 2020; the Brush's the same, ours).
+    if (!this.settings.keepDrawing && !isBrushTool(placing.tool)) this.events.onToolDone?.();
+  }
+
+  /**
+   * Where a press falls on a Path or Polyline being placed (D4b): on its last point placed
+   * ('last', which finishes it: "double-click on the final point", TradingView's Help Center,
+   * Path), on a polyline's first with three placed or more ('first', which closes it: "once the
+   * last point is connected with the first point of the figure, the shape will be completed",
+   * its Help Center, Polyline), or neither. A point is pressed within HANDLE_HIT of where it
+   * shows, or of where it was clicked, which the magnet may have moved it from (ours, §11).
+   */
+  private clickEnd(placing: Placing, input: PointerInput): 'last' | 'first' | null {
+    const placed = this.toPixels(placing.pane, placing.points.slice(0, placing.index)) ?? [];
+    const near = (...points: (Pt | undefined)[]) =>
+      points.some(
+        (point) =>
+          point !== undefined && Math.hypot(point.x - input.x, point.y - input.y) <= HANDLE_HIT,
+      );
+    if (placing.tool === 'polyline' && placing.index >= 3 && near(placed[0], placing.firstAt)) {
+      return 'first';
+    }
+    return near(placed[placed.length - 1], placing.lastAt) ? 'last' : null;
+  }
+
+  /**
+   * A click (or a drag) let go placed a Path's or Polyline's point where the pointer is: its next
+   * point follows the pointer, until it has MAX_DRAWING_POINTS, when it's done.
+   */
+  private placeClick(placing: Placing, input: PointerInput | null): void {
+    const { points } = placing;
+    const placed = points[placing.index] as DrawingPoint;
+    placing.index += 1;
+    points[placing.index] = { ...placed };
+    if (input && input.pane === placing.pane) placing.lastAt = { x: input.x, y: input.y };
+    placing.advancing = false;
+    placing.dragged = false;
+    if (placing.index >= MAX_DRAWING_POINTS) this.finishPlacing();
+  }
+
+  /**
+   * A stroke's next point, where the pointer is once it's STROKE_STEP from the last; past
+   * MAX_DRAWING_POINTS every other point goes (its ends kept) and the step doubles, so a long
+   * stroke keeps its whole length (D4b).
+   */
+  private moveStroke(placing: Placing, stroke: { last: Pt; step: number }, input: PointerInput) {
+    if (Math.hypot(input.x - stroke.last.x, input.y - stroke.last.y) < stroke.step) return;
+    const point = this.strokeAt(placing.pane, input.x, input.y);
+    if (!point) return;
+    stroke.last = { x: input.x, y: input.y };
+    placing.dragged = true;
+    let points = [...placing.points, point];
+    if (points.length > MAX_DRAWING_POINTS) {
+      points = points.filter((_, i) => i % 2 === 0 || i === points.length - 1);
+      stroke.step *= 2;
+    }
+    placing.points = points;
+    placing.index = points.length - 1;
+  }
+
+  /** A stroke's point at a pane position: where the pointer is, between bars too, no magnet. */
+  private strokeAt(pane: number, x: number, y: number): DrawingPoint | null {
+    const logical = this.host.xToLogical(x);
+    const price = this.host.yToPrice(pane, y);
+    const map = this.timeMap();
+    if (logical === null || price === null || map.length === 0) return null;
+    const time = map.timeOf(logical);
+    return Number.isFinite(time) ? { time, price } : null;
   }
 
   /**
    * A drawing's points as kept once placed: a channel's third as its first two set it; a curve's
    * bend points from its two ends; an ellipse finished at its second click with Shift, a circle
-   * (D4a).
+   * (D4a); a Path's or Polyline's points placed, the one following the pointer left out, and a
+   * stroke's, each without a point repeating the one before it (D4b).
    */
   private placedOf(placing: Placing): DrawingPoint[] {
     const { tool, points, pane } = placing;
+    if (isClickTool(tool)) return withoutRepeats(points.slice(0, placing.index));
+    if (isBrushTool(tool)) return withoutRepeats(points);
     if (tool === 'curve' || tool === 'double-curve' || this.circleNow(placing)) {
       return this.completedShape(tool, pane, points.slice(0, 2)) ?? points;
     }
@@ -1509,7 +1744,7 @@ export class DrawingEngine {
         return;
       }
       const points = base.points.map((point) => ({ ...point }));
-      const other = points.length === 2 ? points[1 - drag.handle] : undefined;
+      const other = points.length === 2 && shift45(base.tool) ? points[1 - drag.handle] : undefined;
       const point = this.anchorAt(input, other);
       const was = points[drag.handle];
       if (!point || !was) return;
@@ -1592,8 +1827,8 @@ export class DrawingEngine {
   /**
    * A shape's handle dragged by its tool's rule (shapes.ts, D4a), the pointer on its bar at the
    * magnet's price: a rectangle's corner a square with Shift, a circle's edge point at 45° steps.
-   * Undefined for a handle that moves its own point (a triangle's, a curve's), null when it can't
-   * be placed now.
+   * Undefined for a handle that moves its own point (a triangle's, a curve's, a path's, a
+   * polyline's), null when it can't be placed now.
    */
   private dragShape(
     base: Drawing,
@@ -1601,7 +1836,7 @@ export class DrawingEngine {
     input: PointerInput,
   ): DrawingPoint[] | null | undefined {
     const { tool } = base;
-    if (!isShapeTool(tool)) return undefined;
+    if (!isGeometricTool(tool)) return undefined;
     const [p0, p1] = base.points;
     if (!p0 || !p1) return null;
     let anchor: DrawingPoint | null;
@@ -1667,18 +1902,28 @@ export class DrawingEngine {
   }
 }
 
+/** Two points in one place: the same time and price. */
+function samePoint(p?: DrawingPoint, q?: DrawingPoint): boolean {
+  return p !== undefined && q !== undefined && p.time === q.time && p.price === q.price;
+}
+
+/** Points without one that repeats the point before it. */
+function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
+  return points.filter((point, i) => i === 0 || !samePoint(point, points[i - 1]));
+}
+
 /**
  * Points that make nothing to see or take, so nothing is drawn: a line's two, or a channel's
- * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place.
+ * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
+ * fewer than two of a drawing of any number of points, or all of them in one place (D4b).
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
-  const same = (p?: DrawingPoint, q?: DrawingPoint) =>
-    p !== undefined && q !== undefined && p.time === q.time && p.price === q.price;
+  if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
   if (points.length < 2) return false;
   if (tool === 'regression-trend') return a?.time === b?.time;
-  if (isPitchforkTool(tool) || tool === 'triangle') return same(a, b) && same(b, c);
-  return same(a, b);
+  if (isPitchforkTool(tool) || tool === 'triangle') return samePoint(a, b) && samePoint(b, c);
+  return samePoint(a, b);
 }
 
 /**
@@ -1687,10 +1932,11 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
  * (TradingView's blog, Alignment of drawings at 45 degrees on mobile devices, 8 August 2024, lists
  * Circle, Rectangle, Rotated Rectangle and Ellipse). A rectangle's Shift makes a square instead;
  * a triangle, an arc and the curves have none ("Removed Shift rules TV does not have: … triangle",
- * the capture's changelog).
+ * the capture's changelog), nor the Path, Polyline, Brush and Highlighter, which that list leaves
+ * out too (D4b).
  */
 function shift45(tool: DrawingTool): boolean {
-  if (!isShapeTool(tool)) return true;
+  if (!isGeometricTool(tool)) return true;
   return tool === 'circle' || tool === 'rotated-rectangle' || tool === 'ellipse';
 }
 

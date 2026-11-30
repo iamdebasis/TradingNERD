@@ -8,7 +8,7 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
-import type { DrawingEngine, PlacedShape } from './DrawingEngine';
+import type { AxisPoint, DrawingEngine, PlacedShape } from './DrawingEngine';
 import { along, type Pt, type Rect } from './geometry';
 import {
   cutSegment,
@@ -55,6 +55,25 @@ export interface DrawingLayerHost {
 const AXIS_BAND = 0.25;
 /** A line's middle point (provisional, §11). */
 const MIDDLE_POINT_RADIUS = 3;
+
+/**
+ * The lowest and highest of a drawing's marks on an axis, across (x) or down (y), or null with
+ * fewer than two: worked out only for a drawing selected, with no array made for it, as a
+ * stroke has a thousand marks and the axes paint at every frame (D4b).
+ */
+function spanOf(axis: readonly AxisPoint[], along: 'x' | 'y'): [number, number] | null {
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  let count = 0;
+  for (const point of axis) {
+    const value = point[along];
+    if (value === null) continue;
+    count++;
+    if (value < low) low = value;
+    if (value > high) high = value;
+  }
+  return count >= 2 ? [low, high] : null;
+}
 /** Horizontal lines' text sits this far in from their ends (the capture's). */
 const H_TEXT_INSET = 3;
 
@@ -64,9 +83,6 @@ const H_TEXT_INSET = 3;
  */
 const BOX_COLOR = '#2962FF';
 const BOX_FILL = 0.1;
-
-/** A curve's guide lines' opacity, its line's color (the capture's 0.3; provisional, §11). */
-const GUIDE_OPACITY = 0.3;
 
 /** TradingView's vertical alignment says which side of the text meets the line. */
 const SIDE_OF: Record<VAlign, TextSide> = { bottom: 'above', middle: 'on', top: 'below' };
@@ -104,7 +120,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   private redraw: (() => void) | null = null;
   /** The still drawings under and over those moving, while some do. */
   private readonly still = new Map<StillName, StillLayer>();
-  /** A number for each drawing object, so a still layer knows when one changed. */
+  /** A number for each shape the engine works out, so a still layer knows when one changed. */
   private readonly serials = new WeakMap<object, number>();
   private serial = 0;
 
@@ -267,6 +283,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   ): HTMLCanvasElement | null {
     if (shapes.length === 0) return null;
     const { engine } = this.host;
+    // Each shape as the engine worked it out: a new one whenever its drawing, the view or the
+    // bars change (DrawingEngine.shapes), so its number stands for everything about it, however
+    // many points it has (a stroke's thousand, D4b).
     const key = [
       size.width,
       size.height,
@@ -275,8 +294,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       ...shapes.map((shape) => {
         const { drawing } = shape;
         const state = `${engine.isSelected(drawing.id) ? 's' : ''}${engine.isHovered(drawing.id) ? 'h' : ''}`;
-        const at = shape.points.map((point) => (point ? `${point.x},${point.y}` : '-')).join(';');
-        return `${this.serialOf(drawing)}${state}:${at}`;
+        return `${this.serialOf(shape)}${state}`;
       }),
     ].join('|');
     const kept = this.still.get(which);
@@ -324,16 +342,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         ? shape.lines.flatMap((line) => cutSegment(line, gap))
         : shape.lines;
     strokeSegments(ctx, lines, style);
+    // A path is one stroke, so a highlighter's see-through color is no darker where it crosses
+    // itself (D4b).
     for (const path of shape.paths) strokePath(ctx, path.points, path.closed, style, path.square);
-    // A curve's ends to its bend points, thin and faint, while it's selected (the capture's;
-    // provisional, §11).
-    if (shape.guides.length > 0 && this.host.engine.isSelected(drawing.id)) {
-      strokeSegments(ctx, shape.guides, {
-        color: withAlpha(style.color, GUIDE_OPACITY),
-        width: 1,
-        lineStyle: 'dashed',
-      });
-    }
     for (const [tip, from] of shape.arrows) {
       drawArrowHead(ctx, tip, from, style.color, style.width);
     }
@@ -485,11 +496,11 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         const selected = engine.isSelected(drawing.id);
         if (drawing.tool === 'vertical-line') continue;
         // A selected drawing's span between its lowest and highest marked prices.
-        const ys = shape.axis.flatMap((point) => (point.y === null ? [] : [point.y]));
-        if (selected && ys.length >= 2) {
-          const top = Math.min(...ys);
+        const span = selected ? spanOf(shape.axis, 'y') : null;
+        if (span) {
+          const [top, bottom] = span;
           ctx.fillStyle = withAlpha(style.color, AXIS_BAND);
-          ctx.fillRect(0, top, mediaSize.width, Math.max(...ys) - top);
+          ctx.fillRect(0, top, mediaSize.width, bottom - top);
         }
         const always =
           drawing.tool === 'horizontal-line' ||
@@ -497,7 +508,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
           drawing.tool === 'cross-line'
             ? style.showPrice
             : style.showPriceLabels;
-        if (!always && !selected) continue;
+        if ((!always && !selected) || !shape.axisLabels) continue;
         for (const point of shape.axis) {
           if (point.y !== null) labels.push({ y: point.y, price: point.price, color: style.color });
         }
@@ -540,15 +551,15 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         if (drawing.tool === 'horizontal-line') continue;
         const selected = engine.isSelected(drawing.id);
         // A selected drawing's span between its first and last marked times.
-        const xs = shape.axis.flatMap((point) => (point.x === null ? [] : [point.x]));
-        if (selected && xs.length >= 2) {
-          const left = Math.min(...xs);
+        const span = selected ? spanOf(shape.axis, 'x') : null;
+        if (span) {
+          const [left, right] = span;
           ctx.fillStyle = withAlpha(style.color, AXIS_BAND);
-          ctx.fillRect(left, 0, Math.max(...xs) - left, mediaSize.height);
+          ctx.fillRect(left, 0, right - left, mediaSize.height);
         }
         const always =
           (drawing.tool === 'vertical-line' || drawing.tool === 'cross-line') && style.showTime;
-        if (!always && !selected) continue;
+        if ((!always && !selected) || !shape.axisLabels) continue;
         // A channel's corners share their bars: one label each.
         const seen = new Set<number>();
         for (const point of shape.axis) {

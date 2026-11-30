@@ -88,7 +88,7 @@ describe('drawing templates, kept in data/drawing-templates.json', () => {
     const store = new DrawingTemplatesStore(dataDir);
     await store.put({ tool: 'trend-line', templates: [template('Red')] });
     const bad = [
-      { tool: 'brush', templates: [template('Red')] },
+      { tool: 'not-a-tool', templates: [template('Red')] },
       { tool: 'trend-line', templates: [template('Red'), template(' Red ')] },
       { tool: 'trend-line', templates: [{ name: '', style: styleOf('#000000') }] },
       { tool: 'trend-line' },

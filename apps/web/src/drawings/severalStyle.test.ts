@@ -1,7 +1,9 @@
-import { type Drawing, type DrawingTool, newDrawing } from '@tradingnerd/core';
+import { type Drawing, type DrawingTool, GEOMETRIC_TOOLS, newDrawing } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import {
   displaceDrawings,
+  hasLine,
+  hasWidth,
   severalStyle,
   withFill,
   withLine,
@@ -47,6 +49,32 @@ describe('several drawings’ style (D3c2)', () => {
     const texted = withTextColor([line, pitchfork], '#FF9800');
     expect(texted[0]?.style.text.color).toBe('#FF9800');
     expect(texted[1]).toBe(pitchfork);
+  });
+});
+
+describe('every shape’s line on the floating toolbar (D4b)', () => {
+  it('gives every geometric shape its line, the highlighter its color alone', () => {
+    // The rotated rectangle, circle, ellipse, triangle and arc had none (the user's screenshot of
+    // an arc's toolbar, 30 November 2026).
+    for (const tool of GEOMETRIC_TOOLS) expect(hasLine(tool), tool).toBe(true);
+    for (const tool of GEOMETRIC_TOOLS) {
+      expect(hasWidth(tool), tool).toBe(tool !== 'highlighter');
+    }
+  });
+
+  it('shows no thickness or style for highlighters alone, and leaves theirs as they are', () => {
+    const marker = make('h', 'highlighter', '#F2364533');
+    const arc = make('r', 'arc', '#E91E63');
+    expect(severalStyle([marker]).line).toEqual({
+      color: { value: '#F2364533', mixed: false },
+      width: null,
+      lineStyle: null,
+    });
+    // With an arc: the arc's thickness, not the highlighter's 20 px.
+    expect(severalStyle([marker, arc]).line?.width).toEqual({ value: 2, mixed: false });
+    const set = withLine([marker, arc], { width: 4, lineStyle: 'dashed' });
+    expect(set[0]).toBe(marker);
+    expect(set[1]?.style).toMatchObject({ width: 4, lineStyle: 'dashed' });
   });
 });
 

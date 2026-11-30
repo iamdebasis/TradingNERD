@@ -8,7 +8,11 @@ import {
   circleShape,
   curveAt,
   curveBends,
+  curveControl,
+  curvePoints,
   curveShape,
+  DOUBLE_CURVE_BEND,
+  doubleCurvePieces,
   dragArc,
   dragCircle,
   dragEllipse,
@@ -17,11 +21,16 @@ import {
   dragShapeHandle,
   ellipseCircle,
   ellipseShape,
+  pathShape,
+  polylineShape,
   rectangleShape,
   rotatedCorners,
   rotatedRectangleShape,
   SHAPE_EDGE,
+  STROKE_SMOOTH,
+  smoothStroke,
   squareCorner,
+  strokeShape,
   triangleShape,
 } from './shapes';
 
@@ -345,40 +354,110 @@ describe('an arc (D4a)', () => {
   });
 });
 
-describe('a curve and a double curve (D4a)', () => {
-  it('bend 15% of their length off the line between their ends, a quarter turn from it', () => {
+describe('a curve and a double curve, as TradingView’s (D4b)', () => {
+  // TradingView's own curves, measured on the user's screenshots of 30 November 2026 (2x): each
+  // handle's centre (its ring's 148 pixels), and points along each curve (its pixels' mean).
+  const curve = [
+    { x: 354, y: 484 },
+    { x: 844, y: 524 },
+    { x: 542, y: 850 },
+  ];
+  const curveSeen = [
+    [370.6, 564.4],
+    [395.1, 655.8],
+    [422.6, 729.9],
+    [452.9, 786.3],
+    [486.1, 825.1],
+    [522.6, 845.9],
+    [561.7, 849.1],
+    [603.7, 834.8],
+    [649.0, 802.5],
+    [696.9, 752.9],
+    [747.5, 685.5],
+    [801.7, 599.5],
+  ];
+  const double = [
+    { x: 264, y: 652 },
+    { x: 665, y: 298 },
+    { x: 127, y: 399 },
+    { x: 801, y: 551 },
+  ];
+  const doubleSeen = [
+    [234.7, 627.2],
+    [157.5, 554.5],
+    [94.7, 475.5],
+    [91.5, 415.4],
+    [188.3, 399.2],
+    [362.8, 442.1],
+    [564.3, 507.3],
+    [738.8, 550.6],
+    [836.8, 535.2],
+    [834.3, 474.7],
+    [772.0, 396.0],
+    [694.4, 323.1],
+  ];
+  /** How far a point is from a line through many points. */
+  const offBy = (p: Pt, line: readonly Pt[]) => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1] as Pt;
+      const b = line[i] as Pt;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const t = Math.max(
+        0,
+        Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)),
+      );
+      best = Math.min(best, Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)));
+    }
+    return best;
+  };
+
+  it('bend after two clicks as D4a’s did: a curve 7.5% off at its middle, a double 10% at its thirds', () => {
     const [bend] = curveBends({ x: 0, y: 0 }, { x: 200, y: 0 }, 1);
     close(bend, { x: 100, y: 200 * CURVE_BEND });
+    expect(CURVE_BEND).toBe(0.075);
     const [b1, b2] = curveBends({ x: 0, y: 0 }, { x: 300, y: 0 }, 2);
-    close(b1, { x: 100, y: 45 });
-    close(b2, { x: 200, y: 45 });
+    close(b1, { x: 100, y: 30 });
+    close(b2, { x: 200, y: 30 });
+    expect(DOUBLE_CURVE_BEND).toBe(0.1);
   });
 
-  it('run from end to end through the pull of their bend points', () => {
-    const curve = [
-      { x: 0, y: 0 },
-      { x: 200, y: 0 },
-      { x: 100, y: 100 },
-    ];
-    close(curveAt(curve, 0), { x: 0, y: 0 });
-    close(curveAt(curve, 1), { x: 200, y: 0 });
-    // A quadratic Bézier's middle is halfway to its bend point.
-    close(curveAt(curve, 0.5), { x: 100, y: 50 });
-    const double = [
-      { x: 0, y: 0 },
-      { x: 300, y: 0 },
-      { x: 100, y: 90 },
-      { x: 200, y: 90 },
-    ];
-    close(curveAt(double, 0.5), { x: 150, y: 67.5 });
+  it('run a curve through its bend point at its middle, as TradingView’s, within 2 px of its pixels', () => {
+    close(curveAt(curve, 0), curve[0] as Pt);
+    close(curveAt(curve, 1), curve[1] as Pt);
+    close(curveAt(curve, 0.5), curve[2] as Pt);
+    close(curveControl(curve[0] as Pt, curve[1] as Pt, curve[2] as Pt), { x: 485, y: 1196 });
+    const line = curvePoints('curve', curve);
+    for (const [x, y] of curveSeen)
+      expect(offBy({ x: x as number, y: y as number }, line)).toBeLessThan(2);
   });
 
-  it('run on past an end they extend to, with arrows at ends that don’t, and guide lines', () => {
+  it('run a double curve through its four points in order, as TradingView’s, within 2.5 px of its pixels', () => {
+    const line = curvePoints('double-curve', double);
+    close(line[0], double[0] as Pt);
+    close(line[line.length - 1], double[1] as Pt);
+    for (const point of double) expect(offBy(point, line)).toBeLessThan(1e-6);
+    for (const [x, y] of doubleSeen) {
+      expect(offBy({ x: x as number, y: y as number }, line)).toBeLessThan(2.5);
+    }
+    // Each bend's controls a quarter of next − previous either side of it.
+    const [one, two] = doubleCurvePieces(
+      double[0] as Pt,
+      double[1] as Pt,
+      double[2] as Pt,
+      double[3] as Pt,
+    );
+    close(one[2], { x: 127 - (801 - 264) / 4, y: 399 - (551 - 652) / 4 });
+    close(two[1], { x: 127 + (801 - 264) / 4, y: 399 + (551 - 652) / 4 });
+  });
+
+  it('run on past an end they extend to, with arrows at ends that don’t, and no guide lines', () => {
     const style = { ...defaultDrawingStyle('curve'), extendRight: true, leftEnd: 'arrow' as const };
     const points = [
       { x: 0, y: 0 },
       { x: 200, y: 0 },
-      { x: 100, y: 100 },
+      { x: 100, y: 50 },
     ];
     const parts = curveShape('curve', points, style);
     const drawn = parts.paths?.[0]?.points ?? [];
@@ -387,9 +466,13 @@ describe('a curve and a double curve (D4a)', () => {
     close(drawn[drawn.length - 1], curveAt(points, 5));
     expect(parts.arrows).toHaveLength(1);
     close(parts.arrows?.[0]?.[0], { x: 0, y: 0 });
-    expect(parts.guides).toEqual([
-      [points[0], points[2]],
-      [points[1], points[2]],
+    // The curve alone: no guide lines from its ends to its bend points.
+    expect(parts.lines).toEqual([]);
+    expect(parts.paths).toHaveLength(1);
+    expect(parts.handles.map((h) => [h.x, h.y, h.point])).toEqual([
+      [0, 0, 0],
+      [200, 0, 1],
+      [100, 50, 2],
     ]);
     // Its background, when on, between it and its ends' line, not past them.
     expect(parts.fills).toEqual([]);
@@ -405,15 +488,159 @@ describe('a curve and a double curve (D4a)', () => {
     close(both.arrows?.[1]?.[0], { x: 200, y: 0 });
     const extended = curveShape('curve', points, { ...style, rightEnd: 'arrow' });
     expect(extended.arrows).toHaveLength(1);
+    // A double curve runs its end pieces on.
+    const doubleStyle = { ...defaultDrawingStyle('double-curve'), extendLeft: true };
+    const run = curveShape('double-curve', double, doubleStyle).paths?.[0]?.points ?? [];
+    expect(offBy(double[0] as Pt, run)).toBeLessThan(1e-6);
+    expect(Math.hypot((run[0]?.x ?? 0) - 264, (run[0]?.y ?? 0) - 652)).toBeGreaterThan(50);
   });
 
   it('move only the point dragged', () => {
-    const points = [
-      { x: 0, y: 0 },
-      { x: 200, y: 0 },
-      { x: 100, y: 100 },
-    ];
-    expect(dragShapeHandle('curve', points, 2, { x: 0, y: 0 })).toBeUndefined();
-    expect(dragShapeHandle('triangle', points, 1, { x: 0, y: 0 })).toBeUndefined();
+    expect(dragShapeHandle('curve', curve, 2, { x: 0, y: 0 })).toBeUndefined();
+    expect(dragShapeHandle('double-curve', double, 3, { x: 0, y: 0 })).toBeUndefined();
+    expect(dragShapeHandle('triangle', curve, 1, { x: 0, y: 0 })).toBeUndefined();
+  });
+});
+
+describe('the Path and Polyline (D4b)', () => {
+  const points = [
+    { x: 0, y: 0 },
+    { x: 100, y: 50 },
+    { x: 200, y: 0 },
+    { x: 300, y: 80 },
+  ];
+
+  it('draws a path through its points, an arrow at its end, a handle on each point', () => {
+    const parts = pathShape(points, defaultDrawingStyle('path'));
+    expect(parts.paths).toEqual([{ points, closed: false }]);
+    expect(parts.fills).toEqual([]);
+    expect(parts.handles.map((h) => [h.x, h.y, h.point, h.square])).toEqual(
+      points.map((p, i) => [p.x, p.y, i, false]),
+    );
+    expect(parts.arrows).toEqual([[points[3], points[2]]]);
+    const both = pathShape(points, { ...defaultDrawingStyle('path'), leftEnd: 'arrow' });
+    expect(both.arrows).toEqual([
+      [points[0], points[1]],
+      [points[3], points[2]],
+    ]);
+    const none = pathShape(points, { ...defaultDrawingStyle('path'), rightEnd: 'normal' });
+    expect(none.arrows).toEqual([]);
+    expect(dragShapeHandle('path', points, 2, { x: 0, y: 0 })).toBeUndefined();
+  });
+
+  it('draws a polyline open with no background, or closed into a filled shape', () => {
+    const style = defaultDrawingStyle('polyline');
+    const open = polylineShape(points, style, false);
+    expect(open.paths).toEqual([{ points, closed: false }]);
+    expect(open.fills).toEqual([]);
+    const shut = polylineShape(points, style, true);
+    expect(shut.paths).toEqual([{ points, closed: true }]);
+    expect(shut.fills).toEqual([{ points, color: '#00BCD433', opacity: 1 }]);
+    expect(shut.fillsTakeClicks).toBe(true);
+    expect(shut.handles).toHaveLength(4);
+    // Turned off, no background; two points never close.
+    expect(
+      polylineShape(points, { ...style, fill: { ...style.fill, on: false } }, true).fills,
+    ).toEqual([]);
+    expect(polylineShape(points.slice(0, 2), style, true).paths?.[0]?.closed).toBe(false);
+  });
+});
+
+describe('the Brush and Highlighter (D4b)', () => {
+  it('smooths a stroke, its ends where they were, a straight one staying straight', () => {
+    expect(STROKE_SMOOTH).toBe(5);
+    const zigzag = Array.from({ length: 21 }, (_, i) => ({ x: i * 10, y: i % 2 === 0 ? 0 : 20 }));
+    const smooth = smoothStroke(zigzag);
+    close(smooth[0], zigzag[0] as Pt);
+    close(smooth[smooth.length - 1], zigzag[20] as Pt);
+    // Each step of 22 px cut into four: more points, and the zigzag's swing mostly gone.
+    expect(smooth.length).toBeGreaterThan(zigzag.length);
+    const middle = smooth.slice(10, -10);
+    const swing = Math.max(...middle.map((p) => p.y)) - Math.min(...middle.map((p) => p.y));
+    expect(swing).toBeLessThan(6);
+    const straight = Array.from({ length: 10 }, (_, i) => ({ x: i * 30, y: i * 15 }));
+    for (const p of smoothStroke(straight)) expect(p.y).toBeCloseTo(p.x / 2, 6);
+    // Two points: nothing to smooth.
+    expect(smoothStroke(straight.slice(0, 2))).toEqual(straight.slice(0, 2));
+  });
+
+  it('smooths by running sums exactly as the mean of each point’s n before and n after', () => {
+    // The definition, point by point: the first and last points standing in past the ends.
+    const byDefinition = (points: Pt[], n: number): Pt[] => {
+      const dense: Pt[] = [points[0] as Pt];
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1] as Pt;
+        const b = points[i] as Pt;
+        const pieces = Math.min(5, Math.floor(Math.hypot(b.x - a.x, b.y - a.y) / n));
+        for (let k = 1; k < pieces; k++) {
+          dense.push({ x: a.x + ((b.x - a.x) * k) / pieces, y: a.y + ((b.y - a.y) * k) / pieces });
+        }
+        dense.push(b);
+      }
+      const out = dense.map((_, i) => {
+        let x = 0;
+        let y = 0;
+        for (let k = 0; k < n; k++) {
+          const before = dense[Math.max(i - k, 0)] as Pt;
+          const after = dense[Math.min(i + k, dense.length - 1)] as Pt;
+          x += before.x + after.x;
+          y += before.y + after.y;
+        }
+        return { x: x / (2 * n), y: y / (2 * n) };
+      });
+      out[0] = dense[0] as Pt;
+      out[out.length - 1] = dense[dense.length - 1] as Pt;
+      return out;
+    };
+    // Steps short and long, a few points and many.
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 16_807) % 2_147_483_647;
+      return seed / 2_147_483_647;
+    };
+    for (const count of [3, 4, 9, 60, 400]) {
+      const stroke: Pt[] = [];
+      let at = { x: 100, y: 100 };
+      for (let i = 0; i < count; i++) {
+        at = { x: at.x + (random() - 0.3) * 40, y: at.y + (random() - 0.5) * 40 };
+        stroke.push(at);
+      }
+      for (const n of [1, 2, 5, 8]) {
+        const want = byDefinition(stroke, n);
+        const got = smoothStroke(stroke, n);
+        expect(got).toHaveLength(want.length);
+        got.forEach((p, i) => {
+          expect(p.x).toBeCloseTo((want[i] as Pt).x, 9);
+          expect(p.y).toBeCloseTo((want[i] as Pt).y, 9);
+        });
+      }
+    }
+  });
+
+  it('draws a brush smoothed, filled to its ends’ line when on, handles at its two ends', () => {
+    const stroke = Array.from({ length: 8 }, (_, i) => ({ x: i * 20, y: (i - 4) ** 2 }));
+    const style = defaultDrawingStyle('brush');
+    const parts = strokeShape('brush', stroke, style);
+    expect(parts.paths?.[0]?.points).toEqual(smoothStroke(stroke));
+    expect(parts.paths?.[0]?.closed).toBe(false);
+    expect(parts.fills).toEqual([]);
+    expect(parts.handles.map((h) => [h.x, h.y, h.point])).toEqual([
+      [0, 16, 0],
+      [140, 9, 7],
+    ]);
+    const filled = strokeShape('brush', stroke, { ...style, fill: { ...style.fill, on: true } });
+    expect(filled.fills[0]?.color).toBe('#00BCD41A');
+    expect(filled.fillsTakeClicks).toBe(false);
+    const arrowed = strokeShape('brush', stroke, { ...style, rightEnd: 'arrow' });
+    expect(arrowed.arrows).toHaveLength(1);
+  });
+
+  it('draws a highlighter as one wide stroke, with no background or arrows', () => {
+    const stroke = Array.from({ length: 8 }, (_, i) => ({ x: i * 20, y: 0 }));
+    const style = { ...defaultDrawingStyle('highlighter'), fill: { on: true, color: '#FF000033' } };
+    const parts = strokeShape('highlighter', stroke, { ...style, rightEnd: 'arrow' });
+    expect(parts.paths).toHaveLength(1);
+    expect(parts.fills).toEqual([]);
+    expect(parts.arrows).toEqual([]);
   });
 });

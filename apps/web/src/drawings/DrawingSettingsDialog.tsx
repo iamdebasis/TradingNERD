@@ -16,8 +16,8 @@ import {
   groupPath,
   H_ALIGNS,
   type HAlign,
+  isGeometricTool,
   isPitchforkTool,
-  isShapeTool,
   LINE_ENDS,
   type LineEnd,
   MAX_DEVIATION,
@@ -226,7 +226,7 @@ export function DrawingSettingsDialog({
           {tab === 'text' && (
             <TextTab
               text={drawing.style.text}
-              channel={options.fill === 'color' && !isShapeTool(drawing.tool)}
+              channel={options.fill === 'color' && !isGeometricTool(drawing.tool)}
               centre={options.textPlace === 'centre'}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
             />
@@ -601,12 +601,16 @@ function SeveralStyleTab({
             color={look.line.color.value}
             mixed={look.line.color.mixed}
             onChange={(color) => onChange(withLineColor(chosen, color))}
-            line={{
-              width: look.line.width.value,
-              lineStyle: look.line.lineStyle.value,
-              onWidth: (width) => onChange(withLine(chosen, { width })),
-              onStyle: (lineStyle) => onChange(withLine(chosen, { lineStyle })),
-            }}
+            line={
+              look.line.width && look.line.lineStyle
+                ? {
+                    width: look.line.width.value,
+                    lineStyle: look.line.lineStyle.value,
+                    onWidth: (width) => onChange(withLine(chosen, { width })),
+                    onStyle: (lineStyle) => onChange(withLine(chosen, { lineStyle })),
+                  }
+                : undefined
+            }
           />
         </div>
       )}
@@ -741,7 +745,7 @@ function StyleTab({
   if (drawing.tool === 'parallel-channel') {
     return <ParallelChannelStyle style={style} onStyle={onStyle} />;
   }
-  if (isShapeTool(drawing.tool)) return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
+  if (isGeometricTool(drawing.tool)) return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
   if (options.extendMenu) return <AngledChannelStyle style={style} onStyle={onStyle} />;
   return (
     <>
@@ -1046,11 +1050,14 @@ function ExtendRow({
 }
 
 /**
- * A geometric shape's Style (D4a), as TradingView's dialogs show them (its Help Center images,
- * 2025 and 2026): a rectangle's Extend (one drop-down), Border, Middle line and Background; a
- * rotated rectangle's, a circle's, an ellipse's, a triangle's and an arc's Border and Background;
- * a curve's Line with its ends, Extend and Background ("Line", "Extend", "Background": its Help
- * Center, Curve and double curve drawing tools).
+ * A geometric shape's Style (D4a, D4b), as TradingView's dialogs show them (its Help Center
+ * images, 2025 and 2026): a rectangle's Extend (one drop-down), Border, Middle line and
+ * Background; a rotated rectangle's, a circle's, an ellipse's, a triangle's, an arc's and a
+ * polyline's Border and Background; a curve's Line with its ends, Extend and Background ("Line",
+ * "Extend", "Background": its Help Center, Curve and double curve drawing tools); a path's Line
+ * with its ends; a brush's Line with its ends and Background; a highlighter's color alone
+ * ("color and transparency": TradingView's blog, 11 December 2020). Its ends are rows, as the
+ * curves' are, until D4c puts them beside the Line, as TradingView's images do.
  */
 function ShapeStyle({
   drawing,
@@ -1068,7 +1075,11 @@ function ShapeStyle({
       {drawing.tool === 'rectangle' && <ExtendRow style={style} onStyle={onStyle} />}
       <div className={frame.row}>
         <span className={frame.label}>{name}</span>
-        <LineSwatch label={name} look={style} onLook={onStyle} />
+        {options.colorOnly ? (
+          <ColorField label={name} color={style.color} onChange={(color) => onStyle({ color })} />
+        ) : (
+          <LineSwatch label={name} look={style} onLook={onStyle} />
+        )}
       </div>
       {options.ends && (
         <>
@@ -1106,7 +1117,9 @@ function ShapeStyle({
           />
         </CheckRow>
       )}
-      <BackgroundRow fill={style.fill} opacityOnly={false} onFill={(fill) => onStyle({ fill })} />
+      {options.fill !== 'none' && (
+        <BackgroundRow fill={style.fill} opacityOnly={false} onFill={(fill) => onStyle({ fill })} />
+      )}
     </>
   );
 }

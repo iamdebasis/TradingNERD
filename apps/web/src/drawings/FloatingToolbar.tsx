@@ -1,8 +1,8 @@
 import {
   type Drawing,
   type DrawingLineStyle,
-  isShapeTool,
   recolorDrawing,
+  TOOL_OPTIONS,
 } from '@tradingnerd/core';
 import {
   type ReactNode,
@@ -29,7 +29,7 @@ import {
   TextColorIcon,
   TrashIcon,
 } from './icons';
-import { hasLine, severalStyle, withFill, withTextColor } from './severalStyle';
+import { hasLine, hasWidth, severalStyle, withFill, withTextColor } from './severalStyle';
 import { templateEntries } from './TemplateMenu';
 import { useTemplates } from './templateStore';
 
@@ -54,8 +54,9 @@ function readPlace(): Place | null {
 
 /**
  * TradingView's floating toolbar for the drawings selected (docs/SPEC.md §5.27): moved by its
- * grip and left where it's put; the line's color, thickness and style, the settings, Lock and
- * Remove, and More (⋯), the drawings' menu (D3a). With several selected each button sets every
+ * grip and left where it's put; the line's color, thickness and style (every shape's too, D4b; a
+ * highlighter's color alone), the settings, Lock and Remove, and More (⋯), the drawings' menu
+ * (D3a). With several selected each button sets every
  * one of them (TradingView's blog, Change the color of multiple tools at once), showing the
  * first's; Remove leaves the locked ones, as the Delete key does. Templates (D3b), first after
  * the grip, shows while they're all of one tool (Help Center, How to apply a template to several
@@ -97,10 +98,14 @@ export function FloatingToolbar({
   const oneTool = drawings.every((item) => item.tool === tool);
   const look = severalStyle(drawings);
   // Different tools: their background and text colors too (TradingView's 2021 GIF).
-  // A shape's background has its own button (TradingView's floating toolbar for a rectangle and
-  // an ellipse: a pencil, then a bucket; its GIFs of November 2024; D4a), as drawings of
-  // different tools have.
-  const fill = oneTool && !isShapeTool(tool) ? null : look.fill;
+  // A filled shape's background has its own button (TradingView's floating toolbar for a
+  // rectangle and an ellipse: a pencil, then a bucket; its GIFs of November 2024; D4a), as
+  // drawings of different tools have; a curve's doesn't (the user's screenshots of
+  // TradingView's, 30 November 2026; D4b).
+  const fill = oneTool && !TOOL_OPTIONS[tool].toolbarFill ? null : look.fill;
+  // The thickness and style of those whose line has them: none for highlighters alone (D4b).
+  const width = look.line?.width ?? null;
+  const lineStyle = look.line?.lineStyle ?? null;
   const text = oneTool ? null : look.text;
 
   // Gone while its color was being changed (deselected, removed): what was chosen stays.
@@ -153,11 +158,10 @@ export function FloatingToolbar({
     handle.addEventListener('pointercancel', up);
   };
 
-  const change = (next: Partial<Drawing['style']>) =>
-    drawingStore.updateMany(ids, (current) => ({
-      ...current,
-      style: { ...current.style, ...next },
-    }));
+  const change = (next: { width?: number; lineStyle?: DrawingLineStyle }) =>
+    drawingStore.updateMany(ids, (current) =>
+      hasWidth(current.tool) ? { ...current, style: { ...current.style, ...next } } : current,
+    );
 
   const openColor = (which: 'color' | 'fill' | 'text' = 'color') => {
     if (popup === which) {
@@ -222,26 +226,30 @@ export function FloatingToolbar({
               mixed={look.line?.color.mixed ?? false}
             />
           </button>
-          <button
-            type="button"
-            className={styles.tool}
-            aria-label="Line thickness"
-            title="Line thickness"
-            aria-expanded={popup === 'width'}
-            onClick={() => setPopup(popup === 'width' ? null : 'width')}
-          >
-            {style.width}px
-          </button>
-          <button
-            type="button"
-            className={styles.tool}
-            aria-label="Line style"
-            title="Line style"
-            aria-expanded={popup === 'style'}
-            onClick={() => setPopup(popup === 'style' ? null : 'style')}
-          >
-            <LineStyleIcon style={style.lineStyle} />
-          </button>
+          {width && lineStyle && (
+            <>
+              <button
+                type="button"
+                className={styles.tool}
+                aria-label="Line thickness"
+                title="Line thickness"
+                aria-expanded={popup === 'width'}
+                onClick={() => setPopup(popup === 'width' ? null : 'width')}
+              >
+                {width.value}px
+              </button>
+              <button
+                type="button"
+                className={styles.tool}
+                aria-label="Line style"
+                title="Line style"
+                aria-expanded={popup === 'style'}
+                onClick={() => setPopup(popup === 'style' ? null : 'style')}
+              >
+                <LineStyleIcon style={lineStyle.value} />
+              </button>
+            </>
+          )}
           <span className={styles.toolSeparator} />
         </>
       )}
@@ -365,10 +373,10 @@ export function FloatingToolbar({
           style={{ top: 42, left: 0 }}
         />
       )}
-      {popup === 'width' && (
+      {popup === 'width' && width && (
         <Choices onClose={() => setPopup(null)}>
           <LineWidths
-            width={style.width}
+            width={width.value}
             onWidth={(width) => {
               setPopup(null);
               change({ width });
@@ -376,10 +384,10 @@ export function FloatingToolbar({
           />
         </Choices>
       )}
-      {popup === 'style' && (
+      {popup === 'style' && lineStyle && (
         <Choices onClose={() => setPopup(null)}>
           <LineStyles
-            lineStyle={style.lineStyle}
+            lineStyle={lineStyle.value}
             onStyle={(lineStyle: DrawingLineStyle) => {
               setPopup(null);
               change({ lineStyle });

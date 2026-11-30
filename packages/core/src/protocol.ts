@@ -30,8 +30,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     listed (/api/drawings/symbols) and removed (/api/drawings/remove).
  * 20: the geometric shapes (D4a): eight tools, up to four points each, and a rectangle's
  *     `middleLine` in a drawing's style.
+ * 21: the Path, Polyline, Brush and Highlighter (D4b), with any number of points and a
+ *     polyline's `closed`; a curve's and a double curve's bend points on the curve, an older
+ *     file's converted once.
  */
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {
