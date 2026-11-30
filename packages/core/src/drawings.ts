@@ -48,10 +48,27 @@ export const PITCHFORK_TOOLS = [
 /** TradingView's trend line tools: its toolbar's first group, whose menu has these three sections. */
 export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_TOOLS] as const;
 
-/** Every tool a drawing can be made with (later milestones add shapes, text and measuring). */
-export const DRAWING_TOOLS = TREND_LINE_TOOLS;
+/**
+ * The Shapes section of TradingView's Geometric shapes group with a set number of points, in its
+ * menu's order (its Help Center images of 2025 and 2026; D4a). Its Path and Polyline, which take
+ * any number of points, come with D4b, its Brushes and Arrows sections with D4b and D4c.
+ */
+export const SHAPE_TOOLS = [
+  'rectangle',
+  'rotated-rectangle',
+  'circle',
+  'ellipse',
+  'triangle',
+  'arc',
+  'curve',
+  'double-curve',
+] as const;
+
+/** Every tool a drawing can be made with (later milestones add text and measuring). */
+export const DRAWING_TOOLS = [...TREND_LINE_TOOLS, ...SHAPE_TOOLS] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
+export type ShapeTool = (typeof SHAPE_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -59,6 +76,10 @@ export function isDrawingTool(value: unknown): value is DrawingTool {
 
 export function isPitchforkTool(value: unknown): value is PitchforkTool {
   return typeof value === 'string' && (PITCHFORK_TOOLS as readonly string[]).includes(value);
+}
+
+export function isShapeTool(value: unknown): value is ShapeTool {
+  return typeof value === 'string' && (SHAPE_TOOLS as readonly string[]).includes(value);
 }
 
 /** TradingView's names, as its menu writes them (the user's screenshot of 25 November). */
@@ -80,6 +101,15 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'schiff-pitchfork': 'Schiff pitchfork',
   'modified-schiff-pitchfork': 'Modified Schiff pitchfork',
   'inside-pitchfork': 'Inside pitchfork',
+  // TradingView's 2026 menu writes them in sentence case, as the Lines (its Help Center image).
+  rectangle: 'Rectangle',
+  'rotated-rectangle': 'Rotated rectangle',
+  circle: 'Circle',
+  ellipse: 'Ellipse',
+  triangle: 'Triangle',
+  arc: 'Arc',
+  curve: 'Curve',
+  'double-curve': 'Double curve',
 };
 
 /**
@@ -95,11 +125,16 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
 };
 
 /**
- * How many points place each tool: one click, two, or three. A regression trend's two are bars
- * (its prices come from them); the channels' and pitchforks' third sets their width (TradingView's
- * Help Center for each tool; the third-party capture's point counts).
+ * How many points each tool keeps. A regression trend's two are bars (its prices come from them);
+ * the channels' and pitchforks' third sets their width (TradingView's Help Center for each tool;
+ * the third-party capture's point counts). A shape's (D4a): a rectangle's two opposite corners; a
+ * rotated rectangle's first edge and a point its width reaches; a circle's centre and a point on
+ * it; an ellipse's first axis and a point its other one reaches; a triangle's corners; an arc's
+ * two ends and a point its bulge reaches; a curve's two ends then its bend point, a double
+ * curve's two (TradingView's Coordinates tab lists them in that order: its Help Center, Curve and
+ * double curve drawing tools).
  */
-export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3> = {
+export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
   ray: 2,
   'info-line': 2,
@@ -117,7 +152,25 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3> = {
   'schiff-pitchfork': 3,
   'modified-schiff-pitchfork': 3,
   'inside-pitchfork': 3,
+  rectangle: 2,
+  'rotated-rectangle': 3,
+  circle: 2,
+  ellipse: 3,
+  triangle: 3,
+  arc: 3,
+  curve: 3,
+  'double-curve': 4,
 };
+
+/**
+ * How many clicks place each tool, where that isn't its points: a curve's and a double curve's
+ * two ends, their bend points worked out from them ("click on the chart to place the starting
+ * point, drag and click to place the ending point. To adjust the angles of the arcs, click and
+ * pull the curves": TradingView's Help Center, Curve and double curve drawing tools).
+ */
+export function toolClicks(tool: DrawingTool): number {
+  return tool === 'curve' || tool === 'double-curve' ? 2 : TOOL_POINTS[tool];
+}
 
 /**
  * What each tool's settings offer (TradingView's settings dialog; which rows each tool shows is
@@ -155,6 +208,18 @@ export interface ToolOptions {
   hideLine: boolean;
   /** A regression trend's Inputs tab and its Up and Down lines. */
   regression: boolean;
+  /** What the Style tab calls the main line: a shape's "Border" (TradingView's dialogs). */
+  lineName: 'Line' | 'Border';
+  /** A rectangle's Middle line, of a look of its own (TradingView's blog, 20 October 2023). */
+  middleLine: boolean;
+  /** The Coordinates tab: a rotated rectangle, an ellipse and an arc have none (TradingView's). */
+  coordinates: boolean;
+  /**
+   * Where the text goes: along the line, as its alignment says ('line'); round the shape, its one
+   * "Text alignment" row's Top above it, Middle inside, Bottom under it ('box', a rectangle); or
+   * in its middle, with no alignment to choose ('centre', a circle's and an ellipse's).
+   */
+  textPlace: 'line' | 'box' | 'centre';
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -172,6 +237,10 @@ const NO_OPTIONS: ToolOptions = {
   fill: 'none',
   hideLine: false,
   regression: false,
+  lineName: 'Line',
+  middleLine: false,
+  coordinates: true,
+  textPlace: 'line',
 };
 const TREND_OPTIONS: ToolOptions = {
   ...NO_OPTIONS,
@@ -199,6 +268,13 @@ const PITCHFORK_OPTIONS: ToolOptions = {
   fill: 'opacity',
   hideLine: true,
 };
+/**
+ * A filled shape's Style tab, Border and Background (TradingView's Help Center for each shape,
+ * and its images of their dialogs, 2025 and 2026).
+ */
+const SHAPE_OPTIONS: ToolOptions = { ...NO_OPTIONS, lineName: 'Border', fill: 'color' };
+/** A curve's: Line with its ends, Extend, Background (Help Center, Curve and double curve). */
+const CURVE_OPTIONS: ToolOptions = { ...NO_OPTIONS, ends: true, extendMenu: true, fill: 'color' };
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -228,6 +304,18 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'schiff-pitchfork': PITCHFORK_OPTIONS,
   'modified-schiff-pitchfork': PITCHFORK_OPTIONS,
   'inside-pitchfork': PITCHFORK_OPTIONS,
+  // Its dialog's Style tab: Extend (one drop-down), Border, Middle line, Background; then Text,
+  // Coordinates and Visibility (TradingView's images of it, September 2025).
+  rectangle: { ...SHAPE_OPTIONS, extendMenu: true, middleLine: true, text: true, textPlace: 'box' },
+  // Style and Visibility only (its images of August 2026).
+  'rotated-rectangle': { ...SHAPE_OPTIONS, coordinates: false },
+  circle: { ...SHAPE_OPTIONS, text: true, textPlace: 'centre' },
+  // Style, Text and Visibility: no Coordinates (its image of September 2025).
+  ellipse: { ...SHAPE_OPTIONS, text: true, textPlace: 'centre', coordinates: false },
+  triangle: SHAPE_OPTIONS,
+  arc: { ...SHAPE_OPTIONS, coordinates: false },
+  curve: CURVE_OPTIONS,
+  'double-curve': CURVE_OPTIONS,
 };
 
 /** A drawing's anchor: a bar's time (UTC seconds) and a price, on its pane's scale. */
@@ -362,6 +450,12 @@ export interface DrawingStyle {
   levels: DrawingLevel[];
   fill: DrawingFill;
   regression: RegressionSettings;
+  /**
+   * A rectangle's Middle line, across it halfway between its top and bottom, on or off with a
+   * look of its own (TradingView's blog, Middle line in the Rectangle drawing tool, 20 October
+   * 2023). Protocol 20; every other tool's is off and unused.
+   */
+  middleLine: DrawingLine;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -455,6 +549,7 @@ const BASE_STYLE: DrawingStyle = {
   levels: [],
   fill: { on: false, color: '#2962FF33' },
   regression: DEFAULT_REGRESSION,
+  middleLine: { visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed' },
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -470,7 +565,19 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
       up: { ...style.regression.up },
       down: { ...style.regression.down },
     },
+    middleLine: { ...style.middleLine },
   };
+}
+
+/**
+ * A shape in its color, its background in the same color at 20% (TradingView's defaults for its
+ * shapes, Charting Library docs, each tool's overrides: "rgba(…, 0.2)"), its text in that color
+ * too where it has text.
+ */
+function shapeLook(style: DrawingStyle, color: string, filled = true): void {
+  style.color = color;
+  style.fill = { on: filled, color: `${color}33` };
+  style.text.color = color;
 }
 
 /** Each tool's style as TradingView starts it (provisional, §11). */
@@ -559,6 +666,42 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.fill = { on: true, color: '#00000033' };
       style.levels = PITCHFORK_LEVELS.map((level) => ({ ...level }));
       break;
+    // The shapes (D4a): TradingView's own defaults (Charting Library docs, each tool's overrides,
+    // read 2026-11-29), 2 px; measured on its Help Center images too (an arc's fill #E91E63 at
+    // 20%, its arrow marks' greens and reds). A rectangle's text in its middle, centred
+    // (horzLabelsAlign center, vertLabelsAlign middle), 14 px; its middle line dashed, 1 px.
+    case 'rectangle':
+      shapeLook(style, '#9C27B0');
+      style.text.alignH = 'center';
+      style.text.alignV = 'middle';
+      style.middleLine = { visible: false, color: '#9C27B0', width: 1, lineStyle: 'dashed' };
+      break;
+    case 'rotated-rectangle':
+      shapeLook(style, '#4CAF50');
+      break;
+    case 'circle':
+      shapeLook(style, '#FF9800');
+      style.text.alignH = 'center';
+      style.text.alignV = 'middle';
+      break;
+    case 'ellipse':
+      shapeLook(style, '#F23645');
+      style.text.alignH = 'center';
+      style.text.alignV = 'middle';
+      break;
+    case 'triangle':
+      shapeLook(style, '#089981');
+      break;
+    case 'arc':
+      shapeLook(style, '#E91E63');
+      break;
+    // A curve's background off (fillBackground false), its color at 20% when turned on.
+    case 'curve':
+      shapeLook(style, DRAWING_BLUE, false);
+      break;
+    case 'double-curve':
+      shapeLook(style, '#673AB7', false);
+      break;
     default:
       break;
   }
@@ -580,6 +723,10 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   const options = TOOL_OPTIONS[drawing.tool];
   const style = copyStyle(drawing.style);
   style.color = color;
+  // A shape's background has a button of its own beside it (TradingView's floating toolbar for a
+  // rectangle and an ellipse: a pencil, then a bucket; its GIFs of November 2024): the line
+  // color is its border's alone.
+  if (isShapeTool(drawing.tool)) return { ...drawing, style };
   if (options.levels) for (const level of style.levels) level.color = color;
   if (options.regression) {
     style.regression.up.color = color;
@@ -973,6 +1120,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     levels: parseLevels(value.levels, base.levels),
     fill: { on: bool(fill.on, base.fill.on), color: color(fill.color, base.fill.color) },
     regression: parseRegression(value.regression, base.regression),
+    middleLine: parseLine(value.middleLine, base.middleLine),
   };
 }
 

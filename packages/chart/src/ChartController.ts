@@ -1004,6 +1004,8 @@ export class ChartController {
       looks: { line: Pt[]; color: string }[];
       fills: { points: Pt[]; color: string }[];
       label: string | null;
+      /** A shape's outlines and curves (D4a), and whether each closes. */
+      paths: { points: Pt[]; closed: boolean }[];
     }[];
   } {
     const tops = this.paneTops();
@@ -1023,6 +1025,10 @@ export class ChartController {
           })),
           fills: shape.fills.map((fill) => ({ points: fill.points.map(move), color: fill.color })),
           label: shape.label?.text ?? null,
+          paths: shape.paths.map((path) => ({
+            points: path.points.map(move),
+            closed: path.closed,
+          })),
         };
       }),
     );

@@ -6,11 +6,14 @@ import {
   type DrawingTool,
   defaultDrawingStyle,
   isPitchforkTool,
+  isShapeTool,
   newDrawing,
   newDrawingId,
   type Resolution,
+  type ShapeTool,
   styleWithoutText,
   TOOL_POINTS,
+  toolClicks,
   visibleOn,
 } from '@tradingnerd/core';
 import {
@@ -35,9 +38,17 @@ import {
   snap45,
 } from './geometry';
 import { type MagnetMode, magnetPrice } from './magnet';
-import type { FillArea, LookLine, PartLabel, ShapeParts, TextFrame } from './parts';
+import type { FillArea, LookLine, PartLabel, ShapeParts, ShapePath, TextFrame } from './parts';
 import { pitchfork } from './pitchforks';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
+import {
+  curveBends,
+  dragShapeHandle,
+  ellipseCircle,
+  rotatedCorners,
+  shapeParts,
+  squareCorner,
+} from './shapes';
 import { TimeMap } from './timeMap';
 
 /**
@@ -168,6 +179,10 @@ export interface PlacedShape {
   fillsTakeClicks: boolean;
   /** Ends with an arrow: its tip, and the point it points away from. */
   arrows: [Pt, Pt][];
+  /** Lines of many points in its own look: a shape's outline, a circle, an arc, a curve (D4a). */
+  paths: ShapePath[];
+  /** Thin lines shown while it's selected: a curve's ends to its bend points (D4a). */
+  guides: [Pt, Pt][];
   handles: Handle[];
   /** Where a channel's text goes. */
   frame: TextFrame | null;
@@ -211,6 +226,8 @@ interface Placing {
   advancing: boolean;
   /** The last point's press has come: the drawing is done when it's let go. */
   closing: boolean;
+  /** Shift held at the last press or move: an ellipse's second click then finishes a circle. */
+  shift: boolean;
 }
 
 interface Drag {
@@ -731,20 +748,21 @@ export class DrawingEngine {
       }
     }
     if (best) return { id: best.id, handle: best.handle };
-    // Then the topmost drawing under the pointer: on one of its lines, or inside a channel's
-    // background (TradingView's channels take a click there; a pitchfork's and a regression's
-    // wide bands don't, so the chart under them can still be dragged; provisional, §11).
+    // Then the topmost drawing with one of its lines under the pointer; only then the topmost
+    // inside a background that takes a click (a channel's, a shape's; a pitchfork's and a
+    // regression's wide bands don't, so the chart under them can still be dragged). Every line
+    // comes before every background, so a line under a filled shape can still be taken
+    // (TradingView's background hits rank below every drawing's lines: the capture's
+    // MOVEPOINT_BACKGROUND, D4a; provisional, §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
-      const reach = LINE_HIT + shape.drawing.style.width / 2;
-      const onLine =
-        shape.lines.some(([a, b]) => distanceToSegment(at, a, b) <= reach) ||
-        shape.looks.some(
-          (look) => distanceToSegment(at, look.a, look.b) <= LINE_HIT + look.width / 2,
-        );
-      const inside =
-        shape.fillsTakeClicks && shape.fills.some((fill) => insidePolygon(at, fill.points));
-      if (onLine || inside) return { id: shape.drawing.id, handle: null };
+      if (onLineOf(shape, at)) return { id: shape.drawing.id, handle: null };
+    }
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const shape = shapes[i] as PlacedShape;
+      if (shape.fillsTakeClicks && shape.fills.some((fill) => insidePolygon(at, fill.points))) {
+        return { id: shape.drawing.id, handle: null };
+      }
     }
     return null;
   }
@@ -824,6 +842,9 @@ export class DrawingEngine {
     const touches = (shape: PlacedShape) =>
       shape.lines.some(([a, b]) => segmentTouchesRect(a, b, rect)) ||
       shape.looks.some((look) => segmentTouchesRect(look.a, look.b, rect)) ||
+      shape.paths.some((path) =>
+        segmentsOf(path).some(([a, b]) => segmentTouchesRect(a, b, rect)),
+      ) ||
       shape.handles.some((handle) => insideRect(handle, rect)) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
@@ -883,6 +904,11 @@ export class DrawingEngine {
    */
   private preview(placing: Placing): Drawing {
     const { tool, points, key, index } = placing;
+    // A curve shows whole as its second end follows the pointer, its bend worked out (D4a).
+    if (tool === 'curve' || tool === 'double-curve') {
+      const whole = this.completedShape(tool, placing.pane, points.slice(0, 2));
+      if (whole) return this.newOf(PREVIEW_ID, tool, whole, key);
+    }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
@@ -908,6 +934,8 @@ export class DrawingEngine {
       fills: [],
       fillsTakeClicks: false,
       arrows: [],
+      paths: [],
+      guides: [],
       handles: [],
       frame: null,
       label: null,
@@ -921,6 +949,7 @@ export class DrawingEngine {
       pane,
       size,
     };
+    if (isShapeTool(drawing.tool)) return own ? this.shapeToolShape(shape, drawing.tool) : null;
     if (TOOL_POINTS[drawing.tool] === 3 || drawing.tool === 'regression-trend') {
       return own ? this.partsShape(shape) : null;
     }
@@ -1033,6 +1062,34 @@ export class DrawingEngine {
     shape.handles = parts.handles;
     shape.frame = parts.frame;
     shape.label = parts.label ?? null;
+    shape.paths = parts.paths ?? [];
+    shape.guides = parts.guides ?? [];
+    if (parts.arrows) shape.arrows = parts.arrows;
+  }
+
+  /**
+   * A geometric shape on its own pane (D4a), from shapes.ts. A rotated rectangle marks its four
+   * corners on the axes (TradingView's image of a selected one, August 2026); the others their
+   * points.
+   */
+  private shapeToolShape(shape: PlacedShape, tool: ShapeTool): PlacedShape | null {
+    if (shape.points.some((point) => point === null)) return null;
+    const points = shape.points as Pt[];
+    this.takeParts(shape, shapeParts(tool, points, shape.drawing.style, shape.size));
+    if (tool === 'rotated-rectangle') {
+      const corners = rotatedCorners(points);
+      if (corners) {
+        const axis: AxisPoint[] = [];
+        for (const corner of corners) {
+          const price = this.host.yToPrice(shape.pane, corner.y);
+          const logical = this.host.xToLogical(corner.x);
+          if (price === null || logical === null) continue;
+          axis.push({ x: corner.x, y: corner.y, price, time: this.timeOfLogical(logical) });
+        }
+        shape.axis = axis;
+      }
+    }
+    return shape;
   }
 
   /**
@@ -1249,8 +1306,10 @@ export class DrawingEngine {
       placing.pressed = true;
       placing.downAt = { x: input.x, y: input.y };
       placing.dragged = false;
-      if (placing.index >= placing.points.length - 1) placing.closing = true;
-      else placing.advancing = true;
+      placing.shift = input.shift;
+      if (placing.index >= placing.points.length - 1 || this.circleNow(placing)) {
+        placing.closing = true;
+      } else placing.advancing = true;
       return;
     }
     // A regression trend is worked out from the symbol's prices: only on the price pane (ours;
@@ -1258,7 +1317,8 @@ export class DrawingEngine {
     if (tool === 'regression-trend' && key !== null) return;
     const point = this.anchorAt(input);
     if (!point) return;
-    const count = TOOL_POINTS[tool];
+    // A curve is placed by its two ends, its bend points worked out from them (D4a).
+    const count = toolClicks(tool);
     this.placing = {
       tool,
       pane: input.pane,
@@ -1270,6 +1330,7 @@ export class DrawingEngine {
       dragged: false,
       advancing: false,
       closing: false,
+      shift: input.shift,
     };
   }
 
@@ -1277,9 +1338,12 @@ export class DrawingEngine {
     const placing = this.placing;
     if (!placing) return;
     const { index, points } = placing;
-    // Shift keeps the second point at 45° steps from the first.
-    const other = index === 1 ? points[0] : undefined;
-    const point = this.anchorAt(input, other);
+    placing.shift = input.shift;
+    // Shift keeps the second point at 45° steps from the first, where the tool has that rule; a
+    // rectangle's makes a square (D4a).
+    const other = index === 1 && shift45(placing.tool) ? points[0] : undefined;
+    const square = placing.tool === 'rectangle' && index === 1 && input.shift ? points[0] : null;
+    const point = square ? this.squareAt(input, square) : this.anchorAt(input, other);
     if (point) {
       points[index] = point;
       // The points after it wait on it (a three-point tool's third while its second is placed).
@@ -1306,13 +1370,104 @@ export class DrawingEngine {
     if (!this.settings.keepDrawing) this.events.onToolDone?.();
   }
 
-  /** A drawing's points as kept once placed: a channel's third as its first two set it. */
+  /**
+   * A drawing's points as kept once placed: a channel's third as its first two set it; a curve's
+   * bend points from its two ends; an ellipse finished at its second click with Shift, a circle
+   * (D4a).
+   */
   private placedOf(placing: Placing): DrawingPoint[] {
     const { tool, points, pane } = placing;
+    if (tool === 'curve' || tool === 'double-curve' || this.circleNow(placing)) {
+      return this.completedShape(tool, pane, points.slice(0, 2)) ?? points;
+    }
     if (points.length < 3) return points;
     const at = this.toLogical(pane, points);
     if (!at) return points;
     return this.fromLogical(pane, placedPoints(tool, at), points, at) ?? points;
+  }
+
+  /**
+   * An ellipse's second click with Shift held finishes it, a circle (the capture's account of
+   * TradingView).
+   */
+  private circleNow(placing: Placing): boolean {
+    return placing.tool === 'ellipse' && placing.index === 1 && placing.shift;
+  }
+
+  /**
+   * A shape's points from its two clicks: a curve's two ends and its bend points (curveBends), an
+   * ellipse's first axis and its third point a circle's (ellipseCircle); null when they can't be
+   * placed now.
+   */
+  private completedShape(
+    tool: DrawingTool,
+    pane: number,
+    ends: readonly DrawingPoint[],
+  ): DrawingPoint[] | null {
+    const px = this.toPixels(pane, ends);
+    const [a, b] = px ?? [];
+    if (!px || !a || !b) return null;
+    const extra =
+      tool === 'ellipse'
+        ? [ellipseCircle(a, b)]
+        : curveBends(a, b, tool === 'double-curve' ? 2 : 1);
+    return this.fromPixels(pane, [a, b, ...extra], ends, px);
+  }
+
+  /** Points as pane pixels (x across, y down), or null when one can't be placed now. */
+  private toPixels(pane: number, points: readonly DrawingPoint[]): Pt[] | null {
+    const out: Pt[] = [];
+    for (const point of points) {
+      const x = this.timeToX(point.time);
+      const y = this.host.priceToY(pane, point.price);
+      if (x === null || y === null) return null;
+      out.push({ x, y });
+    }
+    return out;
+  }
+
+  /**
+   * Pane pixels back as times and prices: one at a known point's x, or y, keeps that point's time
+   * or price, so a point a rule left alone comes back exactly as it was. Null when one can't.
+   */
+  private fromPixels(
+    pane: number,
+    points: readonly Pt[],
+    known: readonly DrawingPoint[],
+    knownAt: readonly Pt[],
+  ): DrawingPoint[] | null {
+    const map = this.timeMap();
+    const out: DrawingPoint[] = [];
+    for (const point of points) {
+      const sameX = knownAt.findIndex((item) => item.x === point.x);
+      const sameY = knownAt.findIndex((item) => item.y === point.y);
+      const logical = sameX >= 0 ? null : this.host.xToLogical(point.x);
+      const time =
+        sameX >= 0
+          ? (known[sameX] as DrawingPoint).time
+          : logical === null
+            ? NaN
+            : map.timeOf(logical);
+      const price =
+        sameY >= 0 ? (known[sameY] as DrawingPoint).price : this.host.yToPrice(pane, point.y);
+      if (price === null || !Number.isFinite(time)) return null;
+      out.push({ time, price });
+    }
+    return out;
+  }
+
+  /**
+   * A rectangle's second corner with Shift held: a square on screen, as wide as the pointer is
+   * across, on its bar ("square rounded to a bar", the capture's account of TradingView).
+   */
+  private squareAt(input: PointerInput, from: DrawingPoint): DrawingPoint | null {
+    const fx = this.timeToX(from.time);
+    const fy = this.host.priceToY(input.pane, from.price);
+    const logical = this.host.xToLogical(input.x);
+    if (fx === null || fy === null || logical === null) return null;
+    const bx = this.host.logicalToX(Math.round(logical)) ?? input.x;
+    const corner = squareCorner({ x: fx, y: fy }, { x: bx, y: input.y });
+    return this.pointAt(input.pane, corner.x, corner.y, null);
   }
 
   private stopPlacing(): void {
@@ -1343,6 +1498,13 @@ export class DrawingEngine {
       if (channel === null) return;
       if (channel) {
         drag.current = [{ ...base, points: channel }];
+        this.update();
+        return;
+      }
+      const shaped = this.dragShape(base, drag.handle, input);
+      if (shaped === null) return;
+      if (shaped) {
+        drag.current = [{ ...base, points: shaped }];
         this.update();
         return;
       }
@@ -1427,6 +1589,45 @@ export class DrawingEngine {
     return this.fromLogical(input.pane, next, [...base.points, anchor], [...at, to]);
   }
 
+  /**
+   * A shape's handle dragged by its tool's rule (shapes.ts, D4a), the pointer on its bar at the
+   * magnet's price: a rectangle's corner a square with Shift, a circle's edge point at 45° steps.
+   * Undefined for a handle that moves its own point (a triangle's, a curve's), null when it can't
+   * be placed now.
+   */
+  private dragShape(
+    base: Drawing,
+    handle: number,
+    input: PointerInput,
+  ): DrawingPoint[] | null | undefined {
+    const { tool } = base;
+    if (!isShapeTool(tool)) return undefined;
+    const [p0, p1] = base.points;
+    if (!p0 || !p1) return null;
+    let anchor: DrawingPoint | null;
+    if (tool === 'rectangle' && input.shift && handle <= 3) {
+      // The corner across from the one dragged stays: corners 0 and 2, 1 and 3 face each other.
+      const opposite = [
+        p1,
+        { time: p0.time, price: p1.price },
+        p0,
+        { time: p1.time, price: p0.price },
+      ][handle] as DrawingPoint;
+      anchor = this.squareAt(input, opposite);
+    } else if (tool === 'circle' && handle === 1) {
+      anchor = this.anchorAt(input, p0);
+    } else {
+      anchor = this.anchorAt(input);
+    }
+    const px = this.toPixels(input.pane, base.points);
+    const to = anchor ? this.toPixels(input.pane, [anchor])?.[0] : undefined;
+    if (!anchor || !px || !to) return null;
+    const next = dragShapeHandle(tool, px, handle, to);
+    if (next === undefined) return undefined;
+    if (next === null) return null;
+    return this.fromPixels(input.pane, next, [...base.points, anchor], [...px, to]);
+  }
+
   private endDrag(): void {
     this.drag = null;
     this.resume();
@@ -1476,6 +1677,44 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
     p !== undefined && q !== undefined && p.time === q.time && p.price === q.price;
   if (points.length < 2) return false;
   if (tool === 'regression-trend') return a?.time === b?.time;
-  if (isPitchforkTool(tool)) return same(a, b) && same(b, c);
+  if (isPitchforkTool(tool) || tool === 'triangle') return same(a, b) && same(b, c);
   return same(a, b);
+}
+
+/**
+ * The tools whose second point Shift holds at 45° steps from the first: the lines and channels
+ * (D1, D2), a circle's radius, a rotated rectangle's first edge and an ellipse's first axis
+ * (TradingView's blog, Alignment of drawings at 45 degrees on mobile devices, 8 August 2024, lists
+ * Circle, Rectangle, Rotated Rectangle and Ellipse). A rectangle's Shift makes a square instead;
+ * a triangle, an arc and the curves have none ("Removed Shift rules TV does not have: … triangle",
+ * the capture's changelog).
+ */
+function shift45(tool: DrawingTool): boolean {
+  if (!isShapeTool(tool)) return true;
+  return tool === 'circle' || tool === 'rotated-rectangle' || tool === 'ellipse';
+}
+
+/** A path's segments, its last back to its first when it's closed. */
+function segmentsOf(path: ShapePath): [Pt, Pt][] {
+  const { points, closed } = path;
+  const out: [Pt, Pt][] = [];
+  for (let i = 1; i < points.length; i++) out.push([points[i - 1] as Pt, points[i] as Pt]);
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (closed && first && last && points.length > 2) out.push([last, first]);
+  return out;
+}
+
+/** A point on one of a shape's lines: its lines, its own-look lines or its paths, within reach. */
+function onLineOf(shape: PlacedShape, at: Pt): boolean {
+  const reach = LINE_HIT + shape.drawing.style.width / 2;
+  return (
+    shape.lines.some(([a, b]) => distanceToSegment(at, a, b) <= reach) ||
+    shape.looks.some(
+      (look) => distanceToSegment(at, look.a, look.b) <= LINE_HIT + look.width / 2,
+    ) ||
+    shape.paths.some((path) =>
+      segmentsOf(path).some(([a, b]) => distanceToSegment(at, a, b) <= reach),
+    )
+  );
 }

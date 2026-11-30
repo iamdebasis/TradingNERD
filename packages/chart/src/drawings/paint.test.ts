@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cutSegment, fillArea, layoutText, textOn, withAlpha } from './paint';
+import { cutSegment, fillArea, layoutText, strokePath, textOn, withAlpha } from './paint';
 
 /** A canvas context that measures text at 6 px a character, as the tests need no more. */
 const ctx = {
@@ -61,6 +61,73 @@ describe('layoutText', () => {
 
   it('has nothing to lay out for blank text', () => {
     expect(layoutText(ctx, from, to, { ...look, value: ' \n ' }, 'x', 'left', 'on')).toBeNull();
+  });
+
+  it('wraps at spaces to the width given, a word longer than that kept whole (D4a)', () => {
+    const lay = (value: string, wrap: number | null) =>
+      layoutText(ctx, from, to, { ...look, value }, 'x', 'center', 'on', 4, wrap)?.lines;
+    // 6 px a character: "one two" is 42 px, "one two three" 78.
+    expect(lay('one two three four', 50)).toEqual(['one two', 'three', 'four']);
+    expect(lay('extraordinarily long', 30)).toEqual(['extraordinarily', 'long']);
+    expect(lay('a b\nc', 100)).toEqual(['a b', 'c']);
+    expect(lay('one two three four', null)).toEqual(['one two three four']);
+  });
+});
+
+describe('strokePath (D4a)', () => {
+  /** A context at 2× that keeps the path it's given. */
+  function recorder() {
+    const path: [string, number, number][] = [];
+    const ctx = {
+      strokeStyle: '',
+      lineWidth: 0,
+      lineCap: '',
+      lineJoin: '',
+      save() {},
+      restore() {},
+      setLineDash() {},
+      beginPath() {},
+      closePath: () => path.push(['close', 0, 0]),
+      moveTo: (x: number, y: number) => path.push(['move', x, y]),
+      lineTo: (x: number, y: number) => path.push(['line', x, y]),
+      stroke() {},
+      getTransform: () => ({ a: 2, d: 2 }),
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, path, raw: ctx };
+  }
+  const look = { color: '#9C27B0', width: 2, lineStyle: 'solid' as const };
+  const points = [
+    { x: 10.3, y: 20.2 },
+    { x: 50.3, y: 20.2 },
+    { x: 50.3, y: 60.7 },
+  ];
+
+  it('lays a square one on whole device pixels with square corners, as sharp as the chart', () => {
+    const { ctx, path, raw } = recorder();
+    strokePath(ctx, points, true, look, true);
+    // 2 px is 4 device px: an even width, its edges on whole device pixels.
+    expect(path).toEqual([
+      ['move', 10.5, 20],
+      ['line', 50.5, 20],
+      ['line', 50.5, 60.5],
+      ['close', 0, 0],
+    ]);
+    expect(raw.lineJoin).toBe('miter');
+    // An odd width in device px is centred on a pixel instead.
+    const odd = recorder();
+    strokePath(odd.ctx, points.slice(0, 2), false, { ...look, width: 1.5 }, true);
+    expect(odd.path[0]).toEqual(['move', 10.25, 20.25]);
+  });
+
+  it('keeps a round one where it is, with round joins', () => {
+    const { ctx, path, raw } = recorder();
+    strokePath(ctx, points, false, look);
+    expect(path).toEqual([
+      ['move', 10.3, 20.2],
+      ['line', 50.3, 20.2],
+      ['line', 50.3, 60.7],
+    ]);
+    expect(raw.lineJoin).toBe('round');
   });
 });
 

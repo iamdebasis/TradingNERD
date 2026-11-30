@@ -85,17 +85,58 @@ export function strokeSegments(
   ctx.restore();
 }
 
+/** A coordinate on whole device pixels for a line this wide: an odd width centred on one. */
+function snapToDevice(value: number, scale: number, width: number): number {
+  const device = Math.round(width * scale);
+  const half = device % 2 === 1 ? 0.5 : 0;
+  return (Math.round(value * scale - half) + half) / scale;
+}
+
+/**
+ * A line of many points in a drawing's look, drawn as one so its dashes run on round its corners
+ * and curves (D4a's shapes): closed back to its first point for an outline. One whose edges run
+ * along the pixels (a rectangle's) lies on whole device pixels with square corners, as sharp as
+ * the chart's own lines; a round one has round joins.
+ */
+export function strokePath(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Pt[],
+  closed: boolean,
+  look: LineLook,
+  square = false,
+): void {
+  const [first, ...rest] = points;
+  if (!first || rest.length === 0) return;
+  const { a: sx, d: sy } = ctx.getTransform();
+  const at = (point: Pt): Pt =>
+    square
+      ? { x: snapToDevice(point.x, sx, look.width), y: snapToDevice(point.y, sy, look.width) }
+      : point;
+  ctx.save();
+  ctx.strokeStyle = look.color;
+  ctx.lineWidth = look.width;
+  ctx.setLineDash(dashOf(look.lineStyle, look.width));
+  ctx.lineCap = look.lineStyle === 'solid' ? 'round' : 'butt';
+  ctx.lineJoin = square ? 'miter' : 'round';
+  ctx.beginPath();
+  const start = at(first);
+  ctx.moveTo(start.x, start.y);
+  for (const point of rest) {
+    const next = at(point);
+    ctx.lineTo(next.x, next.y);
+  }
+  if (closed) ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * A horizontal or vertical line on whole device pixels (an odd width centred on one), so it's as
  * sharp as the chart's own; a slanted line as it is.
  */
 function crisp(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, width: number): [Pt, Pt] {
   const { a: sx, d: sy } = ctx.getTransform();
-  const snap = (value: number, scale: number) => {
-    const device = Math.round(width * scale);
-    const half = device % 2 === 1 ? 0.5 : 0;
-    return (Math.round(value * scale - half) + half) / scale;
-  };
+  const snap = (value: number, scale: number) => snapToDevice(value, scale, width);
   if (a.y === b.y) {
     const y = snap(a.y, sy);
     return [
@@ -352,9 +393,10 @@ export function layoutText(
   along: HAlign,
   side: TextSide,
   inset = look.size / 3,
+  wrap: number | null = null,
 ): TextLayout | null {
-  const lines = look.value.split('\n');
-  if (lines.every((line) => line.trim() === '')) return null;
+  const given = look.value.split('\n');
+  if (given.every((line) => line.trim() === '')) return null;
   // Left to right on screen; straight up (a vertical line's) from the first point given.
   const [l, r] = to.x < from.x ? [to, from] : [from, to];
   const length = Math.hypot(r.x - l.x, r.y - l.y);
@@ -362,6 +404,9 @@ export function layoutText(
   const font = fontOf(look.size, family, look.bold, look.italic);
   ctx.save();
   ctx.font = font;
+  // Wrapped at spaces to fit `wrap` px, where given (a rectangle's text inside it); a word longer
+  // than that stays whole.
+  const lines = wrap === null ? given : given.flatMap((line) => wrapLine(ctx, line, wrap));
   const width = Math.max(...lines.map((line) => ctx.measureText(line).width));
   ctx.restore();
   const lineHeight = Math.ceil(look.size);
@@ -391,6 +436,22 @@ export function layoutText(
     color: look.color,
     gap,
   };
+}
+
+/** One line of text broken at its spaces into lines no wider than `width`, in the font set. */
+function wrapLine(ctx: CanvasRenderingContext2D, line: string, width: number): string[] {
+  const words = line.split(' ');
+  const out: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const next = current === '' ? word : `${current} ${word}`;
+    if (current !== '' && ctx.measureText(next).width > width) {
+      out.push(current);
+      current = word;
+    } else current = next;
+  }
+  out.push(current);
+  return out;
 }
 
 export function drawText(ctx: CanvasRenderingContext2D, layout: TextLayout): void {

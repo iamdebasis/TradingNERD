@@ -2,8 +2,10 @@ import type { CursorMode } from '@tradingnerd/chart';
 import {
   CHANNEL_TOOLS,
   type DrawingTool,
+  isShapeTool,
   LINE_TOOLS,
   PITCHFORK_TOOLS,
+  SHAPE_TOOLS,
   TOOL_NAMES,
   TREND_LINE_TOOLS,
 } from '@tradingnerd/core';
@@ -18,7 +20,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { indicatorStore, useIndicators } from '../indicators/indicatorStore';
-import { altShortcut, commandShortcut, isMac } from '../lib/platform';
+import { altShiftShortcut, altShortcut, commandShortcut, isMac } from '../lib/platform';
 import { StarIcon } from '../toolbar/icons';
 import styles from './DrawingToolbar.module.css';
 import {
@@ -58,10 +60,24 @@ export const TOOL_KEYS: Partial<Record<DrawingTool, string>> = {
   'cross-line': 'C',
 };
 
+/**
+ * The tools' Alt + Shift (⌥⇧) shortcuts: the Rectangle's, as TradingView's menu shows it ("⌥ ⇧ R"
+ * on a Mac, "Alt + Shift + R" elsewhere: its Help Center images, 2024 to 2026; D4a).
+ */
+export const SHIFT_TOOL_KEYS: Partial<Record<DrawingTool, string>> = { rectangle: 'R' };
+
+/** A tool's shortcut as its menu row and tooltip write it, if it has one. */
+export function toolShortcut(tool: DrawingTool): string | undefined {
+  const alt = TOOL_KEYS[tool];
+  if (alt) return altShortcut(alt);
+  const shifted = SHIFT_TOOL_KEYS[tool];
+  return shifted ? altShiftShortcut(shifted) : undefined;
+}
+
 /** A tool's name with its shortcut, for its tooltip. */
 export function toolTitle(tool: DrawingTool): string {
-  const key = TOOL_KEYS[tool];
-  return key ? `${TOOL_NAMES[tool]} (${altShortcut(key)})` : TOOL_NAMES[tool];
+  const key = toolShortcut(tool);
+  return key ? `${TOOL_NAMES[tool]} (${key})` : TOOL_NAMES[tool];
 }
 
 /**
@@ -86,13 +102,22 @@ export function hideTitle(prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): str
   return `${prefs.hideOn ? 'Show' : 'Hide'} ${what} (${hideShortcut()})`;
 }
 
-type MenuName = 'cursors' | 'lines' | 'magnet' | 'hide' | 'remove';
+type MenuName = 'cursors' | 'lines' | 'shapes' | 'magnet' | 'hide' | 'remove';
 
 /** The trend line tools' menu: Lines, Channels and Pitchforks (the user's screenshot). */
 const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
   { name: 'Lines', tools: LINE_TOOLS },
   { name: 'Channels', tools: CHANNEL_TOOLS },
   { name: 'Pitchforks', tools: PITCHFORK_TOOLS },
+];
+
+/**
+ * The geometric shapes' menu (D4a): its Shapes section, in TradingView's order (its Help Center
+ * images of 2025 and 2026). Its Brushes and Arrows sections come with D4b and D4c, its Path and
+ * Polyline with D4b.
+ */
+const SHAPE_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
+  { name: 'Shapes', tools: SHAPE_TOOLS },
 ];
 
 /**
@@ -111,6 +136,7 @@ export function DrawingToolbar() {
   const anchors = {
     cursors: useRef<HTMLDivElement>(null),
     lines: useRef<HTMLDivElement>(null),
+    shapes: useRef<HTMLDivElement>(null),
     magnet: useRef<HTMLDivElement>(null),
     hide: useRef<HTMLDivElement>(null),
     remove: useRef<HTMLDivElement>(null),
@@ -120,6 +146,9 @@ export function DrawingToolbar() {
   const drawingLine = tool !== null && (TREND_LINE_TOOLS as readonly string[]).includes(tool);
   const CursorIcon = CURSOR_ICONS[prefs.cursor];
   const LineIcon = TOOL_ICONS[lineTool];
+  const shapeTool = prefs.shapeTool;
+  const drawingShape = isShapeTool(tool);
+  const ShapeIcon = TOOL_ICONS[shapeTool];
   const close = () => setMenu(null);
 
   // Hidden: a tab at the chart's left edge brings it back; it takes no room, as TradingView's
@@ -161,6 +190,18 @@ export function DrawingToolbar() {
         onMenu={() => toggle('lines')}
       >
         <LineIcon />
+      </Group>
+      {/* TradingView's next groups (Gann and Fibonacci, patterns, forecasting) aren't ours. */}
+      <Group
+        anchor={anchors.shapes}
+        label={toolTitle(shapeTool)}
+        menuLabel="Geometric shapes"
+        pressed={drawingShape}
+        menuOpen={menu === 'shapes'}
+        onClick={() => drawingStore.setTool(drawingShape ? null : shapeTool)}
+        onMenu={() => toggle('shapes')}
+      >
+        <ShapeIcon />
       </Group>
       <span className={styles.separator} />
       <Group
@@ -254,13 +295,46 @@ export function DrawingToolbar() {
               <h3 className={styles.section}>{name}</h3>
               {tools.map((item) => {
                 const Icon = TOOL_ICONS[item];
-                const key = TOOL_KEYS[item];
                 return (
                   <MenuItem
                     key={item}
                     icon={<Icon />}
                     name={TOOL_NAMES[item]}
-                    shortcut={key ? altShortcut(key) : undefined}
+                    shortcut={toolShortcut(item)}
+                    checked={tool === item}
+                    favorite={prefs.favorites.includes(item)}
+                    onFavorite={() => drawingStore.toggleFavorite(item)}
+                    onSelect={() => {
+                      close();
+                      drawingStore.setTool(item);
+                    }}
+                  />
+                );
+              })}
+            </Fragment>
+          ))}
+        </ToolMenu>
+      )}
+      {menu === 'shapes' && (
+        <ToolMenu
+          anchor={anchors.shapes}
+          toolbar={toolbar}
+          label="Geometric shapes"
+          width="shapes"
+          onClose={close}
+        >
+          {SHAPE_SECTIONS.map(({ name, tools }, i) => (
+            <Fragment key={name}>
+              {i > 0 && <hr className={styles.divider} />}
+              <h3 className={styles.section}>{name}</h3>
+              {tools.map((item) => {
+                const Icon = TOOL_ICONS[item];
+                return (
+                  <MenuItem
+                    key={item}
+                    icon={<Icon />}
+                    name={TOOL_NAMES[item]}
+                    shortcut={toolShortcut(item)}
                     checked={tool === item}
                     favorite={prefs.favorites.includes(item)}
                     onFavorite={() => drawingStore.toggleFavorite(item)}
@@ -503,7 +577,7 @@ function ToolMenu({
    * Remove objects' menu is wider, for its switch's row; the Hide menu narrower, its words
    * alone (TradingView's, measured). The tools' menus have neither.
    */
-  width?: 'wide' | 'narrow';
+  width?: 'wide' | 'narrow' | 'shapes';
   onClose(): void;
   children: ReactNode;
 }) {

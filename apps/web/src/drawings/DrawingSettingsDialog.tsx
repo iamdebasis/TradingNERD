@@ -17,6 +17,7 @@ import {
   H_ALIGNS,
   type HAlign,
   isPitchforkTool,
+  isShapeTool,
   LINE_ENDS,
   type LineEnd,
   MAX_DEVIATION,
@@ -174,7 +175,8 @@ export function DrawingSettingsDialog({
     ...(options.regression ? [{ tab: 'inputs' as const, name: 'Inputs' }] : []),
     { tab: 'style', name: 'Style' },
     ...(options.text ? [{ tab: 'text' as const, name: 'Text' }] : []),
-    { tab: 'coordinates', name: 'Coordinates' },
+    // A rotated rectangle's, an ellipse's and an arc's dialogs have none (TradingView's, D4a).
+    ...(options.coordinates ? [{ tab: 'coordinates' as const, name: 'Coordinates' }] : []),
     { tab: 'visibility', name: 'Visibility' },
   ];
 
@@ -224,7 +226,8 @@ export function DrawingSettingsDialog({
           {tab === 'text' && (
             <TextTab
               text={drawing.style.text}
-              channel={options.fill === 'color'}
+              channel={options.fill === 'color' && !isShapeTool(drawing.tool)}
+              centre={options.textPlace === 'centre'}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
             />
           )}
@@ -738,6 +741,7 @@ function StyleTab({
   if (drawing.tool === 'parallel-channel') {
     return <ParallelChannelStyle style={style} onStyle={onStyle} />;
   }
+  if (isShapeTool(drawing.tool)) return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
   if (options.extendMenu) return <AngledChannelStyle style={style} onStyle={onStyle} />;
   return (
     <>
@@ -1008,6 +1012,105 @@ function BackgroundRow({
   );
 }
 
+/** The Extend drop-down: none, left, right or both, from a style's two sides. */
+function ExtendRow({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const extend =
+    style.extendLeft && style.extendRight
+      ? 'both'
+      : style.extendLeft
+        ? 'left'
+        : style.extendRight
+          ? 'right'
+          : 'none';
+  return (
+    <Row label="Extend">
+      <Dropdown
+        label="Extend"
+        value={extend}
+        options={EXTENDS.map((item) => ({ value: item, label: EXTEND_NAMES[item] }))}
+        onChange={(value) =>
+          onStyle({
+            extendLeft: value === 'left' || value === 'both',
+            extendRight: value === 'right' || value === 'both',
+          })
+        }
+      />
+    </Row>
+  );
+}
+
+/**
+ * A geometric shape's Style (D4a), as TradingView's dialogs show them (its Help Center images,
+ * 2025 and 2026): a rectangle's Extend (one drop-down), Border, Middle line and Background; a
+ * rotated rectangle's, a circle's, an ellipse's, a triangle's and an arc's Border and Background;
+ * a curve's Line with its ends, Extend and Background ("Line", "Extend", "Background": its Help
+ * Center, Curve and double curve drawing tools).
+ */
+function ShapeStyle({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { style } = drawing;
+  const options = TOOL_OPTIONS[drawing.tool];
+  const name = options.lineName;
+  const ends = LINE_ENDS.map((end) => ({ value: end, label: END_NAMES[end] }));
+  return (
+    <>
+      {drawing.tool === 'rectangle' && <ExtendRow style={style} onStyle={onStyle} />}
+      <div className={frame.row}>
+        <span className={frame.label}>{name}</span>
+        <LineSwatch label={name} look={style} onLook={onStyle} />
+      </div>
+      {options.ends && (
+        <>
+          <Row label="Left end">
+            <Dropdown
+              label="Left end"
+              value={style.leftEnd}
+              options={ends}
+              onChange={(value) => onStyle({ leftEnd: value as LineEnd })}
+            />
+          </Row>
+          <Row label="Right end">
+            <Dropdown
+              label="Right end"
+              value={style.rightEnd}
+              options={ends}
+              onChange={(value) => onStyle({ rightEnd: value as LineEnd })}
+            />
+          </Row>
+        </>
+      )}
+      {options.extendMenu && drawing.tool !== 'rectangle' && (
+        <ExtendRow style={style} onStyle={onStyle} />
+      )}
+      {options.middleLine && (
+        <CheckRow
+          label="Middle line"
+          checked={style.middleLine.visible}
+          onChecked={(visible) => onStyle({ middleLine: { ...style.middleLine, visible } })}
+        >
+          <LineSwatch
+            label="Middle line"
+            look={style.middleLine}
+            onLook={(look) => onStyle({ middleLine: { ...style.middleLine, ...look } })}
+          />
+        </CheckRow>
+      )}
+      <BackgroundRow fill={style.fill} opacityOnly={false} onFill={(fill) => onStyle({ fill })} />
+    </>
+  );
+}
+
 /** A Parallel channel's Style: its lines, its levels, Extend, Background (Help Center). */
 function ParallelChannelStyle({
   style,
@@ -1264,11 +1367,14 @@ function InputsTab({
 function TextTab({
   text,
   channel,
+  centre = false,
   onText,
 }: {
   text: DrawingText;
   /** A channel's: over it, inside it or under it. */
   channel: boolean;
+  /** A circle's and an ellipse's: in their middle, with no alignment to choose (D4a). */
+  centre?: boolean;
   onText(change: Partial<DrawingText>): void;
 }) {
   const verticalNames = channel ? CHANNEL_V_NAMES : ALIGN_V_NAMES;
@@ -1299,22 +1405,26 @@ function TextTab({
       </Row>
       <Check label="Bold" checked={text.bold} onChange={(bold) => onText({ bold })} />
       <Check label="Italic" checked={text.italic} onChange={(italic) => onText({ italic })} />
-      <Row label="Text alignment">
-        <Dropdown
-          label="Horizontal alignment"
-          value={text.alignH}
-          options={H_ALIGNS.map((align) => ({ value: align, label: ALIGN_H_NAMES[align] }))}
-          onChange={(value) => onText({ alignH: value as HAlign })}
-        />
-      </Row>
-      <Row label="Vertical alignment">
-        <Dropdown
-          label="Vertical alignment"
-          value={text.alignV}
-          options={V_ALIGNS.map((align) => ({ value: align, label: verticalNames[align] }))}
-          onChange={(value) => onText({ alignV: value as VAlign })}
-        />
-      </Row>
+      {!centre && (
+        <>
+          <Row label="Text alignment">
+            <Dropdown
+              label="Horizontal alignment"
+              value={text.alignH}
+              options={H_ALIGNS.map((align) => ({ value: align, label: ALIGN_H_NAMES[align] }))}
+              onChange={(value) => onText({ alignH: value as HAlign })}
+            />
+          </Row>
+          <Row label="Vertical alignment">
+            <Dropdown
+              label="Vertical alignment"
+              value={text.alignV}
+              options={V_ALIGNS.map((align) => ({ value: align, label: verticalNames[align] }))}
+              onChange={(value) => onText({ alignV: value as VAlign })}
+            />
+          </Row>
+        </>
+      )}
     </>
   );
 }

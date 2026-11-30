@@ -1,4 +1,9 @@
-import { type Drawing, type DrawingLineStyle, recolorDrawing } from '@tradingnerd/core';
+import {
+  type Drawing,
+  type DrawingLineStyle,
+  isShapeTool,
+  recolorDrawing,
+} from '@tradingnerd/core';
 import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
@@ -92,7 +97,10 @@ export function FloatingToolbar({
   const oneTool = drawings.every((item) => item.tool === tool);
   const look = severalStyle(drawings);
   // Different tools: their background and text colors too (TradingView's 2021 GIF).
-  const fill = oneTool ? null : look.fill;
+  // A shape's background has its own button (TradingView's floating toolbar for a rectangle and
+  // an ellipse: a pencil, then a bucket; its GIFs of November 2024; D4a), as drawings of
+  // different tools have.
+  const fill = oneTool && !isShapeTool(tool) ? null : look.fill;
   const text = oneTool ? null : look.text;
 
   // Gone while its color was being changed (deselected, removed): what was chosen stays.

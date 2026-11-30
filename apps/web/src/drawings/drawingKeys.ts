@@ -2,11 +2,11 @@ import type { DrawingTool } from '@tradingnerd/core';
 
 /**
  * The drawing tools' keys (docs/SPEC.md §5.27): TradingView's ⌥T, ⌥H, ⌥J, ⌥V and ⌥C for the
- * Lines tools (the user's screenshot of its menu), Ctrl/⌘ + Z to undo and Ctrl+Y or ⌘⇧Z to redo,
- * Ctrl+Alt+H (⌘⌥H) to hide every drawing, Escape to let go, Delete (a Mac's delete key is
- * Backspace) to remove the selection, and Ctrl/⌘ + C and V to copy and paste drawings (D3a;
- * Charting Library shortcuts: "Copy selected object", "Paste object"). The arrows that move the
- * selection are the chart's own keys (packages/chart, keyboard.ts).
+ * Lines tools (the user's screenshot of its menu), ⌥⇧R for the Rectangle (D4a), Ctrl/⌘ + Z to
+ * undo and Ctrl+Y or ⌘⇧Z to redo, Ctrl+Alt+H (⌘⌥H) to hide every drawing, Escape to let go,
+ * Delete (a Mac's delete key is Backspace) to remove the selection, and Ctrl/⌘ + C and V to copy
+ * and paste drawings (D3a; Charting Library shortcuts: "Copy selected object", "Paste object").
+ * The arrows that move the selection are the chart's own keys (packages/chart, keyboard.ts).
  */
 export type DrawingKeyAction =
   | { kind: 'tool'; tool: DrawingTool }
@@ -36,10 +36,19 @@ function letterOf(event: KeyInput): string | null {
   return place ? (place[1] as string).toLowerCase() : null;
 }
 
+/** ⌥⇧ and a letter: TradingView's Rectangle, ⌥⇧R (its Geometric shapes menu; D4a). */
+const ALT_SHIFT_TOOLS: Record<string, DrawingTool> = {
+  KeyR: 'rectangle',
+};
+
 export function drawingKeyAction(event: KeyInput): DrawingKeyAction | null {
   const command = event.ctrlKey || event.metaKey;
   if (event.altKey && !command && !event.shiftKey) {
     const tool = ALT_TOOLS[event.code];
+    return tool ? { kind: 'tool', tool } : null;
+  }
+  if (event.altKey && !command && event.shiftKey) {
+    const tool = ALT_SHIFT_TOOLS[event.code];
     return tool ? { kind: 'tool', tool } : null;
   }
   if (event.altKey && command && !event.shiftKey) {

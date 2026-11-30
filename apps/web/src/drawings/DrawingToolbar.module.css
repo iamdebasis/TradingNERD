@@ -318,6 +318,15 @@
   width: 172px;
 }
 
+/*
+ * The geometric shapes' menu (D4a), measured from TradingView's Help Center image of it (2026,
+ * at 2×): 240 px wide, its rows 40 px as the trend line tools'; its shortcut and star where
+ * those rows have theirs, from its right edge (provisional, docs/SPEC.md §11).
+ */
+.menu[data-width="shapes"] {
+  width: 240px;
+}
+
 .menu .plain {
   height: 35px;
   padding: 0 11px 0 14.5px;
