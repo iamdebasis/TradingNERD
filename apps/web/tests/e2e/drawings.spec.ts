@@ -600,7 +600,9 @@ test.describe('the floating toolbar and the settings dialog', () => {
     await page.mouse.dblclick(middle.x, middle.y);
     const dialog = page.getByRole('dialog', { name: 'Trendline' });
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Extend right').check();
+    // Extend: one drop-down, as TradingView's (D4c).
+    await dialog.getByRole('button', { name: 'Extend', exact: true }).click();
+    await page.getByRole('option', { name: 'Extend right', exact: true }).click();
     await expect.poll(async () => (await drawingsOf(page))[0]?.style.extendRight).toBe(true);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(async () => (await drawingsOf(page))[0]?.style.extendRight).toBe(false);

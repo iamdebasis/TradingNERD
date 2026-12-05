@@ -154,7 +154,8 @@ test('lists the Brushes section first, then the Shapes with the Path and Polylin
 }) => {
   await openChart(page);
   const menu = await openShapes(page);
-  await expect(menu.getByRole('heading')).toHaveText(['Brushes', 'Shapes']);
+  // D4c's Arrows between them (arrows.spec.ts).
+  await expect(menu.getByRole('heading')).toHaveText(['Brushes', 'Arrows', 'Shapes']);
   const names = await menu
     .getByRole('menuitemradio')
     .evaluateAll((items) =>
@@ -163,6 +164,10 @@ test('lists the Brushes section first, then the Shapes with the Path and Polylin
   expect(names).toEqual([
     'Brush',
     'Highlighter',
+    'Arrow marker',
+    'Arrow',
+    'Arrow mark up',
+    'Arrow mark down',
     'Rectangle',
     'Rotated rectangle',
     'Path',
@@ -394,13 +399,15 @@ test('shows a brush’s, a highlighter’s, a path’s and a polyline’s own se
   await page.reload();
   await openChart(page);
   await expect.poll(async () => (await drawingsOf(page)).length).toBe(4);
-  const expected: Record<string, [RegExp, string[]]> = {
-    b: [/Brush/, ['Line', 'Left end', 'Right end', 'Background']],
-    h: [/Highlighter/, ['Line']],
-    p: [/Path/, ['Line', 'Left end', 'Right end']],
-    l: [/Polyline/, ['Border', 'Background']],
+  // Each one's rows, and whether its Line has its ends beside its swatch (D4c: TradingView's
+  // image of a brush's dialog, September 2025).
+  const expected: Record<string, [RegExp, string[], boolean]> = {
+    b: [/Brush/, ['Line', 'Background'], true],
+    h: [/Highlighter/, ['Line'], false],
+    p: [/Path/, ['Line'], true],
+    l: [/Polyline/, ['Border', 'Background'], false],
   };
-  for (const [id, [title, rows]] of Object.entries(expected)) {
+  for (const [id, [title, rows, ends]] of Object.entries(expected)) {
     const [handle] = (await shapeOf(page, id)).handles as [Pt];
     await page.mouse.dblclick(handle.x, handle.y);
     const dialog = page.getByRole('dialog', { name: title });
@@ -409,6 +416,9 @@ test('shows a brush’s, a highlighter’s, a path’s and a polyline’s own se
     await expect(dialog.getByRole('tab')).toHaveText(['Style', 'Visibility']);
     const panel = dialog.getByRole('tabpanel');
     for (const row of rows) await expect(panel.getByText(row, { exact: true })).toBeVisible();
+    await expect(panel.getByRole('button', { name: /^(Left|Right) end:/ })).toHaveCount(
+      ends ? 2 : 0,
+    );
     // The highlighter's line is a color alone, with its opacity: no thickness or style under
     // its swatch.
     if (id === 'h') {

@@ -21,7 +21,11 @@ import {
   drawTrendAngle,
   fillArea,
   fontOf,
+  layoutBlock,
   layoutText,
+  MARK_TEXT_GAP,
+  MARKER_TEXT_GAP,
+  markerTextSide,
   strokePath,
   strokeSegments,
   type TextLayout,
@@ -51,10 +55,22 @@ export interface DrawingLayerHost {
   axisBackground: string;
 }
 
-/** A selected drawing's span on the axes: its line's color, this opaque (ours, provisional, §11). */
+/**
+ * A selected drawing's marks on the axes: its labels in TradingView's blue with white text, the
+ * span between them the same blue at 25%, whatever the drawing's own color (12 of its images,
+ * 2025 and 2026: P3 56, 97, 246, which is #2962FF, the band 201 to 205, 216, 252 over white).
+ * A drawing's own price and time labels stay in its color, selected or not (its trend line's
+ * images, 18 September 2025; D4c).
+ */
+const SELECTION_BLUE = '#2962FF';
 const AXIS_BAND = 0.25;
-/** A line's middle point (provisional, §11). */
-const MIDDLE_POINT_RADIUS = 3;
+/**
+ * A line's middle point (its Middle point option): a ring in the line's color round the chart's
+ * background, 11.5 px across with a 1.5 px ring, shown while the line is selected (TradingView's
+ * images of a trend line, 18 September 2025: on it selected, not on it unselected, its other
+ * settings kept; D4c, provisional §11).
+ */
+const MIDDLE_POINT = { radius: 5, ring: 1.5 } as const;
 
 /**
  * The lowest and highest of a drawing's marks on an axis, across (x) or down (y), or null with
@@ -326,6 +342,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     // A channel's or pitchfork's bands under its lines, its levels under its main lines; a
     // shape's background under its outline (D4a).
     for (const fill of shape.fills) fillArea(ctx, fill.points, fill.color, fill.opacity);
+    // An Arrow marker's body, an Arrow mark: filled in the drawing's color, with its edge (D4c).
+    for (const body of shape.bodies) {
+      fillArea(ctx, body.points, style.color, 1);
+      if (body.edge > 0) {
+        const edge = { color: style.color, width: body.edge, lineStyle: 'solid' as const };
+        strokePath(ctx, body.points, true, edge);
+      }
+    }
     const text = options.text ? this.textLayout(ctx, shape) : null;
     // Text sitting on a line leaves room in it: a rectangle's middle line (the capture's clip),
     // else the drawing's own line.
@@ -353,13 +377,22 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       const font = fontOf(size, this.host.fontFamily, bold, italic);
       drawTrendAngle(ctx, segment[0], segment[1], style.color, font, size);
     }
-    if (options.middlePoint && style.showMiddlePoint && segment) {
+    if (
+      options.middlePoint &&
+      style.showMiddlePoint &&
+      segment &&
+      this.host.engine.isSelected(drawing.id)
+    ) {
       const middle = along(segment[0], segment[1], 0.5);
       ctx.save();
-      ctx.fillStyle = style.color;
+      ctx.setLineDash([]);
+      ctx.fillStyle = this.host.background;
+      ctx.strokeStyle = style.color;
+      ctx.lineWidth = MIDDLE_POINT.ring;
       ctx.beginPath();
-      ctx.arc(middle.x, middle.y, MIDDLE_POINT_RADIUS, 0, Math.PI * 2);
+      ctx.arc(middle.x, middle.y, MIDDLE_POINT.radius, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
     if (text) drawText(ctx, text);
@@ -377,13 +410,30 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (!text.value || !shape.own) return null;
     const family = this.host.fontFamily;
     const [point] = shape.points;
+    const place = TOOL_OPTIONS[drawing.tool].textPlace;
+    // An Arrow marker's at its tail, away from where it points; an Arrow mark's under it when it
+    // points up, over it when down (D4c).
+    if (place === 'marker') {
+      const [tail, tip] = shape.points;
+      if (!tail || !tip) return null;
+      const side = markerTextSide(tail, tip);
+      const gap =
+        side === 'above' || side === 'below'
+          ? MARKER_TEXT_GAP.vertical
+          : MARKER_TEXT_GAP.horizontal;
+      return layoutBlock(ctx, tail, side, gap, text, family);
+    }
+    if (place === 'mark') {
+      if (!point) return null;
+      const side = drawing.tool === 'arrow-mark-up' ? 'below' : 'above';
+      return layoutBlock(ctx, point, side, MARK_TEXT_GAP, text, family);
+    }
     if (frame) {
       // A channel's text (TradingView's blog, 21 August 2023: Top, Inside or Bottom; left,
       // centre or right): over its upper line, between its lines, or under its lower one. Its
       // lines stay whole (provisional, §11).
       const { upper, lower } = frame;
       const inside: [Pt, Pt] = [along(upper[0], lower[0], 0.5), along(upper[1], lower[1], 0.5)];
-      const place = TOOL_OPTIONS[drawing.tool].textPlace;
       // A circle's and an ellipse's text sits in their middle, whatever was set (D4a).
       const alignV = place === 'centre' ? 'middle' : text.alignV;
       const alignH = place === 'centre' ? 'center' : text.alignH;
@@ -499,7 +549,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         const span = selected ? spanOf(shape.axis, 'y') : null;
         if (span) {
           const [top, bottom] = span;
-          ctx.fillStyle = withAlpha(style.color, AXIS_BAND);
+          ctx.fillStyle = withAlpha(SELECTION_BLUE, AXIS_BAND);
           ctx.fillRect(0, top, mediaSize.width, bottom - top);
         }
         const always =
@@ -509,8 +559,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
             ? style.showPrice
             : style.showPriceLabels;
         if ((!always && !selected) || !shape.axisLabels) continue;
+        // Its own price labels in its color; those its selection shows in the selection's blue.
+        const color = always ? style.color : SELECTION_BLUE;
         for (const point of shape.axis) {
-          if (point.y !== null) labels.push({ y: point.y, price: point.price, color: style.color });
+          if (point.y !== null) labels.push({ y: point.y, price: point.price, color });
         }
       }
       const mask = {
@@ -554,18 +606,19 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         const span = selected ? spanOf(shape.axis, 'x') : null;
         if (span) {
           const [left, right] = span;
-          ctx.fillStyle = withAlpha(style.color, AXIS_BAND);
+          ctx.fillStyle = withAlpha(SELECTION_BLUE, AXIS_BAND);
           ctx.fillRect(left, 0, right - left, mediaSize.height);
         }
         const always =
           (drawing.tool === 'vertical-line' || drawing.tool === 'cross-line') && style.showTime;
         if ((!always && !selected) || !shape.axisLabels) continue;
+        const color = always ? style.color : SELECTION_BLUE;
         // A channel's corners share their bars: one label each.
         const seen = new Set<number>();
         for (const point of shape.axis) {
           if (point.x === null || seen.has(point.time)) continue;
           seen.add(point.time);
-          labels.push({ x: point.x, time: point.time, color: style.color });
+          labels.push({ x: point.x, time: point.time, color });
         }
       }
       for (const label of labels) {

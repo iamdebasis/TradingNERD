@@ -171,7 +171,35 @@ export function LineStyles({
   );
 }
 
-/** A color swatch in a dialog's row, opening the editor under it. */
+/** A line's dashes as an SVG stroke draws them, for this thickness (none for solid). */
+function dashesOf(lineStyle: DrawingLineStyle, width: number): string | undefined {
+  if (lineStyle === 'dashed') return `${4 * width} ${2 * width}`;
+  if (lineStyle === 'dotted') return `${width} ${width}`;
+  return undefined;
+}
+
+/**
+ * A sample of a line in a swatch: its color, thickness and style, across the swatch's middle
+ * (TradingView's Line, Border and Middle line swatches, its dialogs' images of 2025; D4c).
+ */
+function LineSample({ color, line }: { color: string; line: LineChoice }) {
+  const width = Math.min(4, Math.max(1, line.width));
+  return (
+    <svg className={styles.lineSample} viewBox="0 0 34 22" preserveAspectRatio="none" aria-hidden>
+      <path
+        d="M0 11h34"
+        stroke={color}
+        strokeWidth={width}
+        strokeDasharray={dashesOf(line.lineStyle, width)}
+      />
+    </svg>
+  );
+}
+
+/**
+ * A color swatch in a dialog's row, opening the editor under it; a line's (with `line`) shows a
+ * sample of its thickness and style beside its color, as TradingView's do (D4c).
+ */
 export function ColorField({
   label,
   color,
@@ -191,11 +219,17 @@ export function ColorField({
 }) {
   const [open, setOpen] = useState(false);
   const { opacity } = splitColor(color);
+  const colorMark = (
+    <span
+      className={mixed ? styles.swatchMixed : styles.swatchColor}
+      style={mixed ? undefined : { background: color }}
+    />
+  );
   return (
     <div className={styles.swatchBox}>
       <button
         type="button"
-        className={styles.swatch}
+        className={line ? styles.lineSwatch : styles.swatch}
         data-color-opener
         data-mixed={mixed || undefined}
         aria-label={
@@ -206,10 +240,14 @@ export function ColorField({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <span
-          className={mixed ? styles.swatchMixed : styles.swatchColor}
-          style={mixed ? undefined : { background: color }}
-        />
+        {line ? (
+          <>
+            <span className={styles.lineSwatchColor}>{colorMark}</span>
+            <LineSample color={color} line={line} />
+          </>
+        ) : (
+          colorMark
+        )}
       </button>
       {open && (
         <ColorEditor

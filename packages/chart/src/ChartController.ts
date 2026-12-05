@@ -1019,6 +1019,8 @@ export class ChartController {
       arrows: Pt[][];
       /** Its axis marks have labels: a drawing of any number of points' have none (D4b). */
       axisLabels: boolean;
+      /** Its solid parts and their edges: an Arrow marker's body, an Arrow mark (D4c). */
+      bodies: { points: Pt[]; edge: number }[];
     }[];
   } {
     const tops = this.paneTops();
@@ -1044,6 +1046,7 @@ export class ChartController {
           })),
           arrows: shape.arrows.map((arrow) => arrow.map(move)),
           axisLabels: shape.axisLabels,
+          bodies: shape.bodies.map((body) => ({ points: body.points.map(move), edge: body.edge })),
         };
       }),
     );

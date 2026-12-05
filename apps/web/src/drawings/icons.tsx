@@ -403,6 +403,50 @@ export function PolylineIcon() {
   );
 }
 
+/*
+ * The Arrows section's icons (D4c), traced on the 28-unit grid from TradingView's 2025 menu image
+ * at 2.5x, as the other menu icons are (docs/SPEC.md §11).
+ */
+
+/** An Arrow marker: its outline, from a point at its tail to its tip, the barbs swept back. */
+export function ArrowMarkerIcon() {
+  return (
+    <Icon>
+      <path d="M4.8 22.2 14.9 9.3 13.6 7.3 23.3 4.5 20.8 14.6 18.5 13 5.5 23.3z" />
+    </Icon>
+  );
+}
+
+/** An Arrow: the trend line's two points, a filled arrowhead near its end. */
+export function ArrowIcon() {
+  return (
+    <Icon>
+      <path d="M6.9 21.1 21.1 6.9" />
+      <path d="M20.2 7.8 13.3 10.1 17.9 14.7z" fill="currentColor" />
+      <Point x={5.5} y={22.5} />
+      <Point x={22.5} y={5.5} />
+    </Icon>
+  );
+}
+
+/** An Arrow mark up: a block arrow's outline, pointing up. */
+export function ArrowMarkUpIcon() {
+  return (
+    <Icon>
+      <path d="M14 6 5 16.5h5.5v6h7v-6H23z" />
+    </Icon>
+  );
+}
+
+/** An Arrow mark down: the same, pointing down. */
+export function ArrowMarkDownIcon() {
+  return (
+    <Icon>
+      <path d="M14 22.5 5 12h5.5V6h7v6H23z" />
+    </Icon>
+  );
+}
+
 export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'trend-line': TrendLineIcon,
   ray: RayIcon,
@@ -423,6 +467,10 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'inside-pitchfork': InsidePitchforkIcon,
   brush: BrushIcon,
   highlighter: HighlighterIcon,
+  'arrow-marker': ArrowMarkerIcon,
+  arrow: ArrowIcon,
+  'arrow-mark-up': ArrowMarkUpIcon,
+  'arrow-mark-down': ArrowMarkDownIcon,
   rectangle: RectangleIcon,
   'rotated-rectangle': RotatedRectangleIcon,
   path: PathIcon,

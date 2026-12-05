@@ -61,6 +61,17 @@ export interface ShapePath {
   square?: boolean;
 }
 
+/**
+ * A solid part of a drawing, filled in its color with a round-joined edge of the same color: an
+ * Arrow marker's body, an Arrow mark (D4c). A click inside it is on the drawing, as one on its
+ * lines is, not on a background that only takes what nothing else does.
+ */
+export interface ShapeBody {
+  points: Pt[];
+  /** Its edge's width, CSS px, or 0 for none. */
+  edge: number;
+}
+
 export interface ShapeParts {
   lines: [Pt, Pt][];
   looks: LookLine[];
@@ -74,6 +85,8 @@ export interface ShapeParts {
   paths?: ShapePath[];
   /** Its ends' arrows: each tip, and the point it points away from (a curve's, a path's). */
   arrows?: [Pt, Pt][];
+  /** Its solid parts (D4c's arrows). */
+  bodies?: ShapeBody[];
 }
 
 /** The upper and lower of two lines on screen, by where they are halfway across the first. */

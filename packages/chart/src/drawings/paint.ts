@@ -369,6 +369,12 @@ export interface TextLayout {
   color: string;
   /** Where the line is left out for the text (it sits on the line), or null. */
   gap: [Pt, Pt] | null;
+  /**
+   * How its lines line up in its block `width` wide from `x`: at its left (as when not given),
+   * centred, or at its right (an Arrow marker's and an Arrow mark's text, D4c).
+   */
+  align?: 'left' | 'center' | 'right';
+  width?: number;
 }
 
 export interface TextLook {
@@ -455,18 +461,105 @@ function wrapLine(ctx: CanvasRenderingContext2D, line: string, width: number): s
 }
 
 export function drawText(ctx: CanvasRenderingContext2D, layout: TextLayout): void {
+  const align = layout.align ?? 'left';
+  const width = layout.width ?? 0;
+  const x =
+    align === 'center' ? layout.x + width / 2 : align === 'right' ? layout.x + width : layout.x;
   ctx.save();
   ctx.translate(layout.origin.x, layout.origin.y);
   ctx.rotate(layout.angle);
   ctx.font = layout.font;
   ctx.fillStyle = layout.color;
-  ctx.textAlign = 'left';
+  ctx.textAlign = align;
   ctx.textBaseline = 'top';
   layout.lines.forEach((line, i) => {
-    ctx.fillText(line, layout.x, layout.top + i * layout.lineHeight);
+    ctx.fillText(line, x, layout.top + i * layout.lineHeight);
   });
   ctx.restore();
 }
+
+/** Where a block of text goes from a point: over it or under it, centred, or left or right of it. */
+export type BlockSide = 'above' | 'below' | 'left' | 'right';
+
+/**
+ * A block of text beside a point, in a box padded by a third of its size, lines of its size
+ * rounded up (TradingView's text renderer, as the third-party capture has it): the box's edge
+ * `gap` px from the point; over or under it, centred, its lines centred; left or right of it,
+ * centred down, its lines lined up on the side towards the point (an Arrow marker's text, an
+ * Arrow mark's, D4c). Null for no text.
+ */
+export function layoutBlock(
+  ctx: CanvasRenderingContext2D,
+  at: Pt,
+  side: BlockSide,
+  gap: number,
+  look: TextLook,
+  family: string,
+): TextLayout | null {
+  const lines = look.value.split('\n');
+  if (lines.every((line) => line.trim() === '')) return null;
+  const font = fontOf(look.size, family, look.bold, look.italic);
+  ctx.save();
+  ctx.font = font;
+  const width = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  ctx.restore();
+  const lineHeight = Math.ceil(look.size);
+  const pad = look.size / 3;
+  const boxWidth = width + 2 * pad;
+  const boxHeight = lines.length * lineHeight + 2 * pad;
+  const left =
+    side === 'left' ? at.x - gap - boxWidth : side === 'right' ? at.x + gap : at.x - boxWidth / 2;
+  const top =
+    side === 'above'
+      ? at.y - gap - boxHeight
+      : side === 'below'
+        ? at.y + gap
+        : at.y - boxHeight / 2;
+  return {
+    origin: { x: left + pad, y: top + pad },
+    angle: 0,
+    x: 0,
+    top: 0,
+    lines,
+    lineHeight,
+    font,
+    color: look.color,
+    gap: null,
+    align: side === 'left' ? 'right' : side === 'right' ? 'left' : 'center',
+    width,
+  };
+}
+
+/**
+ * Which side of an Arrow marker's tail its text goes, away from where it points (TradingView's,
+ * as the capture has it, and its image of two markers, 2026): over the tail when it points
+ * mostly down the screen, under it when mostly up, else left of it when it points right and
+ * right of it when it points left; right of it with its points in one place.
+ */
+export function markerTextSide(tail: Pt, tip: Pt): BlockSide {
+  const dx = tip.x - tail.x;
+  const dy = tip.y - tail.y;
+  if (dx === 0 && dy === 0) return 'right';
+  // 0 straight down the screen, ±π straight up.
+  const angle = Math.atan2(dx, dy);
+  if (angle > -Math.PI / 4 && angle < Math.PI / 4) return 'above';
+  if (angle > (3 * Math.PI) / 4 || angle < (-3 * Math.PI) / 4) return 'below';
+  return angle < 0 ? 'right' : 'left';
+}
+
+/**
+ * An Arrow marker's text box: this far over or under its tail, and this far beside it (the
+ * capture's 8 and 10 px). With the box's padding, a 16 px text sits 16.5 px over the tail and 16
+ * px beside it, where TradingView's image of two markers shows 17.8 and 16.6 (2026; D4c,
+ * provisional §11).
+ */
+export const MARKER_TEXT_GAP = { vertical: 8, horizontal: 10 } as const;
+
+/**
+ * An Arrow mark's text box: this far under an up mark's tip, over a down mark's (the capture's;
+ * TradingView's image of an Arrow mark up's text, September 2025, within 1 px; D4c).
+ */
+export const MARK_TEXT_GAP = 20;
 
 /**
  * A segment with the part between two points on it left out (the text's gap): what's left of

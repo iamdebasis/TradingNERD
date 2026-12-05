@@ -33,8 +33,9 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 21: the Path, Polyline, Brush and Highlighter (D4b), with any number of points and a
  *     polyline's `closed`; a curve's and a double curve's bend points on the curve, an older
  *     file's converted once.
+ * 22: the Arrows (D4c): the Arrow marker, the Arrow, the Arrow mark up and the Arrow mark down.
  */
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

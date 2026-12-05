@@ -1,5 +1,6 @@
 import type { CursorMode } from '@tradingnerd/chart';
 import {
+  ARROW_TOOLS,
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
   type DrawingTool,
@@ -113,19 +114,19 @@ const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[]
 ];
 
 /**
- * The geometric shapes' menu: its Brushes (D4b) and Shapes (D4a, the Path and Polyline D4b's)
- * sections, in TradingView's order (its Help Center images of 2025 and 2026). Its Arrows section,
- * between them, comes with D4c.
+ * The geometric shapes' menu: its Brushes (D4b), Arrows (D4c) and Shapes (D4a, the Path and
+ * Polyline D4b's) sections, in TradingView's order (its Help Center images of 2025 and 2026).
  */
 const SHAPE_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
   { name: 'Brushes', tools: BRUSH_TOOLS },
+  { name: 'Arrows', tools: ARROW_TOOLS },
   { name: 'Shapes', tools: SHAPE_TOOLS },
 ];
 
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
- * (Lines, D1; Channels and Pitchforks, D2) and the geometric shapes (Brushes and Shapes, D4a and
- * D4b), each group's button holding its last choice and a tab opening its menu; then the magnet
+ * (Lines, D1; Channels and Pitchforks, D2) and the geometric shapes (Brushes, Arrows and Shapes,
+ * D4a to D4c), each group's button holding its last choice and a tab opening its menu; then the magnet
  * (weak or strong), Keep drawing, Lock all drawings, the Hide button with its menu (Hide
  * drawings, Hide indicators, Hide all: D3c3) and Remove objects. Later milestones add their
  * groups (text, measuring).

@@ -676,6 +676,35 @@ describe('what shows', () => {
       ],
     ]);
   });
+
+  it('keeps an end’s arrow at its point when the line extends past it, as TradingView’s', () => {
+    const line = given('a', 'trend-line', [
+      [10, 200],
+      [20, 250],
+    ]);
+    line.style = {
+      ...line.style,
+      leftEnd: 'arrow',
+      rightEnd: 'arrow',
+      extendLeft: true,
+      extendRight: true,
+    };
+    engine.setDrawings([line]);
+    const [shape] = engine.shapes(0);
+    expect(shape?.arrows).toEqual([
+      [
+        { x: 105, y: 300 },
+        { x: 205, y: 250 },
+      ],
+      [
+        { x: 205, y: 250 },
+        { x: 105, y: 300 },
+      ],
+    ]);
+    // The line itself runs on to the pane's edges.
+    const [segment] = shape?.lines ?? [];
+    expect(segment && Math.min(segment[0].x, segment[1].x)).toBeLessThan(0);
+  });
 });
 
 describe('the chart around it', () => {
@@ -1557,5 +1586,109 @@ describe('the Path, Polyline, Brush and Highlighter (D4b)', () => {
     // New bars: again.
     engine.barsChanged();
     expect(engine.shapes(0)[1]).not.toBe(panned[1]);
+  });
+});
+
+describe('the Arrows (D4c)', () => {
+  it('places an Arrow as a trend line, with an arrow at its end, and draws it as a line', () => {
+    engine.setSettings({ tool: 'arrow' });
+    click(105, 300);
+    click(205, 250);
+    const [arrow] = lastEdit();
+    expect([arrow?.tool, arrow?.style.rightEnd, arrow?.style.leftEnd]).toEqual([
+      'arrow',
+      'arrow',
+      'normal',
+    ]);
+    const [shape] = engine.shapes(0);
+    expect(shape?.segment).toEqual([
+      { x: 105, y: 300 },
+      { x: 205, y: 250 },
+    ]);
+    expect(shape?.arrows).toEqual([
+      [
+        { x: 205, y: 250 },
+        { x: 105, y: 300 },
+      ],
+    ]);
+    expect(shape?.bodies).toEqual([]);
+    expect(engine.hitTest(0, 155, 275)).toEqual({ id: 'n1', handle: null });
+  });
+
+  it('places an Arrow marker from its tail to its tip, Shift holding the tip at 45° steps', () => {
+    engine.setSettings({ tool: 'arrow-marker' });
+    click(105, 300);
+    engine.pointerMove(input(305, 290, { shift: true }), false);
+    // Level with its tail: 2° off is held flat.
+    expect(engine.debug().placing?.points[1]).toEqual({ time: at(30), price: 200 });
+    click(305, 290, { shift: true });
+    const [marker] = lastEdit();
+    expect(marker?.tool).toBe('arrow-marker');
+    expect(marker?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(30), price: 200 },
+    ]);
+    const [shape] = engine.shapes(0);
+    expect(shape?.bodies).toHaveLength(1);
+    expect(shape?.handles.map((h) => [h.x, h.y, h.point])).toEqual([
+      [105, 300, 0],
+      [305, 300, 1],
+    ]);
+  });
+
+  it('takes a click inside an Arrow marker’s body, over a line under it', () => {
+    const line = given('line', 'trend-line', [
+      [10, 200],
+      [50, 200],
+    ]);
+    const marker = given('m', 'arrow-marker', [
+      [10, 205],
+      [30, 205],
+    ]);
+    engine.setDrawings([line, marker]);
+    // On the line, inside the marker's body: the marker, on top, takes it.
+    expect(engine.hitTest(0, 250, 300)).toEqual({ id: 'm', handle: null });
+    expect(engine.hitTest(0, 120, 295)).toEqual({ id: 'm', handle: null });
+    // On the line past the marker's tip: the line's.
+    expect(engine.hitTest(0, 400, 300)).toEqual({ id: 'line', handle: null });
+    // Well off both.
+    expect(engine.hitTest(0, 250, 340)).toBeNull();
+  });
+
+  it('places an Arrow mark with one click at its tip, its handle there', () => {
+    engine.setSettings({ tool: 'arrow-mark-down' });
+    click(105, 300);
+    const [mark] = lastEdit();
+    expect([mark?.tool, mark?.points]).toEqual(['arrow-mark-down', [{ time: at(10), price: 200 }]]);
+    expect(toolDone).toBe(1);
+    const [shape] = engine.shapes(0);
+    expect(shape?.handles).toEqual([{ x: 105, y: 300, point: 0, square: false }]);
+    // Its body over its tip: a click on its shaft takes it, beside it doesn't.
+    expect(engine.hitTest(0, 105, 300 - 17)).toEqual({ id: 'n1', handle: null });
+    expect(engine.hitTest(0, 105 + 20, 300 - 17)).toBeNull();
+  });
+
+  it('moves an Arrow mark’s one point by its handle, and a marker’s tail by its own', () => {
+    const mark = given('up', 'arrow-mark-up', [[10, 200]]);
+    const marker = given('m', 'arrow-marker', [
+      [40, 300],
+      [60, 300],
+    ]);
+    engine.setDrawings([mark, marker]);
+    engine.select(['up']);
+    drag([105, 300], [205, 250]);
+    expect(lastEdit()[0]?.points).toEqual([{ time: at(20), price: 250 }]);
+    engine.select(['m']);
+    drag([405, 200], [425, 150]);
+    expect(lastEdit()[1]?.points).toEqual([
+      { time: at(42), price: 350 },
+      { time: at(60), price: 300 },
+    ]);
+  });
+
+  it('marks a selected marker’s tail and tip, and a mark’s tip, on the axes', () => {
+    const mark = given('up', 'arrow-mark-up', [[10, 200]]);
+    engine.setDrawings([mark]);
+    expect(engine.shapes(0)[0]?.axis).toEqual([{ x: 105, y: 300, price: 200, time: at(10) }]);
   });
 });
