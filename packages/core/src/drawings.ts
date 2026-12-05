@@ -55,10 +55,17 @@ export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_T
 export const BRUSH_TOOLS = ['brush', 'highlighter'] as const;
 
 /**
+ * The Arrows section of TradingView's Geometric shapes group, between its Brushes and its Shapes,
+ * in its menu's order (its Help Center images of 2025 and 2026; D4c): the Arrow marker, a filled
+ * arrow from its tail to its tip with text at its tail; the Arrow, the trend line with an arrow
+ * at its end; the Arrow marks, a fixed-size arrow pointing at one point.
+ */
+export const ARROW_TOOLS = ['arrow-marker', 'arrow', 'arrow-mark-up', 'arrow-mark-down'] as const;
+
+/**
  * The Shapes section of TradingView's Geometric shapes group, in its menu's order (its Help
  * Center images of 2025 and 2026): D4a's shapes with a set number of points, and D4b's Path and
- * Polyline, drawn click by click. Its Arrows section, between the Brushes and the Shapes, comes
- * with D4c.
+ * Polyline, drawn click by click.
  */
 export const SHAPE_TOOLS = [
   'rectangle',
@@ -73,8 +80,8 @@ export const SHAPE_TOOLS = [
   'double-curve',
 ] as const;
 
-/** TradingView's Geometric shapes group: its Brushes, then its Shapes (D4a, D4b). */
-export const GEOMETRIC_TOOLS = [...BRUSH_TOOLS, ...SHAPE_TOOLS] as const;
+/** TradingView's Geometric shapes group: its Brushes, its Arrows, then its Shapes (D4a to D4c). */
+export const GEOMETRIC_TOOLS = [...BRUSH_TOOLS, ...ARROW_TOOLS, ...SHAPE_TOOLS] as const;
 
 /**
  * The tools drawn click by click with as many points as clicked (TradingView's Help Center,
@@ -89,6 +96,8 @@ export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
 export type ShapeTool = (typeof SHAPE_TOOLS)[number];
 export type BrushTool = (typeof BRUSH_TOOLS)[number];
+export type ArrowTool = (typeof ARROW_TOOLS)[number];
+export type LineTool = (typeof LINE_TOOLS)[number];
 export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
 
@@ -110,7 +119,33 @@ export function isBrushTool(value: unknown): value is BrushTool {
   return typeof value === 'string' && (BRUSH_TOOLS as readonly string[]).includes(value);
 }
 
-/** In TradingView's Geometric shapes group: its toolbar button, menu and look (D4a, D4b). */
+/** In the Geometric shapes group's Arrows section (D4c). */
+export function isArrowTool(value: unknown): value is ArrowTool {
+  return typeof value === 'string' && (ARROW_TOOLS as readonly string[]).includes(value);
+}
+
+/**
+ * Drawn, edited and set as one of the Lines section's tools: those, and the Arrow, which is the
+ * trend line with an arrow at its end in all but its menu (TradingView's Help Center, Arrow: its
+ * settings are the trend line's; Charting Library docs, ArrowLineToolOverrides: the trend line's
+ * properties, rightEnd 1; D4c).
+ */
+export function isLineTool(value: unknown): value is LineTool | 'arrow' {
+  return (
+    value === 'arrow' ||
+    (typeof value === 'string' && (LINE_TOOLS as readonly string[]).includes(value))
+  );
+}
+
+/** An Arrow mark: a fixed-size arrow pointing up or down at one point (D4c). */
+export function isArrowMark(value: unknown): value is 'arrow-mark-up' | 'arrow-mark-down' {
+  return value === 'arrow-mark-up' || value === 'arrow-mark-down';
+}
+
+/**
+ * In TradingView's Geometric shapes group: its toolbar button and menu (D4a to D4c), and the
+ * shapes' look but for the Arrow, which is drawn and set as a line (`isLineTool`).
+ */
 export function isGeometricTool(value: unknown): value is GeometricTool {
   return typeof value === 'string' && (GEOMETRIC_TOOLS as readonly string[]).includes(value);
 }
@@ -156,6 +191,10 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   // TradingView's 2026 menu writes them in sentence case, as the Lines (its Help Center image).
   brush: 'Brush',
   highlighter: 'Highlighter',
+  'arrow-marker': 'Arrow marker',
+  arrow: 'Arrow',
+  'arrow-mark-up': 'Arrow mark up',
+  'arrow-mark-down': 'Arrow mark down',
   rectangle: 'Rectangle',
   'rotated-rectangle': 'Rotated rectangle',
   path: 'Path',
@@ -191,6 +230,9 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * Curve and double curve drawing tools). The bend points lie on the curve, where its handles
  * are (the user's screenshots of TradingView, 30 November 2026; D4b, protocol 21: D4a kept
  * Bézier control points). The tools of any number of points (`hasAnyPoints`) keep at least two.
+ * An Arrow marker's tail then its tip, the second click setting its direction (TradingView's
+ * blog, Arrow marker, 22 May 2020); an Arrow mark's tip, its one handle (its Help Center images,
+ * September 2025; D4c).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -212,6 +254,10 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'inside-pitchfork': 3,
   brush: 2,
   highlighter: 2,
+  'arrow-marker': 2,
+  arrow: 2,
+  'arrow-mark-up': 1,
+  'arrow-mark-down': 1,
   rectangle: 2,
   'rotated-rectangle': 3,
   path: 2,
@@ -276,8 +322,12 @@ export interface ToolOptions {
   hideLine: boolean;
   /** A regression trend's Inputs tab and its Up and Down lines. */
   regression: boolean;
-  /** What the Style tab calls the main line: a shape's "Border" (TradingView's dialogs). */
-  lineName: 'Line' | 'Border';
+  /**
+   * What the Style tab calls the main line or color: a shape's "Border" (TradingView's dialogs),
+   * an Arrow mark's "Arrow" (its image of September 2025), an Arrow marker's "Background" (its
+   * Charting Library property, backgroundColor: no image of its dialog is known; provisional §11).
+   */
+  lineName: 'Line' | 'Border' | 'Arrow' | 'Background';
   /** A rectangle's Middle line, of a look of its own (TradingView's blog, 20 October 2023). */
   middleLine: boolean;
   /** The Coordinates tab: a rotated rectangle, an ellipse and an arc have none (TradingView's). */
@@ -285,13 +335,16 @@ export interface ToolOptions {
   /**
    * Where the text goes: along the line, as its alignment says ('line'); round the shape, its one
    * "Text alignment" row's Top above it, Middle inside, Bottom under it ('box', a rectangle); or
-   * in its middle, with no alignment to choose ('centre', a circle's and an ellipse's).
+   * in its middle, with no alignment to choose ('centre', a circle's and an ellipse's). With no
+   * alignment either: at an Arrow marker's tail, on the side away from its tip ('marker'); under
+   * an Arrow mark up, over an Arrow mark down ('mark'; their images, 2025 and 2026; D4c).
    */
-  textPlace: 'line' | 'box' | 'centre';
+  textPlace: 'line' | 'box' | 'centre' | 'marker' | 'mark';
   /**
-   * Its line is a color alone, with its opacity: no thickness or line style to choose (the
-   * Highlighter: "You can change the color and transparency": TradingView's blog, 11 December
-   * 2020; D4b, provisional §11).
+   * Its line, or its body, is a color alone, with its opacity: no thickness or line style to
+   * choose (the Highlighter: "You can change the color and transparency": TradingView's blog, 11
+   * December 2020; D4b, provisional §11; the Arrow marks, whose "size ... is fixed": its Help
+   * Center, Arrow marks; the Arrow marker, filled; D4c).
    */
   colorOnly: boolean;
   /**
@@ -412,6 +465,33 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   // Line with its ends, and Background; Style and Visibility only (its image, September 2025).
   brush: { ...NO_OPTIONS, ends: true, fill: 'color', coordinates: false },
   highlighter: { ...NO_OPTIONS, colorOnly: true, coordinates: false },
+  // D4c. The Arrow marker: its color, its text (its tabs aren't seen anywhere; provisional §11).
+  'arrow-marker': {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'marker',
+    lineName: 'Background',
+    colorOnly: true,
+  },
+  // The Arrow's settings are the trend line's (TradingView's Help Center, Arrow, and its images
+  // of September 2025).
+  arrow: TREND_OPTIONS,
+  // Style: "Arrow", a color; Text: its color, size, bold and italic, no alignment; Coordinates;
+  // Visibility (its images of September 2025).
+  'arrow-mark-up': {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'mark',
+    lineName: 'Arrow',
+    colorOnly: true,
+  },
+  'arrow-mark-down': {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'mark',
+    lineName: 'Arrow',
+    colorOnly: true,
+  },
 };
 
 /** A drawing's anchor: a bar's time (UTC seconds) and a price, on its pane's scale. */
@@ -558,6 +638,11 @@ export interface DrawingStyle {
 export const DRAWING_BLUE = '#2962FF';
 /** TradingView's red: a pitchfork's median and a regression trend's base line. */
 export const DRAWING_RED = '#F23645';
+/** An Arrow marker's blue, its body's and its text's (Charting Library docs; D4c). */
+export const ARROW_MARKER_BLUE = '#1E53E5';
+/** An Arrow mark up's green and an Arrow mark down's red (Charting Library docs; their images). */
+export const ARROW_UP_GREEN = '#089981';
+export const ARROW_DOWN_RED = '#CC2F3C';
 
 const NO_STATS: DrawingStats = {
   priceRange: false,
@@ -712,7 +797,15 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.text.size = 12;
       style.text.bold = true;
       break;
+    // Their text 12 px. A horizontal line's on the line, centred, the line cut round it
+    // (vertLabelsAlign middle: Charting Library docs, HorzlineLineToolOverrides, read 2026-11-30;
+    // TradingView's GIF of typing on one, Help Center, Horizontal line, November 2024); a
+    // horizontal ray's under it (vertLabelsAlign top: the docs alone; provisional §11).
     case 'horizontal-line':
+      style.showPrice = true;
+      style.text.size = 12;
+      style.text.alignV = 'middle';
+      break;
     case 'horizontal-ray':
       style.showPrice = true;
       style.text.size = 12;
@@ -820,6 +913,29 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       // 0.199 over white, 40 device px at 2x).
       style.color = '#F2364533';
       style.width = HIGHLIGHTER_WIDTH;
+      break;
+    // D4c: TradingView's own defaults (Charting Library docs, each tool's overrides, read
+    // 2026-11-30), measured on its Help Center images where they show them.
+    case 'arrow-marker':
+      // #1E53E5, its text the same, bold, 16 px (backgroundColor, textColor, bold, fontsize; its
+      // image of 2026: the text #1E53E5, bold).
+      style.color = ARROW_MARKER_BLUE;
+      style.text.color = ARROW_MARKER_BLUE;
+      style.text.size = 16;
+      style.text.bold = true;
+      break;
+    case 'arrow':
+      // The trend line's, an arrow at its end (rightEnd 1).
+      style.rightEnd = 'arrow';
+      break;
+    case 'arrow-mark-up':
+      // Green, its text the same, 14 px (arrowColor, color, fontsize; its images: #089981).
+      style.color = ARROW_UP_GREEN;
+      style.text.color = ARROW_UP_GREEN;
+      break;
+    case 'arrow-mark-down':
+      style.color = ARROW_DOWN_RED;
+      style.text.color = ARROW_DOWN_RED;
       break;
     default:
       break;

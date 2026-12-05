@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARROW_DOWN_RED,
+  ARROW_MARKER_BLUE,
+  ARROW_TOOLS,
+  ARROW_UP_GREEN,
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
   copyStyle,
@@ -19,9 +23,12 @@ import {
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
   intervalVisibility,
+  isArrowMark,
+  isArrowTool,
   isBrushTool,
   isClickTool,
   isGeometricTool,
+  isLineTool,
   isShapeTool,
   layoutDrawingOf,
   MAX_DRAWING_NAME,
@@ -789,7 +796,7 @@ describe('the Path, Polyline, Brush and Highlighter (D4b)', () => {
       'curve',
       'double-curve',
     ]);
-    expect(GEOMETRIC_TOOLS).toEqual([...BRUSH_TOOLS, ...SHAPE_TOOLS]);
+    expect(GEOMETRIC_TOOLS).toEqual([...BRUSH_TOOLS, ...ARROW_TOOLS, ...SHAPE_TOOLS]);
     expect(
       ['brush', 'highlighter', 'path', 'polyline'].map((t) => TOOL_NAMES[t as 'path']),
     ).toEqual(['Brush', 'Highlighter', 'Path', 'Polyline']);
@@ -902,6 +909,129 @@ describe('the Path, Polyline, Brush and Highlighter (D4b)', () => {
       '#2962FF33',
     );
     expect(marker.style.color).toBe('#2962FF33');
+  });
+});
+
+describe('the Arrows (D4c)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+
+  it('lists the Arrows between the Brushes and the Shapes, as TradingView’s menu', () => {
+    expect(ARROW_TOOLS).toEqual(['arrow-marker', 'arrow', 'arrow-mark-up', 'arrow-mark-down']);
+    expect(GEOMETRIC_TOOLS.slice(0, 6)).toEqual([
+      'brush',
+      'highlighter',
+      'arrow-marker',
+      'arrow',
+      'arrow-mark-up',
+      'arrow-mark-down',
+    ]);
+    expect(ARROW_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Arrow marker',
+      'Arrow',
+      'Arrow mark up',
+      'Arrow mark down',
+    ]);
+    expect(ARROW_TOOLS.every((tool) => isArrowTool(tool) && isGeometricTool(tool))).toBe(true);
+    expect([isArrowTool('brush'), isArrowTool('trend-line')]).toEqual([false, false]);
+    expect(ARROW_TOOLS.filter(isArrowMark)).toEqual(['arrow-mark-up', 'arrow-mark-down']);
+  });
+
+  it('draws the Arrow as a line, the rest as shapes', () => {
+    expect(DRAWING_TOOLS.filter(isLineTool)).toEqual([
+      'trend-line',
+      'ray',
+      'info-line',
+      'extended-line',
+      'trend-angle',
+      'horizontal-line',
+      'horizontal-ray',
+      'vertical-line',
+      'cross-line',
+      'arrow',
+    ]);
+    expect(TOOL_OPTIONS.arrow).toEqual(TOOL_OPTIONS['trend-line']);
+  });
+
+  it('keeps a marker’s tail and tip, and a mark’s one point, its tip', () => {
+    expect(ARROW_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 1, 1]);
+    expect([1, 2, 3].map((n) => pointsFit('arrow-marker', n))).toEqual([false, true, false]);
+    expect([0, 1, 2].map((n) => pointsFit('arrow-mark-up', n))).toEqual([false, true, false]);
+    const mark = newDrawing('m1', 'arrow-mark-down', [at(5, 10)]);
+    expect(parseDrawing(JSON.parse(JSON.stringify(mark)))).toEqual(mark);
+    expect(parseDrawing({ ...mark, points: [at(5, 10), at(6, 11)] })).toBeNull();
+    const marker = newDrawing('a1', 'arrow-marker', [at(1, 1), at(2, 3)]);
+    expect(parseDrawing(JSON.parse(JSON.stringify(marker)))).toEqual(marker);
+  });
+
+  it('starts each in TradingView’s own look (the Charting Library’s, measured on its images)', () => {
+    const marker = defaultDrawingStyle('arrow-marker');
+    expect([marker.color, marker.text.color, marker.text.size, marker.text.bold]).toEqual([
+      ARROW_MARKER_BLUE,
+      ARROW_MARKER_BLUE,
+      16,
+      true,
+    ]);
+    expect(ARROW_MARKER_BLUE).toBe('#1E53E5');
+    const arrow = defaultDrawingStyle('arrow');
+    expect([arrow.color, arrow.width, arrow.leftEnd, arrow.rightEnd]).toEqual([
+      DRAWING_BLUE,
+      2,
+      'normal',
+      'arrow',
+    ]);
+    expect([arrow.text.size, arrow.text.alignH, arrow.text.alignV]).toEqual([
+      14,
+      'center',
+      'bottom',
+    ]);
+    expect([
+      arrow.showMiddlePoint,
+      arrow.showPriceLabels,
+      arrow.extendLeft,
+      arrow.extendRight,
+    ]).toEqual([false, false, false, false]);
+    const up = defaultDrawingStyle('arrow-mark-up');
+    const down = defaultDrawingStyle('arrow-mark-down');
+    expect([up.color, up.text.color, up.text.size, up.text.bold]).toEqual([
+      ARROW_UP_GREEN,
+      ARROW_UP_GREEN,
+      14,
+      false,
+    ]);
+    expect([down.color, down.text.color, down.text.size]).toEqual([
+      ARROW_DOWN_RED,
+      ARROW_DOWN_RED,
+      14,
+    ]);
+    expect([ARROW_UP_GREEN, ARROW_DOWN_RED]).toEqual(['#089981', '#CC2F3C']);
+  });
+
+  it('offers each one’s settings as TradingView’s dialogs show them', () => {
+    const rows = (['arrow-marker', 'arrow-mark-up', 'arrow-mark-down'] as const).map((tool) => {
+      const o = TOOL_OPTIONS[tool];
+      return [tool, o.lineName, o.colorOnly, o.text, o.textPlace, o.coordinates, o.fill, o.ends];
+    });
+    expect(rows).toEqual([
+      ['arrow-marker', 'Background', true, true, 'marker', true, 'none', false],
+      ['arrow-mark-up', 'Arrow', true, true, 'mark', true, 'none', false],
+      ['arrow-mark-down', 'Arrow', true, true, 'mark', true, 'none', false],
+    ]);
+  });
+
+  it('gives a marker’s or mark’s color to its arrow alone: its text keeps its own', () => {
+    const marker = recolorDrawing(newDrawing('a', 'arrow-marker', [at(1, 1), at(2, 2)]), '#FF0000');
+    expect([marker.style.color, marker.style.text.color]).toEqual(['#FF0000', ARROW_MARKER_BLUE]);
+    const mark = recolorDrawing(newDrawing('m', 'arrow-mark-up', [at(1, 1)]), '#000000');
+    expect([mark.style.color, mark.style.text.color]).toEqual(['#000000', ARROW_UP_GREEN]);
+  });
+});
+
+describe('a horizontal line’s text (D4c)', () => {
+  it('starts on the line, centred, as TradingView’s; a horizontal ray’s under it', () => {
+    const line = defaultDrawingStyle('horizontal-line').text;
+    const ray = defaultDrawingStyle('horizontal-ray').text;
+    expect([line.alignV, line.alignH, line.size]).toEqual(['middle', 'center', 12]);
+    expect([ray.alignV, ray.alignH, ray.size]).toEqual(['top', 'center', 12]);
   });
 });
 

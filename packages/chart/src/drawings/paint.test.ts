@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { cutSegment, fillArea, layoutText, strokePath, textOn, withAlpha } from './paint';
+import {
+  cutSegment,
+  drawText,
+  fillArea,
+  layoutBlock,
+  layoutText,
+  markerTextSide,
+  strokePath,
+  textOn,
+  withAlpha,
+} from './paint';
 
 /** A canvas context that measures text at 6 px a character, as the tests need no more. */
 const ctx = {
@@ -229,5 +239,92 @@ describe('fillArea', () => {
       0.2,
     );
     expect(calls).toEqual([]);
+  });
+});
+
+describe('layoutBlock (D4c)', () => {
+  const at = { x: 400, y: 300 };
+  // 'Hello' at 6 px a character: 30 px wide; 12 px lines; padding 4 px.
+  it('centres a block over a point, its padded box’s bottom the gap above it', () => {
+    const layout = layoutBlock(ctx, at, 'above', 8, look, 'sans-serif');
+    expect(layout?.origin).toEqual({ x: 400 - 15, y: 300 - 8 - 12 - 4 });
+    expect([layout?.align, layout?.width, layout?.lineHeight]).toEqual(['center', 30, 12]);
+    expect(layout?.angle).toBe(0);
+  });
+
+  it('centres one under a point, its box’s top the gap below it', () => {
+    const layout = layoutBlock(ctx, at, 'below', 20, look, 'sans-serif');
+    expect(layout?.origin).toEqual({ x: 385, y: 300 + 20 + 4 });
+  });
+
+  it('puts one left or right of a point, centred down, lined up towards it', () => {
+    const left = layoutBlock(ctx, at, 'left', 10, look, 'sans-serif');
+    expect(left?.origin).toEqual({ x: 400 - 10 - 38 + 4, y: 300 - 10 + 4 });
+    expect(left?.align).toBe('right');
+    const right = layoutBlock(ctx, at, 'right', 10, look, 'sans-serif');
+    expect(right?.origin).toEqual({ x: 400 + 10 + 4, y: 300 - 10 + 4 });
+    expect(right?.align).toBe('left');
+    // Two lines: as tall again, the widest line setting its width.
+    const two = layoutBlock(ctx, at, 'right', 10, { ...look, value: 'Hi\nHello' }, 'sans-serif');
+    expect([two?.origin.y, two?.width, two?.lines]).toEqual([300 - 16 + 4, 30, ['Hi', 'Hello']]);
+  });
+
+  it('has nothing to lay out for blank text', () => {
+    expect(layoutBlock(ctx, at, 'above', 8, { ...look, value: ' \n ' }, 'sans-serif')).toBeNull();
+  });
+
+  it('draws each line where its alignment says', () => {
+    const drawn: [string, number, number, string][] = [];
+    let align = '';
+    const canvas = {
+      font: '',
+      fillStyle: '',
+      textBaseline: '',
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      measureText: (text: string) => ({ width: text.length * 6 }),
+      get textAlign() {
+        return align;
+      },
+      set textAlign(value: string) {
+        align = value;
+      },
+      fillText(text: string, x: number, y: number) {
+        drawn.push([text, x, y, align]);
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const layout = layoutBlock(
+      canvas,
+      at,
+      'above',
+      8,
+      { ...look, value: 'Hi\nHello' },
+      'sans-serif',
+    );
+    if (layout) drawText(canvas, layout);
+    expect(drawn).toEqual([
+      ['Hi', 15, 0, 'center'],
+      ['Hello', 15, 12, 'center'],
+    ]);
+  });
+});
+
+describe('markerTextSide (D4c)', () => {
+  const tail = { x: 100, y: 100 };
+  it('puts an Arrow marker’s text away from where it points', () => {
+    expect(markerTextSide(tail, { x: 120, y: 300 })).toBe('above');
+    expect(markerTextSide(tail, { x: 80, y: -100 })).toBe('below');
+    expect(markerTextSide(tail, { x: 300, y: 50 })).toBe('left');
+    expect(markerTextSide(tail, { x: -100, y: 150 })).toBe('right');
+    expect(markerTextSide(tail, tail)).toBe('right');
+  });
+
+  it('turns at the diagonals as TradingView’s two markers show: down-right mostly down, up-right mostly right', () => {
+    // Its 2026 image: one 404 px right and 420 down (text over the tail), one 400 right and 383
+    // up (text left of it).
+    expect(markerTextSide(tail, { x: 504, y: 520 })).toBe('above');
+    expect(markerTextSide(tail, { x: 500, y: -283 })).toBe('left');
   });
 });

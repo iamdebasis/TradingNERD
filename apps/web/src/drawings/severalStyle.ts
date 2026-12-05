@@ -52,8 +52,8 @@ export function hasLine(tool: DrawingTool): boolean {
 }
 
 /**
- * Its line has a thickness and a style to choose: every line's but the Highlighter's, a color
- * alone (D4b).
+ * Its line has a thickness and a style to choose: every line's but the Highlighter's, the Arrow
+ * marker's and the Arrow marks', a color alone (D4b, D4c).
  */
 export const hasWidth = (tool: DrawingTool) => hasLine(tool) && !TOOL_OPTIONS[tool].colorOnly;
 

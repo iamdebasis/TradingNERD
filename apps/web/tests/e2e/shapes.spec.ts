@@ -163,14 +163,15 @@ test('lists the Shapes section under Geometric shapes, after the Brushes, the Re
   const menu = await openShapes(page);
   // 240 px wide, as TradingView's 2026 image measures (docs/SPEC.md §7.8).
   expect((await menu.boundingBox())?.width).toBe(240);
-  // The Brushes first (D4b; brushes.spec.ts), then the Shapes, the Path and Polyline among them.
-  await expect(menu.getByRole('heading')).toHaveText(['Brushes', 'Shapes']);
+  // The Brushes first (D4b; brushes.spec.ts), the Arrows (D4c; arrows.spec.ts), then the Shapes,
+  // the Path and Polyline among them.
+  await expect(menu.getByRole('heading')).toHaveText(['Brushes', 'Arrows', 'Shapes']);
   const rows = menu.getByRole('menuitemradio');
-  await expect(rows).toHaveCount(12);
+  await expect(rows).toHaveCount(16);
   const names = await rows.evaluateAll((items) =>
     items.map((item) => item.querySelector('[class*="itemName"]')?.textContent ?? ''),
   );
-  expect(names.slice(2)).toEqual([
+  expect(names.slice(6)).toEqual([
     'Rectangle',
     'Rotated rectangle',
     'Path',
@@ -395,15 +396,12 @@ test('shows each shape’s own settings, as TradingView’s dialogs', async ({ p
       [at.bar(0.8), at.price(0.3)],
     ]),
   ]);
+  // A curve's ends are buttons beside its Line's swatch (D4c), named for screen readers.
   const expected: Record<string, [RegExp, string[], string[]]> = {
     rot: [/Rotated rectangle/, ['Style', 'Visibility'], ['Border', 'Background']],
     ell: [/Ellipse/, ['Style', 'Text', 'Visibility'], ['Border', 'Background']],
     arc: [/Arc/, ['Style', 'Visibility'], ['Border', 'Background']],
-    crv: [
-      /Curve/,
-      ['Style', 'Coordinates', 'Visibility'],
-      ['Line', 'Left end', 'Right end', 'Extend', 'Background'],
-    ],
+    crv: [/Curve/, ['Style', 'Coordinates', 'Visibility'], ['Line', 'Extend', 'Background']],
   };
   for (const [id, [title, tabs, rows]] of Object.entries(expected)) {
     const shape = await shapeOf(page, id);
@@ -414,6 +412,9 @@ test('shows each shape’s own settings, as TradingView’s dialogs', async ({ p
     await expect(dialog.getByRole('tab')).toHaveText(tabs);
     for (const row of rows)
       await expect(dialog.getByText(row, { exact: true }).first()).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^(Left|Right) end:/ })).toHaveCount(
+      id === 'crv' ? 2 : 0,
+    );
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
   }

@@ -2,8 +2,11 @@ import { defaultDrawingStyle } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import type { Pt } from './geometry';
 import {
+  ARROW_MARK,
   arcPoints,
   arcShape,
+  arrowMarkerShape,
+  arrowMarkShape,
   CURVE_BEND,
   circleShape,
   curveAt,
@@ -21,6 +24,10 @@ import {
   dragShapeHandle,
   ellipseCircle,
   ellipseShape,
+  MARKER_DOT,
+  MARKER_MIN_LENGTH,
+  markerEdge,
+  markerHead,
   pathShape,
   polylineShape,
   rectangleShape,
@@ -28,6 +35,7 @@ import {
   rotatedRectangleShape,
   SHAPE_EDGE,
   STROKE_SMOOTH,
+  shapeParts,
   smoothStroke,
   squareCorner,
   strokeShape,
@@ -452,7 +460,7 @@ describe('a curve and a double curve, as TradingView’s (D4b)', () => {
     close(two[1], { x: 127 + (801 - 264) / 4, y: 399 + (551 - 652) / 4 });
   });
 
-  it('run on past an end they extend to, with arrows at ends that don’t, and no guide lines', () => {
+  it('run on past an end they extend to, with arrows at their ends, and no guide lines', () => {
     const style = { ...defaultDrawingStyle('curve'), extendRight: true, leftEnd: 'arrow' as const };
     const points = [
       { x: 0, y: 0 },
@@ -482,12 +490,13 @@ describe('a curve and a double curve, as TradingView’s (D4b)', () => {
     });
     const fill = filled.fills[0]?.points ?? [];
     close(fill[fill.length - 1], { x: 200, y: 0 });
-    // An arrow at its right end too, once that end doesn't extend; an extended end has none.
+    // An arrow at its right end too; an extended end keeps its arrow at its point (D4c).
     const both = curveShape('curve', points, { ...style, extendRight: false, rightEnd: 'arrow' });
     expect(both.arrows).toHaveLength(2);
     close(both.arrows?.[1]?.[0], { x: 200, y: 0 });
     const extended = curveShape('curve', points, { ...style, rightEnd: 'arrow' });
-    expect(extended.arrows).toHaveLength(1);
+    expect(extended.arrows).toHaveLength(2);
+    close(extended.arrows?.[1]?.[0], { x: 200, y: 0 });
     // A double curve runs its end pieces on.
     const doubleStyle = { ...defaultDrawingStyle('double-curve'), extendLeft: true };
     const run = curveShape('double-curve', double, doubleStyle).paths?.[0]?.points ?? [];
@@ -642,5 +651,116 @@ describe('the Brush and Highlighter (D4b)', () => {
     expect(parts.paths).toHaveLength(1);
     expect(parts.fills).toEqual([]);
     expect(parts.arrows).toEqual([]);
+  });
+});
+
+describe('the Arrow marker (D4c)', () => {
+  it('sizes its head and edge by its length, as TradingView’s', () => {
+    expect([40, 91, 92, 200, 280, 600].map(markerHead)).toEqual([18, 18, 23, 50, 70, 106]);
+    // Never past 90% of a short one's length (the 18 px floor aside).
+    expect(markerHead(100)).toBe(25);
+    expect([50, 100, 150, 200, 250, 280, 400].map(markerEdge)).toEqual([2, 2, 3, 4, 5, 5, 5]);
+  });
+
+  it('runs from a point at its tail to its tip, its barbs swept back past its body', () => {
+    const tail = { x: 100, y: 300 };
+    const tip = { x: 380, y: 300 };
+    const parts = arrowMarkerShape([tail, tip]);
+    const [body] = parts.bodies ?? [];
+    // 280 px long: a 70 px head, 42.7 px each side; the body 21.35 px each side where it meets
+    // the head, 7 px behind the barbs; a 5 px edge.
+    expect(body?.edge).toBe(5);
+    const points = body?.points ?? [];
+    // Six corners, closed back to the tail.
+    expect(points).toHaveLength(6);
+    close(points[0], tail);
+    close(points[1], { x: 100 + 280 - 70 + 7, y: 300 + 21.35 });
+    close(points[2], { x: 100 + 280 - 70, y: 300 + 42.7 });
+    close(points[3], tip);
+    close(points[4], { x: 100 + 280 - 70, y: 300 - 42.7 });
+    close(points[5], { x: 100 + 280 - 70 + 7, y: 300 - 21.35 });
+    // Handles at its tail and its tip; nothing else drawn.
+    expect(parts.handles.map((h) => [h.x, h.y, h.point])).toEqual([
+      [100, 300, 0],
+      [380, 300, 1],
+    ]);
+    expect([parts.lines, parts.fills, parts.paths ?? []]).toEqual([[], [], []]);
+  });
+
+  it('turns to point where its tip is, the same shape at any angle', () => {
+    const tail = { x: 0, y: 0 };
+    const along = arrowMarkerShape([tail, { x: 0, y: 200 }]).bodies?.[0]?.points ?? [];
+    // Pointing down the screen: its barbs at the same height, either side of it.
+    const head = markerHead(200);
+    close(along[2], { x: -0.61 * head, y: 200 - head });
+    close(along[4], { x: 0.61 * head, y: 200 - head });
+  });
+
+  it('is drawn 22 px long when shorter, its tail pushed back, and as a dot with one point', () => {
+    const short = arrowMarkerShape([
+      { x: 100, y: 100 },
+      { x: 110, y: 100 },
+    ]);
+    const points = short.bodies?.[0]?.points ?? [];
+    close(points[0], { x: 110 - MARKER_MIN_LENGTH, y: 100 });
+    // Its handle stays where its tail was put.
+    expect(short.handles[0]).toMatchObject({ x: 100, y: 100 });
+    // No sweep under 35 px.
+    close(points[1], { x: 110 - 18, y: 100 + (1.22 * 18) / 4 });
+    const dot = arrowMarkerShape([
+      { x: 50, y: 60 },
+      { x: 50, y: 60 },
+    ]);
+    const ring = dot.bodies?.[0]?.points ?? [];
+    expect(ring.length).toBeGreaterThan(12);
+    for (const point of ring)
+      expect(Math.hypot(point.x - 50, point.y - 60)).toBeCloseTo(MARKER_DOT, 9);
+    expect(dot.bodies?.[0]?.edge).toBe(0);
+  });
+
+  it('comes from shapeParts for its tool', () => {
+    const points = [
+      { x: 10, y: 10 },
+      { x: 300, y: 10 },
+    ];
+    expect(shapeParts('arrow-marker', points, defaultDrawingStyle('arrow-marker'), size)).toEqual(
+      arrowMarkerShape(points),
+    );
+  });
+});
+
+describe('the Arrow marks (D4c)', () => {
+  it('keep TradingView’s fixed size: a 12 by 19.2 px head on a 10 by 10 px shaft', () => {
+    expect(ARROW_MARK).toEqual({
+      headLength: 12,
+      headWidth: 19.2,
+      shaftLength: 10,
+      shaftWidth: 10,
+    });
+  });
+
+  it('point up from under their point, its tip there, its one handle there', () => {
+    const tip = { x: 200, y: 100 };
+    const parts = arrowMarkShape(true, tip);
+    expect(parts.bodies?.[0]?.points).toEqual([
+      tip,
+      { x: 209.6, y: 112 },
+      { x: 205, y: 112 },
+      { x: 205, y: 122 },
+      { x: 195, y: 122 },
+      { x: 195, y: 112 },
+      { x: 190.4, y: 112 },
+    ]);
+    expect(parts.bodies?.[0]?.edge).toBe(0);
+    expect(parts.handles).toEqual([{ x: 200, y: 100, point: 0, square: false }]);
+  });
+
+  it('point down from over it', () => {
+    const points = arrowMarkShape(false, { x: 200, y: 100 }).bodies?.[0]?.points ?? [];
+    expect(points.map((p) => p.y)).toEqual([100, 88, 88, 78, 78, 88, 88]);
+    const style = defaultDrawingStyle('arrow-mark-down');
+    expect(shapeParts('arrow-mark-down', [{ x: 200, y: 100 }], style, size)).toEqual(
+      arrowMarkShape(false, { x: 200, y: 100 }),
+    );
   });
 });

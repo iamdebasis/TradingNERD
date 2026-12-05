@@ -134,6 +134,177 @@
   border-radius: 2px;
 }
 
+/*
+ * A line's swatch: its color, then a sample of its thickness and style, in one button, as
+ * TradingView's Line, Border and Middle line rows show them (its dialogs' images, September 2025:
+ * 93 by 41 px beside a 41 px square Background swatch; here 77 beside our 34 px one; D4c).
+ */
+.lineSwatch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 77px;
+  height: 34px;
+  padding: 5px 8px 5px 5px;
+  border: 1px solid var(--color-separator);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lineSwatch:hover,
+.lineSwatch[aria-expanded="true"] {
+  border-color: var(--color-accent);
+}
+
+.lineSwatchColor {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 2px;
+  background: repeating-conic-gradient(#8c8c8c 0% 25%, #dbdbdb 0% 50%) 50% / 8px 8px;
+  overflow: hidden;
+}
+
+.lineSwatchColor > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.lineSample {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+}
+
+/*
+ * A line's row: its swatch, then its left and right ends, each a square button showing the end
+ * (TradingView's Line row: 42 px buttons 10.5 px apart in its images of September 2025; here 34
+ * and 8; D4c).
+ */
+.lineRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.endBox {
+  position: relative;
+}
+
+.endButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--color-separator);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.endButton:hover,
+.endButton[aria-expanded="true"] {
+  border-color: var(--color-accent);
+}
+
+/* The ends a line can have, under its end's button (ours: TradingView's isn't seen, §11). */
+.endEditor {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--color-popup);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 50%);
+}
+
+.endEditor .choice {
+  width: 40px;
+  height: 32px;
+}
+
+/* The Stats drop-down's list, a fieldset of checkboxes in the drop-downs' look. */
+.statsList {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+}
+
+/* The Stats drop-down's rows: a checkbox and the stat's name (TradingView's, September 2025). */
+.statsOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.statsOption:hover {
+  background: var(--color-gutter);
+}
+
+/* The Text tab's first row: its color, its size, bold and italic (TradingView's, 2025). */
+.textStyleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.textSize {
+  width: 96px;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--color-separator);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.toggle:hover {
+  border-color: var(--color-field-border);
+}
+
+.toggle[aria-pressed="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-gutter);
+}
+
+/* The Text tab's one "Text alignment" row: vertical, then horizontal (TradingView's, 2025). */
+.alignControls {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  width: 232px;
+}
+
+.alignControls > * {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Several drawings' colors that differ: TradingView's rainbow swatch (D3c2; its colors ours). */
 .swatchMixed {
   width: 100%;

@@ -2,12 +2,15 @@ import type { DrawingStyle, GeometricTool } from '@tradingnerd/core';
 import type { Pt, Size } from './geometry';
 import type { FillArea, PartHandle, ShapeParts, ShapePath, TextFrame } from './parts';
 
+/** The Geometric shapes group's tools drawn here: all but the Arrow, which is a line (D4c). */
+export type ShapeKind = Exclude<GeometricTool, 'arrow'>;
+
 /**
  * TradingView's Geometric shapes group (docs/SPEC.md §5.27), worked out in CSS px from the pane's
  * top left, as TradingView draws them from its anchors on screen: D4a's rectangle, rotated
  * rectangle, circle, ellipse, triangle, arc, curve and double curve; D4b's Path, Polyline, Brush
- * and Highlighter. Pure, so each construction is tested on its own; `DrawingEngine` turns their
- * points into pixels and back.
+ * and Highlighter; D4c's Arrow marker and Arrow marks. Pure, so each construction is tested on its
+ * own; `DrawingEngine` turns their points into pixels and back.
  *
  * Sources: TradingView's Help Center article for each shape (how it's drawn, its settings) and
  * its images of 2024 to 2026 (the handles, the fills, the shapes themselves); the user's
@@ -608,8 +611,10 @@ export function curveShape(
   parts.arrows = [];
   const first = own[1];
   const last = own[own.length - 2];
-  if (style.leftEnd === 'arrow' && !style.extendLeft && first) parts.arrows.push([s, first]);
-  if (style.rightEnd === 'arrow' && !style.extendRight && last) parts.arrows.push([e, last]);
+  // An end's arrow stays at its point when the curve runs on past it, as a line's (D4c;
+  // provisional §11).
+  if (style.leftEnd === 'arrow' && first) parts.arrows.push([s, first]);
+  if (style.rightEnd === 'arrow' && last) parts.arrows.push([e, last]);
   return parts;
 }
 
@@ -753,6 +758,116 @@ export function strokeShape(
 
 // ---- shared ----
 
+// ---- the arrows (D4c) ----
+
+/** An Arrow marker drawn shorter than this is drawn this long, its tail pushed back. */
+export const MARKER_MIN_LENGTH = 22;
+/** An Arrow marker with its two points in one place: a dot this wide across, CSS px. */
+export const MARKER_DOT = 9;
+
+/**
+ * An Arrow marker's head, along it: 18 px on one under 92 px long, else a quarter of its length,
+ * from 18 to 106 px and at most 90% of it.
+ */
+export function markerHead(length: number): number {
+  if (length < 92) return 18;
+  return Math.min(Math.max(length * 0.25, 18), 106, length * 0.9);
+}
+
+/** An Arrow marker's edge: 2% of its length, rounded, from 2 to 5 px. */
+export function markerEdge(length: number): number {
+  return Math.min(5, Math.max(2, Math.round(length * 0.02)));
+}
+
+/**
+ * An Arrow marker from its tail (its first point) to its tip (its second), as TradingView draws
+ * it: a body that widens from a point at its tail, then a head whose barbs sweep back past the
+ * body's end, filled in its color, with a round-joined edge of the same color round it all. Its
+ * head is a quarter of its length (`markerHead`), as wide each side as 61% of that, the body as
+ * wide as 30.5% of it where it meets the head, a tenth of the head behind the barbs; the edge 2%
+ * of its length (`markerEdge`). Fitted to TradingView's own image of two markers (Help Center,
+ * Arrow marker drawing tool, 2026; each about 280 px long): every edge pixel lies within 0.7 px
+ * of this outline, 0.26 px RMS, once its 5 px edge is counted. The construction, and what it does
+ * under 92 px, under 22 px (drawn 22 px long) and with its points in one place (a 9 px dot),
+ * are the third-party capture's (lightweight-charts-drawing 0.11.1, MIT); only the 280 px case is
+ * measured (provisional, §11). Handles at its tail and its tip.
+ */
+export function arrowMarkerShape(points: readonly Pt[]): ShapeParts {
+  const parts = emptyParts();
+  const [given, tip] = points as [Pt, Pt];
+  parts.handles = [round(given, 0), round(tip, 1)];
+  const raw = length(sub(tip, given));
+  if (raw < 1) {
+    const steps = 24;
+    const dot: Pt[] = [];
+    for (let i = 0; i < steps; i++) {
+      const t = (i / steps) * Math.PI * 2;
+      dot.push({ x: tip.x + MARKER_DOT * Math.cos(t), y: tip.y + MARKER_DOT * Math.sin(t) });
+    }
+    parts.bodies = [{ points: dot, edge: 0 }];
+    return parts;
+  }
+  const len = Math.max(raw, MARKER_MIN_LENGTH);
+  const u = scale(sub(tip, given), 1 / raw);
+  const n = { x: -u.y, y: u.x };
+  const tail = sub(tip, scale(u, len));
+  const head = markerHead(len);
+  const back = len >= 35 ? head * 0.1 : 0;
+  // Its half outline from the tail to the tip, along it and across it, then back on the other side.
+  const half: [number, number][] = [
+    [0, 0],
+    [len - head + back, (1.22 * head) / 4],
+    [len - head, (1.22 * head) / 2],
+    [len, 0],
+  ];
+  const at = ([x, y]: [number, number], side: 1 | -1): Pt =>
+    add(tail, add(scale(u, x), scale(n, y * side)));
+  const outline = [
+    ...half.map((p) => at(p, 1)),
+    ...half
+      .slice(1, -1)
+      .reverse()
+      .map((p) => at(p, -1)),
+  ];
+  parts.bodies = [{ points: outline, edge: markerEdge(len) }];
+  return parts;
+}
+
+/**
+ * An Arrow mark's sizes, CSS px: its head 12 px long and 19.2 wide, its shaft 10 by 10, 22 px in
+ * all. Measured on TradingView's 2x image of two up marks and a down mark (Help Center, Drawing
+ * tools available, June 2025), by the area each row covers: the shaft 10.0 wide, the head 12.0
+ * long and, by its area, 19.2 wide (the third-party capture: 19.5, 12 and 10 by 10); "The size of
+ * the arrows is fixed" (TradingView's Help Center, Arrow marks).
+ */
+export const ARROW_MARK = { headLength: 12, headWidth: 19.2, shaftLength: 10, shaftWidth: 10 };
+
+/**
+ * An Arrow mark pointing at its point, up from under it or down from over it: its tip on the
+ * point, its one handle there (TradingView's images of a selected one, September 2025).
+ */
+export function arrowMarkShape(up: boolean, tip: Pt): ShapeParts {
+  const parts = emptyParts();
+  const k = up ? 1 : -1;
+  const { headLength, headWidth, shaftLength, shaftWidth } = ARROW_MARK;
+  const hw = headWidth / 2;
+  const sw = shaftWidth / 2;
+  const base = tip.y + k * headLength;
+  const end = base + k * shaftLength;
+  const outline: Pt[] = [
+    tip,
+    { x: tip.x + hw, y: base },
+    { x: tip.x + sw, y: base },
+    { x: tip.x + sw, y: end },
+    { x: tip.x - sw, y: end },
+    { x: tip.x - sw, y: base },
+    { x: tip.x - hw, y: base },
+  ];
+  parts.bodies = [{ points: outline, edge: 0 }];
+  parts.handles = [round(tip, 0)];
+  return parts;
+}
+
 /** A shape whose points don't make one yet (two in one place): the line between its first two. */
 function lineOnly(points: readonly Pt[]): ShapeParts {
   const parts = emptyParts();
@@ -765,13 +880,18 @@ function lineOnly(points: readonly Pt[]): ShapeParts {
 
 /** A shape on its pane: its parts from its points on screen (a polyline's `closed`, D4b). */
 export function shapeParts(
-  tool: GeometricTool,
+  tool: ShapeKind,
   points: readonly Pt[],
   style: DrawingStyle,
   size: Size,
   closed = false,
 ): ShapeParts {
   switch (tool) {
+    case 'arrow-marker':
+      return arrowMarkerShape(points);
+    case 'arrow-mark-up':
+    case 'arrow-mark-down':
+      return arrowMarkShape(tool === 'arrow-mark-up', points[0] as Pt);
     case 'rectangle':
       return rectangleShape(points[0] as Pt, points[1] as Pt, style, size);
     case 'rotated-rectangle':
@@ -804,7 +924,7 @@ export function shapeParts(
  * their own: they move it whole, as its line does (DrawingEngine).
  */
 export function dragShapeHandle(
-  tool: GeometricTool,
+  tool: ShapeKind,
   points: readonly Pt[],
   handle: number,
   to: Pt,

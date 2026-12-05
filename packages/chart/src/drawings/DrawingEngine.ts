@@ -5,11 +5,11 @@ import {
   type DrawingStyle,
   type DrawingTool,
   defaultDrawingStyle,
-  type GeometricTool,
   hasAnyPoints,
   isBrushTool,
   isClickTool,
   isGeometricTool,
+  isLineTool,
   isPitchforkTool,
   MAX_DRAWING_POINTS,
   newDrawing,
@@ -42,7 +42,15 @@ import {
   snap45,
 } from './geometry';
 import { type MagnetMode, magnetPrice } from './magnet';
-import type { FillArea, LookLine, PartLabel, ShapeParts, ShapePath, TextFrame } from './parts';
+import type {
+  FillArea,
+  LookLine,
+  PartLabel,
+  ShapeBody,
+  ShapeParts,
+  ShapePath,
+  TextFrame,
+} from './parts';
 import { pitchfork } from './pitchforks';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
 import {
@@ -50,13 +58,14 @@ import {
   dragShapeHandle,
   ellipseCircle,
   rotatedCorners,
+  type ShapeKind,
   shapeParts,
   squareCorner,
 } from './shapes';
 import { TimeMap } from './timeMap';
 
 /**
- * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D4b): which are drawn on
+ * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D4c): which are drawn on
  * each pane and where, the pointer's work on them (placing a tool's points, a Path's and a
  * Polyline's click by click, a Brush's and a Highlighter's stroke as the pointer goes, selecting
  * one or several, dragging a point or every drawing selected, Shift's 45° and its straight moves,
@@ -189,6 +198,8 @@ export interface PlacedShape {
    * path, a polyline, a stroke (D4b).
    */
   paths: ShapePath[];
+  /** Its solid parts: an Arrow marker's body, an Arrow mark (D4c). */
+  bodies: ShapeBody[];
   handles: Handle[];
   /** Where a channel's text goes. */
   frame: TextFrame | null;
@@ -980,6 +991,12 @@ export class DrawingEngine {
       shape.paths.some((path) =>
         segmentsOf(path).some(([a, b]) => segmentTouchesRect(a, b, rect)),
       ) ||
+      shape.bodies.some(
+        (body) =>
+          segmentsOf({ points: body.points, closed: true }).some(([a, b]) =>
+            segmentTouchesRect(a, b, rect),
+          ) || corners.some((corner) => insidePolygon(corner, body.points)),
+      ) ||
       shape.handles.some((handle) => insideRect(handle, rect)) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
@@ -1070,6 +1087,7 @@ export class DrawingEngine {
       fillsTakeClicks: false,
       arrows: [],
       paths: [],
+      bodies: [],
       handles: [],
       frame: null,
       label: null,
@@ -1084,7 +1102,11 @@ export class DrawingEngine {
       pane,
       size,
     };
-    if (isGeometricTool(drawing.tool)) return own ? this.shapeToolShape(shape, drawing.tool) : null;
+    // The Arrow is the trend line in all but its menu (D4c): drawn as the line tools are, below.
+    const { tool } = drawing;
+    if (isGeometricTool(tool) && !isLineTool(tool)) {
+      return own ? this.shapeToolShape(shape, tool) : null;
+    }
     if (TOOL_POINTS[drawing.tool] === 3 || drawing.tool === 'regression-trend') {
       return own ? this.partsShape(shape) : null;
     }
@@ -1138,9 +1160,11 @@ export class DrawingEngine {
         shape.handles.push({ ...a, point: 0, square: false }, { ...b, point: 1, square: false });
         const segment = lineSegment(a, b, style.extendLeft, style.extendRight, size);
         if (segment) shape.lines.push(segment);
+        // An end's arrow stays at its point when the line extends past it, as TradingView's
+        // (its image of an extended Arrow, September 2025; D4c).
         const ends = drawing.tool !== 'trend-angle';
-        if (ends && style.leftEnd === 'arrow' && !style.extendLeft) shape.arrows.push([a, b]);
-        if (ends && style.rightEnd === 'arrow' && !style.extendRight) shape.arrows.push([b, a]);
+        if (ends && style.leftEnd === 'arrow') shape.arrows.push([a, b]);
+        if (ends && style.rightEnd === 'arrow') shape.arrows.push([b, a]);
         return shape;
       }
     }
@@ -1182,8 +1206,9 @@ export class DrawingEngine {
         [start, end],
       ]) {
         if (!from || !to) continue;
-        if (style.leftEnd === 'arrow' && !style.extendLeft) shape.arrows.push([from, to]);
-        if (style.rightEnd === 'arrow' && !style.extendRight) shape.arrows.push([to, from]);
+        // At its points when the lines extend, as a line's (D4c; provisional §11).
+        if (style.leftEnd === 'arrow') shape.arrows.push([from, to]);
+        if (style.rightEnd === 'arrow') shape.arrows.push([to, from]);
       }
     }
     return shape;
@@ -1198,6 +1223,7 @@ export class DrawingEngine {
     shape.frame = parts.frame;
     shape.label = parts.label ?? null;
     shape.paths = parts.paths ?? [];
+    shape.bodies = parts.bodies ?? [];
     if (parts.arrows) shape.arrows = parts.arrows;
   }
 
@@ -1207,7 +1233,7 @@ export class DrawingEngine {
    * any number of points only the band its points span; the others their points. A stroke being
    * drawn shows no handles.
    */
-  private shapeToolShape(shape: PlacedShape, tool: GeometricTool): PlacedShape | null {
+  private shapeToolShape(shape: PlacedShape, tool: ShapeKind): PlacedShape | null {
     if (shape.points.some((point) => point === null)) return null;
     const points = shape.points as Pt[];
     const { drawing } = shape;
@@ -1836,7 +1862,8 @@ export class DrawingEngine {
     input: PointerInput,
   ): DrawingPoint[] | null | undefined {
     const { tool } = base;
-    if (!isGeometricTool(tool)) return undefined;
+    // A line's (the Arrow's) and a one-point drawing's (an Arrow mark's) move their own point.
+    if (!isGeometricTool(tool) || isLineTool(tool) || TOOL_POINTS[tool] < 2) return undefined;
     const [p0, p1] = base.points;
     if (!p0 || !p1) return null;
     let anchor: DrawingPoint | null;
@@ -1930,14 +1957,19 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
  * The tools whose second point Shift holds at 45° steps from the first: the lines and channels
  * (D1, D2), a circle's radius, a rotated rectangle's first edge and an ellipse's first axis
  * (TradingView's blog, Alignment of drawings at 45 degrees on mobile devices, 8 August 2024, lists
- * Circle, Rectangle, Rotated Rectangle and Ellipse). A rectangle's Shift makes a square instead;
- * a triangle, an arc and the curves have none ("Removed Shift rules TV does not have: … triangle",
- * the capture's changelog), nor the Path, Polyline, Brush and Highlighter, which that list leaves
- * out too (D4b).
+ * Circle, Rectangle, Rotated Rectangle and Ellipse), and an Arrow marker's tip (the same list's
+ * Arrow Marker, D4c). A rectangle's Shift makes a square instead; a triangle, an arc and the
+ * curves have none ("Removed Shift rules TV does not have: … triangle", the capture's changelog),
+ * nor the Path, Polyline, Brush and Highlighter, which that list leaves out too (D4b).
  */
 function shift45(tool: DrawingTool): boolean {
-  if (!isGeometricTool(tool)) return true;
-  return tool === 'circle' || tool === 'rotated-rectangle' || tool === 'ellipse';
+  if (!isGeometricTool(tool) || isLineTool(tool)) return true;
+  return (
+    tool === 'circle' ||
+    tool === 'rotated-rectangle' ||
+    tool === 'ellipse' ||
+    tool === 'arrow-marker'
+  );
 }
 
 /** A path's segments, its last back to its first when it's closed. */
@@ -1951,7 +1983,10 @@ function segmentsOf(path: ShapePath): [Pt, Pt][] {
   return out;
 }
 
-/** A point on one of a shape's lines: its lines, its own-look lines or its paths, within reach. */
+/**
+ * A point on one of a shape's lines: its lines, its own-look lines or its paths, within reach; or
+ * on one of its solid parts, inside it or within reach of its edge (D4c).
+ */
 function onLineOf(shape: PlacedShape, at: Pt): boolean {
   const reach = LINE_HIT + shape.drawing.style.width / 2;
   return (
@@ -1961,6 +1996,13 @@ function onLineOf(shape: PlacedShape, at: Pt): boolean {
     ) ||
     shape.paths.some((path) =>
       segmentsOf(path).some(([a, b]) => distanceToSegment(at, a, b) <= reach),
+    ) ||
+    shape.bodies.some(
+      (body) =>
+        insidePolygon(at, body.points) ||
+        segmentsOf({ points: body.points, closed: true }).some(
+          ([a, b]) => distanceToSegment(at, a, b) <= LINE_HIT + body.edge / 2,
+        ),
     )
   );
 }

@@ -361,6 +361,12 @@ test.describe('drawing templates (D3b)', () => {
     const at = await middleOf(page, 'b');
     await page.mouse.dblclick(at.x, at.y);
     const settings = page.getByRole('dialog', { name: 'Trendline' });
+    // The dialog's foot near the window's: a window only a little taller than the dialog (D4c's
+    // shorter Style tab left room under its Template button in the tests' 1,000 px window).
+    const dialogBox = await settings.boundingBox();
+    const size = page.viewportSize();
+    if (!dialogBox || !size) throw new Error('no dialog');
+    await page.setViewportSize({ width: size.width, height: Math.ceil(dialogBox.height + 40) });
     await settings.getByRole('button', { name: 'Template' }).click();
     const menu = page.getByRole('menu', { name: 'Template' });
     await expect(menu).toBeVisible();

@@ -7,7 +7,6 @@ import {
   type DrawingLevel,
   type DrawingLineStyle,
   type DrawingPoint,
-  type DrawingStats,
   type DrawingStyle,
   type DrawingText,
   defaultDrawingStyle,
@@ -17,8 +16,8 @@ import {
   H_ALIGNS,
   type HAlign,
   isGeometricTool,
+  isLineTool,
   isPitchforkTool,
-  LINE_ENDS,
   type LineEnd,
   MAX_DEVIATION,
   MAX_DRAWING_NAME,
@@ -49,6 +48,7 @@ import { joinColor, splitColor } from './color';
 import styles from './Drawings.module.css';
 import { drawingStore, useDrawings } from './drawingStore';
 import { RenameIcon } from './icons';
+import { LineEndField, StatsField } from './LineFields';
 import { groupLabel } from './objectTreeModel';
 import {
   displaceDrawings,
@@ -67,8 +67,16 @@ const ALIGN_H_NAMES: Record<HAlign, string> = { left: 'Left', center: 'Center', 
 const ALIGN_V_NAMES: Record<VAlign, string> = { top: 'Top', middle: 'Middle', bottom: 'Bottom' };
 /** A channel's text sits over it, inside it or under it (TradingView's blog, 21 August 2023). */
 const CHANNEL_V_NAMES: Record<VAlign, string> = { top: 'Top', middle: 'Inside', bottom: 'Bottom' };
-const END_NAMES: Record<LineEnd, string> = { normal: 'Normal', arrow: 'Arrow' };
-/** Flat top/bottom's and Disjoint channel's Extend drop-down (their Help Center pages). */
+/**
+ * A line's text alignment as TradingView names it: "Top" puts the text above the line, as a line
+ * keeps it with its text's bottom on the line ('bottom'), "Bottom" below it ('top'; its images of
+ * a trend line's and a horizontal line's Text tabs, September 2025, and of typing on them: a new
+ * trend line's text above it, "Top"; D4c). Only the names: a drawing's text stays where it is.
+ */
+const LINE_V_NAMES: Record<VAlign, string> = { bottom: 'Top', middle: 'Middle', top: 'Bottom' };
+/** The order a line's vertical alignments are listed in: Top, Middle, Bottom as named. */
+const LINE_V_ORDER: readonly VAlign[] = ['bottom', 'middle', 'top'];
+/** The Extend drop-down: the line tools', Flat top/bottom's and Disjoint channel's, a shape's. */
 const EXTENDS = ['none', 'left', 'right', 'both'] as const;
 const EXTEND_NAMES: Record<(typeof EXTENDS)[number], string> = {
   none: "Don't extend",
@@ -78,17 +86,6 @@ const EXTEND_NAMES: Record<(typeof EXTENDS)[number], string> = {
 };
 /** The pitchforks' Style drop-down, switching one into another (Help Center, each pitchfork). */
 const PITCHFORK_NAMES = PITCHFORK_KIND_NAMES;
-
-/** TradingView's stats, as its Style tab names them (Help Center, Trendline drawing tool). */
-const STATS: readonly { key: keyof DrawingStats; name: string }[] = [
-  { key: 'priceRange', name: 'Price range' },
-  { key: 'percentChange', name: 'Percent change' },
-  { key: 'pips', name: 'Change in pips' },
-  { key: 'barsRange', name: 'Bars range' },
-  { key: 'dateTimeRange', name: 'Date/time range' },
-  { key: 'distance', name: 'Distance' },
-  { key: 'angle', name: 'Angle' },
-];
 
 const UNIT_NAMES: Record<VisibilityUnit, string> = {
   ticks: 'Ticks',
@@ -226,8 +223,7 @@ export function DrawingSettingsDialog({
           {tab === 'text' && (
             <TextTab
               text={drawing.style.text}
-              channel={options.fill === 'color' && !isGeometricTool(drawing.tool)}
-              centre={options.textPlace === 'centre'}
+              names={verticalNamesOf(drawing)}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
             />
           )}
@@ -745,58 +741,18 @@ function StyleTab({
   if (drawing.tool === 'parallel-channel') {
     return <ParallelChannelStyle style={style} onStyle={onStyle} />;
   }
-  if (isGeometricTool(drawing.tool)) return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
+  // The Arrow's Style is the trend line's, below (D4c).
+  if (isGeometricTool(drawing.tool) && !isLineTool(drawing.tool)) {
+    return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
+  }
   if (options.extendMenu) return <AngledChannelStyle style={style} onStyle={onStyle} />;
+  // The line tools' and the Arrow's, as TradingView's trend line and Arrow dialogs show them (its
+  // images, September 2025; D4c): Line with its ends beside it, Extend as one drop-down, Middle
+  // point, Price labels; then INFO, the stats as one drop-down, their position, Always show.
   return (
     <>
-      <div className={frame.row}>
-        <span className={frame.label}>Line</span>
-        <ColorField
-          label="Line"
-          color={style.color}
-          onChange={(color) => onStyle({ color })}
-          line={{
-            width: style.width,
-            lineStyle: style.lineStyle,
-            onWidth: (width) => onStyle({ width }),
-            onStyle: (lineStyle) => onStyle({ lineStyle }),
-          }}
-        />
-      </div>
-      {options.ends && (
-        <>
-          <Row label="Left end">
-            <Dropdown
-              label="Left end"
-              value={style.leftEnd}
-              options={LINE_ENDS.map((end) => ({ value: end, label: END_NAMES[end] }))}
-              onChange={(value) => onStyle({ leftEnd: value as LineEnd })}
-            />
-          </Row>
-          <Row label="Right end">
-            <Dropdown
-              label="Right end"
-              value={style.rightEnd}
-              options={LINE_ENDS.map((end) => ({ value: end, label: END_NAMES[end] }))}
-              onChange={(value) => onStyle({ rightEnd: value as LineEnd })}
-            />
-          </Row>
-        </>
-      )}
-      {options.extend && (
-        <>
-          <Check
-            label="Extend left"
-            checked={style.extendLeft}
-            onChange={(extendLeft) => onStyle({ extendLeft })}
-          />
-          <Check
-            label="Extend right"
-            checked={style.extendRight}
-            onChange={(extendRight) => onStyle({ extendRight })}
-          />
-        </>
-      )}
+      <LineRow name="Line" style={style} onStyle={onStyle} ends={options.ends} />
+      {options.extend && <ExtendRow style={style} onStyle={onStyle} />}
       {options.middlePoint && (
         <Check
           label="Middle point"
@@ -827,20 +783,10 @@ function StyleTab({
       )}
       {options.stats && (
         <>
-          <h3 className={frame.section}>Stats</h3>
-          {STATS.map(({ key, name }) => (
-            <Check
-              key={key}
-              label={name}
-              checked={style.stats[key]}
-              onChange={(on) => onStyle({ stats: { ...style.stats, [key]: on } })}
-            />
-          ))}
-          <Check
-            label="Always show stats"
-            checked={style.alwaysShowStats}
-            onChange={(alwaysShowStats) => onStyle({ alwaysShowStats })}
-          />
+          <h3 className={frame.section}>Info</h3>
+          <Row label="Stats">
+            <StatsField stats={style.stats} onChange={(stats) => onStyle({ stats })} />
+          </Row>
           <Row label="Stats position">
             <Dropdown
               label="Stats position"
@@ -849,9 +795,54 @@ function StyleTab({
               onChange={(value) => onStyle({ statsPosition: value as HAlign })}
             />
           </Row>
+          <Check
+            label="Always show stats"
+            checked={style.alwaysShowStats}
+            onChange={(alwaysShowStats) => onStyle({ alwaysShowStats })}
+          />
         </>
       )}
     </>
+  );
+}
+
+/**
+ * A line's row: its name, its swatch, and its left and right ends beside it where it has them,
+ * as TradingView's Line rows show them (its images of a trend line's, an Arrow's and a brush's
+ * dialogs, September 2025; D4c).
+ */
+function LineRow({
+  name,
+  style,
+  onStyle,
+  ends,
+}: {
+  name: string;
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+  ends: boolean;
+}) {
+  return (
+    <div className={frame.row}>
+      <span className={frame.label}>{name}</span>
+      <div className={styles.lineRow}>
+        <LineSwatch label={name} look={style} onLook={onStyle} />
+        {ends && (
+          <>
+            <LineEndField
+              side="left"
+              end={style.leftEnd}
+              onChange={(leftEnd: LineEnd) => onStyle({ leftEnd })}
+            />
+            <LineEndField
+              side="right"
+              end={style.rightEnd}
+              onChange={(rightEnd: LineEnd) => onStyle({ rightEnd })}
+            />
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1050,14 +1041,15 @@ function ExtendRow({
 }
 
 /**
- * A geometric shape's Style (D4a, D4b), as TradingView's dialogs show them (its Help Center
+ * A geometric shape's Style (D4a to D4c), as TradingView's dialogs show them (its Help Center
  * images, 2025 and 2026): a rectangle's Extend (one drop-down), Border, Middle line and
  * Background; a rotated rectangle's, a circle's, an ellipse's, a triangle's, an arc's and a
  * polyline's Border and Background; a curve's Line with its ends, Extend and Background ("Line",
  * "Extend", "Background": its Help Center, Curve and double curve drawing tools); a path's Line
- * with its ends; a brush's Line with its ends and Background; a highlighter's color alone
- * ("color and transparency": TradingView's blog, 11 December 2020). Its ends are rows, as the
- * curves' are, until D4c puts them beside the Line, as TradingView's images do.
+ * with its ends; a brush's Line with its ends and Background, its ends beside its swatch as
+ * TradingView's image of it shows; a highlighter's color alone ("color and transparency":
+ * TradingView's blog, 11 December 2020); an Arrow mark's "Arrow", a color (its image, September
+ * 2025); an Arrow marker's color, "Background" (provisional §11).
  */
 function ShapeStyle({
   drawing,
@@ -1069,37 +1061,16 @@ function ShapeStyle({
   const { style } = drawing;
   const options = TOOL_OPTIONS[drawing.tool];
   const name = options.lineName;
-  const ends = LINE_ENDS.map((end) => ({ value: end, label: END_NAMES[end] }));
   return (
     <>
       {drawing.tool === 'rectangle' && <ExtendRow style={style} onStyle={onStyle} />}
-      <div className={frame.row}>
-        <span className={frame.label}>{name}</span>
-        {options.colorOnly ? (
+      {options.colorOnly ? (
+        <div className={frame.row}>
+          <span className={frame.label}>{name}</span>
           <ColorField label={name} color={style.color} onChange={(color) => onStyle({ color })} />
-        ) : (
-          <LineSwatch label={name} look={style} onLook={onStyle} />
-        )}
-      </div>
-      {options.ends && (
-        <>
-          <Row label="Left end">
-            <Dropdown
-              label="Left end"
-              value={style.leftEnd}
-              options={ends}
-              onChange={(value) => onStyle({ leftEnd: value as LineEnd })}
-            />
-          </Row>
-          <Row label="Right end">
-            <Dropdown
-              label="Right end"
-              value={style.rightEnd}
-              options={ends}
-              onChange={(value) => onStyle({ rightEnd: value as LineEnd })}
-            />
-          </Row>
-        </>
+        </div>
+      ) : (
+        <LineRow name={name} style={style} onStyle={onStyle} ends={options.ends} />
       )}
       {options.extendMenu && drawing.tool !== 'rectangle' && (
         <ExtendRow style={style} onStyle={onStyle} />
@@ -1163,49 +1134,10 @@ function AngledChannelStyle({
   style: DrawingStyle;
   onStyle(change: Partial<DrawingStyle>): void;
 }) {
-  const extend =
-    style.extendLeft && style.extendRight
-      ? 'both'
-      : style.extendLeft
-        ? 'left'
-        : style.extendRight
-          ? 'right'
-          : 'none';
   return (
     <>
-      <div className={frame.row}>
-        <span className={frame.label}>Line</span>
-        <LineSwatch label="Line" look={style} onLook={onStyle} />
-      </div>
-      <Row label="Left end">
-        <Dropdown
-          label="Left end"
-          value={style.leftEnd}
-          options={LINE_ENDS.map((end) => ({ value: end, label: END_NAMES[end] }))}
-          onChange={(value) => onStyle({ leftEnd: value as LineEnd })}
-        />
-      </Row>
-      <Row label="Right end">
-        <Dropdown
-          label="Right end"
-          value={style.rightEnd}
-          options={LINE_ENDS.map((end) => ({ value: end, label: END_NAMES[end] }))}
-          onChange={(value) => onStyle({ rightEnd: value as LineEnd })}
-        />
-      </Row>
-      <Row label="Extend">
-        <Dropdown
-          label="Extend"
-          value={extend}
-          options={EXTENDS.map((item) => ({ value: item, label: EXTEND_NAMES[item] }))}
-          onChange={(value) =>
-            onStyle({
-              extendLeft: value === 'left' || value === 'both',
-              extendRight: value === 'right' || value === 'both',
-            })
-          }
-        />
-      </Row>
+      <LineRow name="Line" style={style} onStyle={onStyle} ends />
+      <ExtendRow style={style} onStyle={onStyle} />
       <Check
         label="Prices"
         checked={style.showPriceLabels}
@@ -1377,22 +1309,81 @@ function InputsTab({
   );
 }
 
+/**
+ * The names and order of a drawing's vertical text alignments, or null where it has none to
+ * choose: a line's TradingView's own ("Top" above it; D4c), a vertical line's along it as they
+ * say, a channel's over it, inside it or under it, a rectangle's over it, inside it or under it;
+ * a circle's, an ellipse's, an Arrow marker's and an Arrow mark's text goes where its shape puts
+ * it (D4a, D4c).
+ */
+function verticalNamesOf(
+  drawing: Drawing,
+): { names: Record<VAlign, string>; order: readonly VAlign[] } | null {
+  const options = TOOL_OPTIONS[drawing.tool];
+  // The channels' text frames first (D2): over the channel, inside it or under it.
+  if (options.fill === 'color' && !isGeometricTool(drawing.tool)) {
+    return { names: CHANNEL_V_NAMES, order: V_ALIGNS };
+  }
+  if (options.textPlace === 'line') {
+    return drawing.tool === 'vertical-line'
+      ? { names: ALIGN_V_NAMES, order: V_ALIGNS }
+      : { names: LINE_V_NAMES, order: LINE_V_ORDER };
+  }
+  if (options.textPlace === 'box') return { names: ALIGN_V_NAMES, order: V_ALIGNS };
+  return null;
+}
+
+/**
+ * A drawing's Text tab, as TradingView's shows it (its images of a trend line's, a rectangle's
+ * and an Arrow mark's, September 2025; D4c): the text's color, size, Bold and Italic on one row,
+ * the text under them, then one "Text alignment" row, vertical then horizontal, where the
+ * drawing has one.
+ */
 function TextTab({
   text,
-  channel,
-  centre = false,
+  names,
   onText,
 }: {
   text: DrawingText;
-  /** A channel's: over it, inside it or under it. */
-  channel: boolean;
-  /** A circle's and an ellipse's: in their middle, with no alignment to choose (D4a). */
-  centre?: boolean;
+  /** The vertical alignments' names and order, or none to choose. */
+  names: { names: Record<VAlign, string>; order: readonly VAlign[] } | null;
   onText(change: Partial<DrawingText>): void;
 }) {
-  const verticalNames = channel ? CHANNEL_V_NAMES : ALIGN_V_NAMES;
   return (
     <>
+      <div className={styles.textStyleRow}>
+        <ColorField label="Text color" color={text.color} onChange={(color) => onText({ color })} />
+        <div className={styles.textSize}>
+          <Dropdown
+            label="Font size"
+            value={String(text.size)}
+            options={[...new Set([...TEXT_SIZES, text.size])]
+              .sort((a, b) => a - b)
+              .map((size) => ({ value: String(size), label: String(size) }))}
+            onChange={(value) => onText({ size: Number(value) })}
+          />
+        </div>
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-label="Bold"
+          aria-pressed={text.bold}
+          title="Bold"
+          onClick={() => onText({ bold: !text.bold })}
+        >
+          <strong>B</strong>
+        </button>
+        <button
+          type="button"
+          className={styles.toggle}
+          aria-label="Italic"
+          aria-pressed={text.italic}
+          title="Italic"
+          onClick={() => onText({ italic: !text.italic })}
+        >
+          <em>I</em>
+        </button>
+      </div>
       <textarea
         className={frame.textArea}
         aria-label="Text"
@@ -1402,41 +1393,24 @@ function TextTab({
         value={text.value}
         onChange={(event) => onText({ value: event.target.value })}
       />
-      <div className={frame.row}>
-        <span className={frame.label}>Color</span>
-        <ColorField label="Text color" color={text.color} onChange={(color) => onText({ color })} />
-      </div>
-      <Row label="Font size">
-        <Dropdown
-          label="Font size"
-          value={String(text.size)}
-          options={[...new Set([...TEXT_SIZES, text.size])]
-            .sort((a, b) => a - b)
-            .map((size) => ({ value: String(size), label: String(size) }))}
-          onChange={(value) => onText({ size: Number(value) })}
-        />
-      </Row>
-      <Check label="Bold" checked={text.bold} onChange={(bold) => onText({ bold })} />
-      <Check label="Italic" checked={text.italic} onChange={(italic) => onText({ italic })} />
-      {!centre && (
-        <>
-          <Row label="Text alignment">
+      {names && (
+        <div className={frame.row}>
+          <span className={frame.label}>Text alignment</span>
+          <div className={styles.alignControls}>
+            <Dropdown
+              label="Vertical alignment"
+              value={text.alignV}
+              options={names.order.map((align) => ({ value: align, label: names.names[align] }))}
+              onChange={(value) => onText({ alignV: value as VAlign })}
+            />
             <Dropdown
               label="Horizontal alignment"
               value={text.alignH}
               options={H_ALIGNS.map((align) => ({ value: align, label: ALIGN_H_NAMES[align] }))}
               onChange={(value) => onText({ alignH: value as HAlign })}
             />
-          </Row>
-          <Row label="Vertical alignment">
-            <Dropdown
-              label="Vertical alignment"
-              value={text.alignV}
-              options={V_ALIGNS.map((align) => ({ value: align, label: verticalNames[align] }))}
-              onChange={(value) => onText({ alignV: value as VAlign })}
-            />
-          </Row>
-        </>
+          </div>
+        </div>
       )}
     </>
   );
@@ -1481,7 +1455,13 @@ function CoordinatesTab({
         .map((point, index) => ({ point, index, key: `point-${index + 1}` }))
         .map(({ point, index, key }) => (
           <div key={key} className={frame.row}>
-            <span className={frame.label}>{points.length > 1 ? `#${index + 1}` : 'Point'}</span>
+            <span className={frame.label}>
+              {priced && timed(index)
+                ? `#${index + 1} (price, bar)`
+                : points.length > 1
+                  ? `#${index + 1}`
+                  : 'Point'}
+            </span>
             <div className={styles.coordinate}>
               {priced && (
                 <NumberField
