@@ -327,6 +327,14 @@
   width: 240px;
 }
 
+/*
+ * The annotation tools' menu (D5a), measured from TradingView's image of it (spring 2026, at 2×):
+ * 192 px wide, its rows 40 px, no shortcuts.
+ */
+.menu[data-width="annotation"] {
+  width: 192px;
+}
+
 .menu .plain {
   height: 35px;
   padding: 0 11px 0 14.5px;

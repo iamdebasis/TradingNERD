@@ -16,6 +16,7 @@ export {
   type DrawingSettings,
 } from './drawings/DrawingEngine';
 export type { MagnetMode } from './drawings/magnet';
+export { ADD_TEXT, isBlank, PLACEHOLDER_ALPHA, type TextField } from './drawings/textBox';
 export {
   formatCountdown,
   formatCrosshairTime,

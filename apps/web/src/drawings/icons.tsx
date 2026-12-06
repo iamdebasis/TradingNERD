@@ -447,6 +447,18 @@ export function ArrowMarkDownIcon() {
   );
 }
 
+/**
+ * The Text (D5a): a T, its bar's ends turned down and its stem on a foot, as TradingView's menu
+ * image of 2025 draws it at 2.5x (ours, traced; docs/SPEC.md §11).
+ */
+export function TextIcon() {
+  return (
+    <Icon>
+      <path d="M8.5 9.5v-3h12v3M14.5 6.5v15M12.5 21.5h4" />
+    </Icon>
+  );
+}
+
 export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'trend-line': TrendLineIcon,
   ray: RayIcon,
@@ -481,6 +493,7 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   arc: ArcIcon,
   curve: CurveIcon,
   'double-curve': DoubleCurveIcon,
+  text: TextIcon,
 };
 
 /** The magnet: a horseshoe, its poles banded; the strong one's poles filled. */
@@ -512,6 +525,20 @@ export function PadlockIcon({ locked = false }: { locked?: boolean }) {
       <rect x="6.5" y="13.5" width="15" height="11" rx="2.5" />
       <path d={locked ? 'M10 13.5v-3a4 4 0 0 1 8 0v3' : 'M10 13.5v-4a4 4 0 0 1 8 0'} />
       <path d="M14 18v2.5" />
+    </Icon>
+  );
+}
+
+/**
+ * An anchor: the floating toolbar's Anchor button (D5a), traced from TradingView's image of a
+ * table's toolbar (Help Center, Table, 2025): a ring on a shank, a stock across it, the arms'
+ * curve below.
+ */
+export function AnchorIcon() {
+  return (
+    <Icon>
+      <circle cx="14.5" cy="7" r="2.5" />
+      <path d="M14.5 9.5V23M9 14.5h11M8.18 18a6.5 6.5 0 0 0 12.64 0" />
     </Icon>
   );
 }

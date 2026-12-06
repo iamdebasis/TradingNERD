@@ -1,10 +1,12 @@
 import { type Drawing, type DrawingTool, GEOMETRIC_TOOLS, newDrawing } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import {
+  anchoredAs,
   displaceDrawings,
   hasLine,
   hasWidth,
   severalStyle,
+  sizedText,
   withFill,
   withLine,
   withLineColor,
@@ -54,9 +56,9 @@ describe('several drawings’ style (D3c2)', () => {
 
 describe('every shape’s line on the floating toolbar (D4b)', () => {
   it('gives every geometric shape its line, the highlighter and the arrow marks their color alone', () => {
-    // The rotated rectangle, circle, ellipse, triangle and arc had none (the user's screenshot of
-    // an arc's toolbar, 30 November 2026). The Arrow marker and the Arrow marks are a color, of a
-    // fixed size or filled (D4c); the Arrow a line.
+    // The rotated rectangle, circle, ellipse, triangle and arc had none before D4b (the user asked
+    // for the thickness in px on every shape, the arc's too, on 30 November 2026). The Arrow
+    // marker and the Arrow marks are a color, of a fixed size or filled (D4c); the Arrow a line.
     for (const tool of GEOMETRIC_TOOLS) expect(hasLine(tool), tool).toBe(true);
     const colorOnly = ['highlighter', 'arrow-marker', 'arrow-mark-up', 'arrow-mark-down'];
     for (const tool of GEOMETRIC_TOOLS) {
@@ -108,5 +110,33 @@ describe('Displacement (D3c2)', () => {
   it('leaves a locked drawing where it is, and bars alone without a chart', () => {
     expect(displaceDrawings([locked], 'price', { op: '+', value: 5 }, chart)[0]).toBe(locked);
     expect(displaceDrawings([line], 'bar', { op: '+', value: 1 }, null)[0]).toBe(line);
+  });
+});
+
+describe('a Text’s floating toolbar and menu (D5a)', () => {
+  const text = newDrawing('t', 'text', [{ time: 600, price: 10 }]);
+  const line = make('a', 'trend-line');
+  const place = { x: 0.25, y: 0.5 };
+  // The chart places a drawing anchored where it shows, or back on its bars and prices.
+  const chart = {
+    drawingAnchored: (drawing: Drawing, on: boolean): Drawing | null =>
+      on ? { ...drawing, anchored: place } : { ...drawing, anchored: null },
+  };
+
+  it('sets a text’s size, the same drawing back when it has it or has no text', () => {
+    const sized = sizedText(text, 24);
+    expect(sized.style.text.size).toBe(24);
+    expect(sizedText(sized, 24)).toBe(sized);
+    expect(sizedText(make('b', 'brush'), 24).style.text.size).toBe(14);
+  });
+
+  it('anchors a Text where it shows and back, and leaves alone what can’t be or already is', () => {
+    const anchored = anchoredAs(text, true, chart);
+    expect(anchored.anchored).toEqual(place);
+    expect(anchoredAs(anchored, true, chart)).toBe(anchored);
+    expect(anchoredAs(anchored, false, chart).anchored).toBeNull();
+    expect(anchoredAs(line, true, chart)).toBe(line);
+    expect(anchoredAs(text, true, null)).toBe(text);
+    expect(anchoredAs(text, true, { drawingAnchored: () => null })).toBe(text);
   });
 });

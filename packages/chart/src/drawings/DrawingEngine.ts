@@ -12,10 +12,13 @@ import {
   isLineTool,
   isPitchforkTool,
   MAX_DRAWING_POINTS,
+  MAX_WRAP_WIDTH,
+  MIN_WRAP_WIDTH,
   newDrawing,
   newDrawingId,
   type Resolution,
   styleWithoutText,
+  TOOL_OPTIONS,
   TOOL_POINTS,
   toolClicks,
   visibleOn,
@@ -62,6 +65,18 @@ import {
   shapeParts,
   squareCorner,
 } from './shapes';
+import {
+  ADD_TEXT,
+  isBlank,
+  type Measure,
+  moveField,
+  onField,
+  PLUS_ADD_TEXT,
+  shapeTextField,
+  sizeOfFont,
+  type TextField,
+  textBoxField,
+} from './textBox';
 import { TimeMap } from './timeMap';
 
 /**
@@ -130,6 +145,13 @@ export interface DrawingHost {
   setPanning(enabled: boolean): void;
   /** The cursor over the panes: a CSS cursor, or null for the chart's own. */
   setCursor(cursor: string | null): void;
+  /** The chart's font, the drawings' text's (D5a); a fake host may leave it out. */
+  fontFamily?: string;
+  /**
+   * A line of text's width in a CSS font, px, as the canvas measures it (D5a); a fake host may
+   * leave it out (about 0.6 of the font's size a character, then).
+   */
+  measureText?(text: string, font: string): number;
 }
 
 export interface DrawingEvents {
@@ -149,6 +171,13 @@ export interface DrawingEvents {
    * text left out; its tool's defaults when there's none.
    */
   styleOf?(tool: DrawingTool): DrawingStyle | undefined;
+  /**
+   * Typing starts in a drawing's text on the chart (D5a): a new Text just placed (`added`: not in
+   * the app's list yet, kept only once it has some text), or a selected drawing whose text, or
+   * "+ Add text", was clicked (`added` null). The app opens its field over the chart where
+   * `textField` says, and calls `stopTyping` when it closes.
+   */
+  onType?(id: string, added: Drawing | null): void;
 }
 
 /** A pointer event on a pane, in that pane's CSS px. */
@@ -203,6 +232,12 @@ export interface PlacedShape {
   handles: Handle[];
   /** Where a channel's text goes. */
   frame: TextFrame | null;
+  /**
+   * Its text's field (D5a): a Text's box and lines (an empty one's "Add text"), a rectangle's,
+   * circle's or ellipse's lines; null for none, and for the drawings whose text the layer lays
+   * out along their lines.
+   */
+  field: TextField | null;
   /** A text it writes beside itself (a regression's Pearson's R). */
   label: PartLabel | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
@@ -294,6 +329,8 @@ interface Drag {
    */
   click: 'toggle' | 'only' | null;
   moved: boolean;
+  /** It was pressed on its text, selected alone: let go unmoved, its text is typed in (D5a). */
+  type: boolean;
 }
 
 /** Ctrl/⌘ + drag over no drawing: a box, on the pane it started on, selecting what it touches. */
@@ -350,6 +387,18 @@ export class DrawingEngine {
   /** Regressions worked out on these bars, by their range and inputs. */
   private fits = new Map<string, RegressionFit | null>();
   private fitsOn: { bars: readonly Bar[]; length: number; last: Bar | undefined } | null = null;
+  /** The drawing whose text is typed on the chart now (D5a): the app's field shows it, not the canvas. */
+  private typing: string | null = null;
+  /** The pointer is on the text of the drawing selected alone, which a click types in: an I-beam. */
+  private hoverText = false;
+  /**
+   * Each Text's field with its point at the pane's top left, kept while its drawing stays the same
+   * object: a scroll moves it, it isn't measured again (D5a).
+   */
+  private boxes = new WeakMap<Drawing, { exact: boolean; field: TextField }>();
+  /** A line of text's width: the host's canvas, or about 0.6 of its size a character without one. */
+  private readonly measure: Measure = (text, font) =>
+    this.host.measureText?.(text, font) ?? text.length * sizeOfFont(font) * 0.6;
 
   constructor(host: DrawingHost, events: DrawingEvents = {}) {
     this.host = host;
@@ -363,6 +412,7 @@ export class DrawingEngine {
     this.drawings = drawings.slice();
     const ids = new Set(this.drawings.map((drawing) => drawing.id));
     if (this.drag && !ids.has(this.drag.id)) this.endDrag();
+    if (this.typing !== null && !ids.has(this.typing)) this.setTyping(null);
     // A hidden drawing isn't on the chart: it leaves the selection (D3c).
     const shown = this.selectable();
     const kept = this.selected.filter((id) => shown.has(id));
@@ -475,9 +525,11 @@ export class DrawingEngine {
     if (this.placing || this.drag || this.box || this.settings.lockAll) return true;
     const chosen = new Set(this.selected);
     let changed = false;
+    // An anchored drawing (D5a) moves by a bar's width a press across.
+    const spacing = (this.host.logicalToX(1) ?? 0) - (this.host.logicalToX(0) ?? 0);
     const next = this.drawings.map((drawing) => {
       if (!chosen.has(drawing.id) || drawing.locked) return drawing;
-      const moved = this.movedBy(drawing, bars, dy);
+      const moved = this.movedBy(drawing, bars, dy, bars * spacing);
       if (!moved || moved === drawing) return drawing;
       changed = true;
       return moved;
@@ -566,6 +618,103 @@ export class DrawingEngine {
     return true;
   }
 
+  // ---- typing on the chart (D5a) ----
+
+  /** The drawing whose text is typed on the chart now, or null. */
+  typingId(): string | null {
+    return this.typing;
+  }
+
+  /** The app's field closed: the drawing's text is painted again. */
+  stopTyping(): void {
+    if (this.typing === null) return;
+    this.setTyping(null);
+    this.update();
+  }
+
+  /**
+   * Where the field to type a drawing's text in goes: its pane, and the field its text has there
+   * as the canvas lays it out, or with none the one "Add text" would have (the field's own
+   * placeholder: TradingView's, without the "+", its GIF of a rectangle, November 2024). Null
+   * when it isn't on the chart now.
+   */
+  textField(id: string): { pane: number; field: TextField } | null {
+    const drawing = this.find(id);
+    const pane = drawing ? this.host.paneIndex(drawing.pane) : null;
+    if (!drawing || pane === null) return null;
+    const shape = this.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) return null;
+    const field = shape.field ?? this.shapeField(shape, ADD_TEXT, true);
+    return field ? { pane, field } : null;
+  }
+
+  /**
+   * Where a rectangle's, circle's or ellipse's "+ Add text" goes: where its text would be, while
+   * it's selected alone with none and isn't typed in. The place takes a click, to type, whether
+   * it shows or not (it shows once the pointer is there: `addTextShown`). Null for any other.
+   */
+  addTextField(shape: PlacedShape): TextField | null {
+    const { drawing } = shape;
+    if (drawing.tool === 'text' || shape.field || !this.typeable(drawing)) return null;
+    if (this.typing === drawing.id || !isBlank(drawing.style.text.value)) return null;
+    return this.shapeField(shape, PLUS_ADD_TEXT, true);
+  }
+
+  /**
+   * The "+ Add text" shown, at half its text's color: while the pointer is on the shape selected
+   * alone ("the +Add text placeholder that appears on hover": the Charting Library's release
+   * notes, v28.0.0, 14 August 2024; TradingView's GIFs of November 2024 show it with the pointer
+   * on the shape, its image of a selected circle of September 2025 none with the pointer away).
+   */
+  addTextShown(shape: PlacedShape): TextField | null {
+    return this.hover === shape.drawing.id ? this.addTextField(shape) : null;
+  }
+
+  /**
+   * A drawing's handles: as shown, with the pointer where it is, or as taken (`hovered`: a press
+   * is where the pointer is). A selected circle's lose its centre's while its middle holds its
+   * text, its "+ Add text" or the field typed in (TradingView's GIFs of November 2024: selected,
+   * only its edge point's, the pointer on it or away once it has text; its image of September
+   * 2025: with no text and the pointer away, both; D5a).
+   */
+  handlesOf(shape: PlacedShape, hovered = this.hover === shape.drawing.id): readonly Handle[] {
+    const { drawing } = shape;
+    if (drawing.tool !== 'circle' || !this.selected.includes(drawing.id)) return shape.handles;
+    const middle =
+      shape.field !== null ||
+      this.typing === drawing.id ||
+      (hovered && this.addTextField(shape) !== null);
+    return middle ? shape.handles.filter((handle) => handle.point !== 0) : shape.handles;
+  }
+
+  /**
+   * A drawing anchored to its place on its pane, or let go back to the chart's bars and prices,
+   * where it shows now (D5a): its point's shares of the pane's width and height (the Charting
+   * Library's anchored drawings, "measured as percentage from the top-left corner of the chart"),
+   * or the time and price there. Itself when it's so already or can't be anchored; null when it
+   * can't be placed now (no bars, its pane gone).
+   */
+  anchorToggled(drawing: Drawing, on: boolean): Drawing | null {
+    if (!TOOL_OPTIONS[drawing.tool].anchor || on === (drawing.anchored !== null)) return drawing;
+    const pane = this.host.paneIndex(drawing.pane);
+    const size = pane === null ? null : this.host.paneSize(pane);
+    if (pane === null || !size || size.width <= 0 || size.height <= 0) return null;
+    const { anchored } = drawing;
+    if (!anchored) {
+      const [first] = drawing.points;
+      const x = first ? this.timeToX(first.time) : null;
+      const y = first ? this.host.priceToY(pane, first.price) : null;
+      if (x === null || y === null) return null;
+      return { ...drawing, anchored: { x: share(x / size.width), y: share(y / size.height) } };
+    }
+    // Its time where it shows, between bars too, so it stays exactly where it is.
+    const logical = this.host.xToLogical(anchored.x * size.width);
+    const price = this.host.yToPrice(pane, anchored.y * size.height);
+    const time = logical === null ? Number.NaN : this.timeMap().timeOf(logical);
+    if (price === null || !Number.isFinite(time)) return null;
+    return { ...drawing, points: [{ time, price }], anchored: null };
+  }
+
   // ---- the pointer ----
 
   /** A press on a pane. True when the drawings take it, so the chart doesn't pan. */
@@ -610,6 +759,9 @@ export class DrawingEngine {
     }
     const body = handle === null;
     const among = this.selected.includes(drawing.id);
+    // A press on the text of the drawing selected alone, or on its "+ Add text", types in it when
+    // it's let go unmoved; a drag still moves it (D5a).
+    const type = body && !input.mod && this.onTypingField(drawing.id, input);
     // Ctrl/⌘ on a drawing's body: a click adds it to the selection or takes it out, a drag clones
     // it, or every drawing selected with it (Help Center, How to clone drawings: "Multiselected
     // drawings can be copied as well").
@@ -636,6 +788,7 @@ export class DrawingEngine {
       cloneIds: null,
       click: adding ? 'toggle' : group ? 'only' : null,
       moved: false,
+      type,
     };
     this.update();
     return true;
@@ -670,7 +823,11 @@ export class DrawingEngine {
     if (pressed) return;
     const hit = input && !this.settings.tool ? this.hitTest(input.pane, input.x, input.y) : null;
     const handle = hit && hit.handle !== null ? { id: hit.id, point: hit.handle } : null;
-    if (this.setHover(hit?.id ?? null, handle)) this.update();
+    const changed = this.setHover(hit?.id ?? null, handle);
+    // Over the text a click types in, an I-beam (TradingView's GIFs of November 2024; D5a).
+    this.hoverText =
+      input !== null && hit !== null && hit.handle === null && this.onTypingField(hit.id, input);
+    if (changed) this.update();
     else this.updateCursor();
   }
 
@@ -748,6 +905,11 @@ export class DrawingEngine {
         this.setSelection(toggled);
       } else if (!drag.moved && drag.click === 'only') {
         this.setSelection([drag.id]);
+      } else if (!drag.moved && drag.type) {
+        // A click on the text of the drawing selected alone: typing in it starts (D5a).
+        this.setTyping(drag.id);
+        this.hoverText = false;
+        this.events.onType?.(drag.id, null);
       }
     }
     this.resume();
@@ -885,7 +1047,8 @@ export class DrawingEngine {
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (!this.showsHandles(shape.drawing)) continue;
-      for (const handle of shape.handles) {
+      // As if hovered: the pointer is here, so a circle's middle shows its "+ Add text".
+      for (const handle of this.handlesOf(shape, true)) {
         const distance = Math.hypot(handle.x - x, handle.y - y);
         if (distance <= HANDLE_HIT && (!best || distance < best.distance)) {
           best = { id: shape.drawing.id, handle: handle.point, distance };
@@ -893,15 +1056,27 @@ export class DrawingEngine {
       }
     }
     if (best) return { id: best.id, handle: best.handle };
+    // Then the text of the drawing selected alone, where a click types in it (its "+ Add text"
+    // too): it's the selected drawing's, as its handles are, so a drawing over it doesn't take
+    // the press, and a selected circle's middle, which shows "+ Add text" and no centre handle
+    // once the pointer is on it, takes the press it shows it takes (D5a).
+    const only = this.selected.length === 1 ? this.selected[0] : undefined;
+    const chosen = only === undefined ? undefined : shapes.find((s) => s.drawing.id === only);
+    if (chosen && this.typeable(chosen.drawing) && this.onTextOf(chosen, at)) {
+      return { id: chosen.drawing.id, handle: null };
+    }
     // Then the topmost drawing with one of its lines under the pointer; only then the topmost
     // inside a background that takes a click (a channel's, a shape's; a pitchfork's and a
     // regression's wide bands don't, so the chart under them can still be dragged). Every line
     // comes before every background, so a line under a filled shape can still be taken
     // (TradingView's background hits rank below every drawing's lines: the capture's
-    // MOVEPOINT_BACKGROUND, D4a; provisional, §11).
+    // MOVEPOINT_BACKGROUND, D4a; provisional, §11). A drawing's text ranks with its lines: a
+    // Text's box is its body, a shape's text (or its "+ Add text") is clicked to type (D5a).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
-      if (onLineOf(shape, at)) return { id: shape.drawing.id, handle: null };
+      if (onLineOf(shape, at) || this.onTextOf(shape, at)) {
+        return { id: shape.drawing.id, handle: null };
+      }
     }
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
@@ -921,8 +1096,10 @@ export class DrawingEngine {
     hover: string | null;
     cursor: string | null;
     settings: DrawingSettings;
+    typing: string | null;
   } {
     return {
+      typing: this.typing,
       drawings: this.drawings.slice(),
       selection: this.selected.slice(),
       placing: this.placing
@@ -998,6 +1175,8 @@ export class DrawingEngine {
           ) || corners.some((corner) => insidePolygon(corner, body.points)),
       ) ||
       shape.handles.some((handle) => insideRect(handle, rect)) ||
+      // A Text's box is its body (D5a).
+      (shape.field?.box ? rectsMeet(shape.field.box, rect) : false) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -1010,7 +1189,76 @@ export class DrawingEngine {
       ids.length === this.selected.length && ids.every((id, i) => id === this.selected[i]);
     if (same) return;
     this.selected = ids;
+    this.hoverText = false;
     this.events.onSelect?.(ids.slice());
+  }
+
+  /**
+   * Typing starts or stops in a drawing (D5a): its field is laid out again, a blank line kept as
+   * typed while it's typed in.
+   */
+  private setTyping(id: string | null): void {
+    if (id === this.typing) return;
+    this.typing = id;
+    this.drawnCache.clear();
+    this.shapeCache.clear();
+  }
+
+  /**
+   * Its text can be typed on the chart now (D5a): a tool that types, selected alone, free to
+   * change (not locked, nor every drawing), with no tool chosen and not the eraser.
+   */
+  private typeable(drawing: Drawing): boolean {
+    const { settings } = this;
+    return (
+      TOOL_OPTIONS[drawing.tool].typing &&
+      this.selected.length === 1 &&
+      this.selected[0] === drawing.id &&
+      !drawing.locked &&
+      !settings.lockAll &&
+      !settings.hideAll &&
+      settings.tool === null &&
+      settings.cursor !== 'eraser'
+    );
+  }
+
+  /** The pointer is on the text a click types in, of this drawing, on the pane it's over (D5a). */
+  private onTypingField(id: string, input: PointerInput): boolean {
+    const shape = this.shapes(input.pane).find((item) => item.drawing.id === id);
+    if (!shape || !this.typeable(shape.drawing)) return false;
+    const field = shape.field ?? this.addTextField(shape);
+    return field !== null && onField(field, { x: input.x, y: input.y });
+  }
+
+  /** On a drawing's text (D5a): a Text's box, a shape's text, or a selected shape's "+ Add text". */
+  private onTextOf(shape: PlacedShape, at: Pt): boolean {
+    const field = shape.field ?? this.addTextField(shape);
+    return field !== null && onField(field, at);
+  }
+
+  /** The chart's font family, the drawings' text's. */
+  private family(): string {
+    return this.host.fontFamily ?? 'sans-serif';
+  }
+
+  /**
+   * A rectangle's, circle's or ellipse's field for a text (D5a): its own, or a placeholder's,
+   * laid out as its text would be. Null for a blank text, or for a shape that has no such text.
+   */
+  private shapeField(shape: PlacedShape, value: string, placeholder: boolean): TextField | null {
+    const { drawing, frame } = shape;
+    const place = TOOL_OPTIONS[drawing.tool].textPlace;
+    if (!frame || (place !== 'box' && place !== 'centre')) return null;
+    const field = shapeTextField(
+      frame,
+      drawing.style.text,
+      place,
+      this.family(),
+      this.measure,
+      value,
+      this.typing === drawing.id,
+    );
+    return field && placeholder ? { ...field, placeholder: true } : field;
   }
 
   /** True when the hovered drawing or handle changed. */
@@ -1090,6 +1338,7 @@ export class DrawingEngine {
       bodies: [],
       handles: [],
       frame: null,
+      field: null,
       label: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
@@ -1104,6 +1353,7 @@ export class DrawingEngine {
     };
     // The Arrow is the trend line in all but its menu (D4c): drawn as the line tools are, below.
     const { tool } = drawing;
+    if (tool === 'text') return own ? this.textShape(shape) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -1238,6 +1488,9 @@ export class DrawingEngine {
     const points = shape.points as Pt[];
     const { drawing } = shape;
     this.takeParts(shape, shapeParts(tool, points, drawing.style, shape.size, drawing.closed));
+    // A rectangle's, circle's and ellipse's text, laid out here for the painting, the pointer and
+    // the field typed in alike (D5a).
+    shape.field = this.shapeField(shape, drawing.style.text.value, false);
     if (hasAnyPoints(tool)) shape.axisLabels = false;
     if (isBrushTool(tool) && drawing.id === PREVIEW_ID) shape.handles = [];
     if (tool === 'rotated-rectangle') {
@@ -1252,6 +1505,38 @@ export class DrawingEngine {
         }
         shape.axis = axis;
       }
+    }
+    return shape;
+  }
+
+  /**
+   * The Text (D5a): its box's top left at its point, or where it's anchored on its pane (its
+   * shares of the pane's width and height); with Text wrap, a rounded square on its box's right
+   * edge, halfway down, that sets the wrap width (TradingView's image of a selected Text, 2025).
+   * It marks its point on the axes while selected, as every drawing does, unless it's anchored.
+   */
+  private textShape(shape: PlacedShape): PlacedShape | null {
+    const { drawing, size } = shape;
+    const { anchored } = drawing;
+    const at = anchored
+      ? { x: anchored.x * size.width, y: anchored.y * size.height }
+      : shape.points[0];
+    if (!at) return null;
+    const exact = this.typing === drawing.id;
+    let kept = this.boxes.get(drawing);
+    if (!kept || kept.exact !== exact) {
+      const origin = { x: 0, y: 0 };
+      const field = textBoxField(origin, drawing.style.text, this.family(), this.measure, exact);
+      kept = { exact, field };
+      this.boxes.set(drawing, kept);
+    }
+    const field = moveField(kept.field, at.x, at.y);
+    shape.field = field;
+    shape.points = [at];
+    if (anchored) shape.axis = [];
+    const { box } = field;
+    if (box && drawing.style.text.wrap) {
+      shape.handles = [{ x: box.right, y: (box.top + box.bottom) / 2, point: 1, square: true }];
     }
     return shape;
   }
@@ -1553,8 +1838,18 @@ export class DrawingEngine {
       const made = this.newOf(this.newId(), placing.tool, points, placing.key);
       // A polyline closed on its first point, with three corners or more (D4b).
       const drawing = placing.closed && points.length >= 3 ? { ...made, closed: true } : made;
-      this.edit([...this.drawings, drawing]);
-      this.setSelection([drawing.id]);
+      if (drawing.tool === 'text') {
+        // A new Text is typed in at once ("Add text" and a caret: TradingView's GIF of placing
+        // one, November 2024), and kept only once it has some text (the Charting Library's
+        // v29.3.0: an empty text box isn't saved): the app adds it as it's typed (D5a).
+        this.drawings = [...this.drawings, drawing];
+        this.setSelection([drawing.id]);
+        this.setTyping(drawing.id);
+        this.events.onType?.(drawing.id, drawing);
+      } else {
+        this.edit([...this.drawings, drawing]);
+        this.setSelection([drawing.id]);
+      }
     }
     // A Brush or Highlighter stays chosen after each stroke, until a right-click or the cursor
     // ("To exit the drawing mode, right-click in an empty area of the chart or select
@@ -1755,6 +2050,15 @@ export class DrawingEngine {
       const priceOnly = base.tool === 'horizontal-line';
       const timeOnly = base.tool === 'vertical-line';
       if (input.pane !== drag.pane) return;
+      // The Text's handle sets its wrap width, by as far as the pointer has gone across (D5a).
+      if (base.tool === 'text') {
+        const { text } = base.style;
+        const width = text.wrapWidth + input.x - drag.start.x;
+        const wrapWidth = Math.round(Math.min(MAX_WRAP_WIDTH, Math.max(MIN_WRAP_WIDTH, width)));
+        drag.current = [{ ...base, style: { ...base.style, text: { ...text, wrapWidth } } }];
+        this.update();
+        return;
+      }
       const channel = this.dragChannel(base, drag.handle, input);
       if (channel === null) return;
       if (channel) {
@@ -1783,20 +2087,25 @@ export class DrawingEngine {
       const logical = this.host.xToLogical(input.x);
       if (logical === null || drag.startLogical === null) return;
       let bars = Math.round(logical - drag.startLogical);
-      // Up and down by the pointer's own pixels, so a log scale moves them as the eye expects.
+      // Up and down by the pointer's own pixels, so a log scale moves them as the eye expects;
+      // an anchored drawing across by them too (D5a).
       let dy = input.y - drag.start.y;
+      let dx = input.x - drag.start.x;
       // Shift holds the move to the way the pointer went further: across or up and down
       // (Charting Library shortcuts: "Move a drawing horizontally or vertically | Drag + Shift").
       if (input.shift) {
-        if (Math.abs(input.x - drag.start.x) >= Math.abs(dy)) dy = 0;
-        else bars = 0;
+        if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
+        else {
+          bars = 0;
+          dx = 0;
+        }
       }
       const next: Drawing[] = [];
       for (const base of drag.originals) {
         // The one pressed from another pane than its own (a vertical line crossing it) moves
         // only in time; the others selected with it by the same pixels on their own panes.
         const own = base.id !== drag.id || this.host.paneIndex(base.pane) === drag.pane;
-        const moved = this.movedBy(base, bars, own ? dy : 0);
+        const moved = this.movedBy(base, bars, own ? dy : 0, dx);
         if (!moved) return;
         const id = drag.cloneIds?.get(base.id) ?? base.id;
         next.push(id === moved.id ? moved : { ...moved, id });
@@ -1808,10 +2117,21 @@ export class DrawingEngine {
 
   /**
    * A drawing moved by whole bars and by `dy` px of its own pane, as far as its tool moves: a
-   * horizontal line only in price, a vertical line only in time. Itself when it doesn't move;
-   * null when a price can't be placed now.
+   * horizontal line only in price, a vertical line only in time; an anchored one by `dx` and `dy`
+   * px, kept on its pane (D5a). Itself when it doesn't move; null when a price can't be placed
+   * now.
    */
-  private movedBy(base: Drawing, bars: number, dy: number): Drawing | null {
+  private movedBy(base: Drawing, bars: number, dy: number, dx = 0): Drawing | null {
+    const { anchored } = base;
+    if (anchored) {
+      if (dx === 0 && dy === 0) return base;
+      const pane = this.host.paneIndex(base.pane);
+      const size = pane === null ? null : this.host.paneSize(pane);
+      if (!size || size.width <= 0 || size.height <= 0) return null;
+      const x = share(anchored.x + dx / size.width);
+      const y = share(anchored.y + dy / size.height);
+      return { ...base, anchored: { x, y } };
+    }
     const across = base.tool === 'horizontal-line' ? 0 : bars;
     const pane = this.host.paneIndex(base.pane);
     const down = base.tool === 'vertical-line' || pane === null ? 0 : dy;
@@ -1914,19 +2234,30 @@ export class DrawingEngine {
   }
 
   /**
-   * The cursor: a crosshair while drawing, a pointer over a drawing, and otherwise the cursor
-   * mode's (provisional, §11).
+   * The cursor: a crosshair while drawing, a pointer over a drawing, an I-beam over the text a
+   * click types in (D5a), and otherwise the cursor mode's (provisional, §11).
    */
   private updateCursor(): void {
     const { tool, cursor } = this.settings;
     let next: string | null;
     if (tool || this.placing) next = 'crosshair';
-    else if (this.drag || this.hover) next = cursor === 'eraser' ? 'eraser' : 'pointer';
-    else next = cursor === 'cross' ? 'crosshair' : cursor === 'arrow' ? 'default' : cursor;
+    else if (this.drag || this.hover) {
+      next = cursor === 'eraser' ? 'eraser' : !this.drag && this.hoverText ? 'text' : 'pointer';
+    } else next = cursor === 'cross' ? 'crosshair' : cursor === 'arrow' ? 'default' : cursor;
     if (next === this.cursor) return;
     this.cursor = next;
     this.host.setCursor(next);
   }
+}
+
+/** A share of a pane, kept on it: 0 to 1. */
+function share(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Two boxes that overlap or touch. */
+function rectsMeet(a: Rect, b: Rect): boolean {
+  return a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
 }
 
 /** Two points in one place: the same time and price. */

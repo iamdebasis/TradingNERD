@@ -34,8 +34,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     polyline's `closed`; a curve's and a double curve's bend points on the curve, an older
  *     file's converted once.
  * 22: the Arrows (D4c): the Arrow marker, the Arrow, the Arrow mark up and the Arrow mark down.
+ * 23: the Text (D5a): its box round its text (a background, a border, Text wrap and its width,
+ *     in every drawing's text) and an anchored drawing's place on its pane.
  */
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

@@ -13,6 +13,7 @@ import { along, type Pt, type Rect } from './geometry';
 import {
   cutSegment,
   drawArrowHead,
+  drawField,
   drawHandle,
   drawLabel,
   drawStatsBox,
@@ -20,7 +21,9 @@ import {
   drawTimeLabel,
   drawTrendAngle,
   fillArea,
+  fillBox,
   fontOf,
+  frameBox,
   layoutBlock,
   layoutText,
   MARK_TEXT_GAP,
@@ -34,6 +37,7 @@ import {
   withAlpha,
 } from './paint';
 import { statsRows } from './stats';
+import { borderWidth, PLACEHOLDER_ALPHA, type TextField } from './textBox';
 
 /** What a pane's drawing layer needs of the chart around it. */
 export interface DrawingLayerHost {
@@ -278,7 +282,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     for (const shape of shapes) {
       if (!engine.showsHandles(shape.drawing)) continue;
       const selected = engine.isSelected(shape.drawing.id);
-      for (const handle of shape.handles) {
+      for (const handle of engine.handlesOf(shape)) {
         drawHandle(ctx, handle, {
           square: handle.square,
           fill: this.host.background,
@@ -339,6 +343,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const { drawing, segment } = shape;
     const { style } = drawing;
     const options = TOOL_OPTIONS[drawing.tool];
+    const { engine } = this.host;
+    // A rectangle's, circle's or ellipse's text laid out by the engine, or the "+ Add text" of
+    // one selected alone with none, while the pointer is on it; a Text's box and lines (D5a).
+    const field = shape.field ?? engine.addTextShown(shape);
+    if (drawing.tool === 'text') {
+      if (field) this.drawTextBox(ctx, shape, field);
+      return;
+    }
     // A channel's or pitchfork's bands under its lines, its levels under its main lines; a
     // shape's background under its outline (D4a).
     for (const fill of shape.fills) fillArea(ctx, fill.points, fill.color, fill.opacity);
@@ -350,10 +362,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         strokePath(ctx, body.points, true, edge);
       }
     }
-    const text = options.text ? this.textLayout(ctx, shape) : null;
+    const text = !field && options.text ? this.textLayout(ctx, shape) : null;
     // Text sitting on a line leaves room in it: a rectangle's middle line (the capture's clip),
     // else the drawing's own line.
-    const gap = text?.gap ?? null;
+    const gap = field?.gap ?? text?.gap ?? null;
     const looks =
       gap && options.middleLine
         ? shape.looks.flatMap((look) =>
@@ -396,11 +408,36 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       ctx.restore();
     }
     if (text) drawText(ctx, text);
+    // While it's typed in, the app's field over the chart shows its text.
+    if (field && engine.typingId() !== drawing.id) {
+      drawField(ctx, field, field.placeholder ? PLACEHOLDER_ALPHA : 1);
+    }
     if (shape.label) {
       const { at, text: value, color, size } = shape.label;
       drawLabel(ctx, at, value, color, fontOf(size, this.host.fontFamily));
     }
     if (options.stats && segment) this.drawStats(ctx, shape, segment);
+  }
+
+  /**
+   * The Text (D5a): its background, its border round its box's outside, its lines (but while
+   * they're typed in, which the app's field shows), and while it's selected a frame round it all
+   * in the selection's blue, as wide as the border, right outside it (TradingView's image of a
+   * selected Text, 2025: both 1.6 px at its size 20; provisional §11).
+   */
+  private drawTextBox(ctx: CanvasRenderingContext2D, shape: PlacedShape, field: TextField): void {
+    const { drawing } = shape;
+    const { engine } = this.host;
+    const { text } = drawing.style;
+    const { box } = field;
+    if (!box) return;
+    if (text.background.on) fillBox(ctx, box, text.background.color);
+    const width = borderWidth(text.size);
+    const outer = text.border.on ? frameBox(ctx, box, width, text.border.color) : box;
+    if (engine.typingId() !== drawing.id) {
+      drawField(ctx, field, field.placeholder ? PLACEHOLDER_ALPHA : 1);
+    }
+    if (engine.isSelected(drawing.id)) frameBox(ctx, outer, width, SELECTION_BLUE);
   }
 
   /** Where the drawing's text goes, by tool (the capture's layouts; provisional, §11). */
@@ -431,27 +468,18 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (frame) {
       // A channel's text (TradingView's blog, 21 August 2023: Top, Inside or Bottom; left,
       // centre or right): over its upper line, between its lines, or under its lower one. Its
-      // lines stay whole (provisional, §11).
+      // lines stay whole (provisional, §11). A rectangle's, circle's and ellipse's text is the
+      // engine's to lay out, as a field the app's typing lines up with (D5a).
       const { upper, lower } = frame;
       const inside: [Pt, Pt] = [along(upper[0], lower[0], 0.5), along(upper[1], lower[1], 0.5)];
-      // A circle's and an ellipse's text sits in their middle, whatever was set (D4a).
-      const alignV = place === 'centre' ? 'middle' : text.alignV;
-      const alignH = place === 'centre' ? 'center' : text.alignH;
       const [line, side]: [[Pt, Pt], TextSide] =
-        alignV === 'top'
+        text.alignV === 'top'
           ? [upper, 'above']
-          : alignV === 'middle'
+          : text.alignV === 'middle'
             ? [inside, 'on']
             : [lower, 'below'];
-      // A rectangle's text inside it wraps to its width, as the capture does (provisional, §11).
-      const inset = text.size / 3;
-      const wrap =
-        place === 'box' && side === 'on'
-          ? Math.max(0, Math.hypot(line[1].x - line[0].x, line[1].y - line[0].y) - 2 * inset)
-          : null;
-      const layout = layoutText(ctx, line[0], line[1], text, family, alignH, side, inset, wrap);
-      // A channel's lines stay whole; a rectangle's middle line makes room for its text.
-      return layout ? { ...layout, gap: place === 'box' ? layout.gap : null } : null;
+      const layout = layoutText(ctx, line[0], line[1], text, family, text.alignH, side);
+      return layout ? { ...layout, gap: null } : null;
     }
     switch (drawing.tool) {
       case 'horizontal-line':

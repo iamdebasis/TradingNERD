@@ -26,7 +26,7 @@ export interface Shared<T> {
   mixed: boolean;
 }
 
-function shared<T>(values: readonly T[]): Shared<T> | null {
+export function shared<T>(values: readonly T[]): Shared<T> | null {
   const [first] = values;
   if (first === undefined) return null;
   return { value: first, mixed: values.some((value) => value !== first) };
@@ -34,9 +34,10 @@ function shared<T>(values: readonly T[]): Shared<T> | null {
 
 /**
  * A drawing has a line to style unless it's only text (later milestones): every line tool, and
- * every geometric shape, its outline (TradingView's floating toolbar for a rectangle and an
- * ellipse, its GIFs of November 2024, and for an arc, the user's screenshot of 30 November 2026:
- * color, thickness and style for each; D4b).
+ * every geometric shape, its outline (TradingView's floating toolbar for a rectangle, a circle
+ * and an ellipse, its GIFs of November 2024: the line's color and thickness; the thickness in px
+ * on every shape, the arc's too, the user's word of 30 November 2026; D4b). Which have a Line
+ * style on the toolbar: TOOL_OPTIONS' toolbarLineStyle.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -130,6 +131,29 @@ export function withTextColor(drawings: readonly Drawing[], color: string): Draw
       ? { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, color } } }
       : drawing,
   );
+}
+
+/** A drawing with its text in this size, if it has text (a Text's floating toolbar, D5a). */
+export function sizedText(drawing: Drawing, size: number): Drawing {
+  return hasText(drawing.tool) && drawing.style.text.size !== size
+    ? { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, size } } }
+    : drawing;
+}
+
+/**
+ * A drawing anchored to its place on its pane, or back on the chart's bars and prices, where it
+ * shows now (the floating toolbar's anchor and the menu's Anchor, D5a): only a tool that can be,
+ * and only when the chart can place it now; else as it was.
+ */
+export function anchoredAs(
+  drawing: Drawing,
+  on: boolean,
+  chart: Pick<ChartController, 'drawingAnchored'> | null,
+): Drawing {
+  if (!chart || !TOOL_OPTIONS[drawing.tool].anchor || (drawing.anchored !== null) === on) {
+    return drawing;
+  }
+  return chart.drawingAnchored(drawing, on) ?? drawing;
 }
 
 /**

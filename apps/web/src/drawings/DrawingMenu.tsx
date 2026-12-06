@@ -11,6 +11,7 @@ import {
   PITCHFORK_TOOLS,
   type Resolution,
   sameParent,
+  TOOL_OPTIONS,
   VISUAL_ORDER_MOVES,
   VISUAL_ORDER_NAMES,
 } from '@tradingnerd/core';
@@ -30,6 +31,7 @@ import {
   TrashIcon,
 } from './icons';
 import { objectTreeStore } from './objectTreeStore';
+import { anchoredAs } from './severalStyle';
 import { templateEntries } from './TemplateMenu';
 import { type TemplatesState, useTemplates } from './templateStore';
 
@@ -46,7 +48,8 @@ export const removeShortcut = () => (isMac() ? '⌫' : 'Del');
  * Visual order › while they're all in the same group or in none (TradingView's menus leave it out
  * otherwise: its GIFs of December 2021 and November 2024), its moves that can't change anything
  * greyed out. Each acts on every drawing given; Remove leaves the locked ones, as the Delete key
- * does.
+ * does. The chart's menu of Texts has Anchor, checked while they're anchored, in its own section
+ * before Lock (TradingView's image of a table's menu, 2025: "Anchor" ✓; D5a).
  */
 export function drawingEntries({
   chosen,
@@ -54,6 +57,7 @@ export function drawingEntries({
   prefs,
   templates,
   resolution,
+  chart,
   onSelect,
   onSettings,
   onObjectTree,
@@ -68,6 +72,8 @@ export function drawingEntries({
   templates: TemplatesState;
   /** The chart's interval, which Visibility on intervals' quick choices start from. */
   resolution: Resolution | null;
+  /** The chart's menu: Anchor places the drawings anchored, or back on the bars and prices. */
+  chart?: Pick<ChartController, 'drawingAnchored'> | null | undefined;
   /** Selects drawings just added (Clone). */
   onSelect(ids: readonly string[]): void;
   onSettings(): void;
@@ -146,6 +152,19 @@ export function drawingEntries({
           })),
         ]
       : [];
+  const allAnchored = chosen.every((drawing) => drawing.anchored !== null);
+  const anchor: PopupMenuEntry[] =
+    chart && !groups && oneTool && TOOL_OPTIONS[tool].anchor
+      ? [
+          'separator',
+          {
+            label: 'Anchor',
+            icon: allAnchored ? <MenuCheckIcon /> : undefined,
+            onSelect: () =>
+              drawingStore.updateMany(ids, (drawing) => anchoredAs(drawing, !allAnchored, chart)),
+          },
+        ]
+      : [];
   return [
     ...(oneDrawing || !onObjectTree
       ? [...template, ...visualOrder, intervals, ...objectTree]
@@ -167,6 +186,7 @@ export function drawingEntries({
       ? [{ label: 'Rename', icon: <RenameIcon />, onSelect: onRename }]
       : []),
     ...kinds,
+    ...anchor,
     'separator',
     {
       label: allLocked ? 'Unlock' : 'Lock',
@@ -279,6 +299,7 @@ export function DrawingMenu({
     prefs,
     templates,
     resolution,
+    chart,
     onSelect: (copies) => selectAdded(chart, copies),
     onSettings,
     onObjectTree: () => objectTreeStore.show(),

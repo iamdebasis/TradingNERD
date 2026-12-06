@@ -1,5 +1,6 @@
-import type { CursorMode, MagnetMode } from '@tradingnerd/chart';
+import { type CursorMode, isBlank, type MagnetMode } from '@tradingnerd/chart';
 import {
+  type AnnotationTool,
   applyDrawingStyle,
   createGroup,
   DRAWING_TOOLS,
@@ -14,6 +15,7 @@ import {
   groupMembers,
   type IntervalPreset,
   intervalVisibility,
+  isAnnotationTool,
   isDrawingTool,
   isGeometricTool,
   itemLevels,
@@ -49,8 +51,8 @@ import { type ToolStyles, toolStyles } from './toolStyles';
  * the gateway when the symbol changes and saved there after each edit; their undo and redo; the
  * selection the chart reports; edits to several at once (visual order, intervals visibility,
  * lock, clone, copy and paste: D3a); templates applied, each tool's last style and the favorite
- * tools (D3b); groups of drawings and the groups picked in the Object tree (D3c2); and the left
- * toolbar's tool and modes, which this browser keeps. A load or save
+ * tools (D3b); groups of drawings and the groups picked in the Object tree (D3c2); the text typed
+ * on the chart (D5a); and the left toolbar's tool and modes, which this browser keeps. A load or save
  * that fails is tried again every DRAWINGS_RETRY_MS, the chart saying so
  * meanwhile, and a symbol's list not yet saved is what the chart shows when it comes back to it.
  */
@@ -109,6 +111,8 @@ export interface ToolbarPrefs {
   lineTool: DrawingTool;
   /** The geometric shapes group's button: its last choice, a brush too (D4a, D4b). */
   shapeTool: GeometricTool;
+  /** The Annotation group's button: its last choice (D5a: the Text, the one there yet). */
+  annotationTool: AnnotationTool;
   /** The drawings toolbar shows (TradingView's Drawings toolbar switch; shown at first). */
   toolbarShown: boolean;
   /**
@@ -133,6 +137,7 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   hideOn: false,
   lineTool: 'trend-line',
   shapeTool: 'rectangle',
+  annotationTool: 'text',
   toolbarShown: true,
   favorites: Object.freeze([]),
   removeLocked: false,
@@ -161,6 +166,9 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
     shapeTool: isGeometricTool(raw.shapeTool) ? raw.shapeTool : DEFAULT_TOOLBAR.shapeTool,
+    annotationTool: isAnnotationTool(raw.annotationTool)
+      ? raw.annotationTool
+      : DEFAULT_TOOLBAR.annotationTool,
     toolbarShown: bool('toolbarShown'),
     favorites: favoritesOf(raw.favorites),
     removeLocked: bool('removeLocked'),
@@ -205,8 +213,23 @@ export interface DrawingsState {
    * drawings the chart can show are the selection. Gone once the selection changes otherwise.
    */
   picked: readonly string[];
+  /**
+   * The drawing whose text is typed on the chart now, or null (D5a): the app's field over the
+   * chart holds its text, which shows as it's typed and is kept when typing ends.
+   */
+  typing: string | null;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+/**
+ * Typing on the chart (D5a): its drawing, whether it's a Text just placed, and the drawings as
+ * they were before, its one undo step's (the floating toolbar's changes meanwhile fold into it).
+ */
+interface TypingSession {
+  id: string;
+  added: boolean;
+  before: readonly Drawing[];
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -255,6 +278,8 @@ export class DrawingStore {
   private pickedFor: ReadonlySet<string> | null = null;
   /** The groups a drawing made with the tool now chosen joins (D3c2). */
   private joining: DrawingGroup[] = [];
+  /** The text typed on the chart now (D5a). */
+  private session: TypingSession | null = null;
 
   constructor(
     api: StoreApi = drawingsApi,
@@ -276,6 +301,7 @@ export class DrawingStore {
       prefs: sanitizeToolbar(readJson(DRAWING_TOOLBAR_KEY)),
       selection: [],
       picked: [],
+      typing: null,
       canUndo: false,
       canRedo: false,
     };
@@ -292,6 +318,8 @@ export class DrawingStore {
   setSymbol(symbol: string): void {
     const key = drawingsKey(symbol);
     if (key === this.value.symbol) return;
+    // What's typed is kept on its own symbol's drawings.
+    this.endTyping();
     this.loading?.abort();
     this.past = [];
     this.future = [];
@@ -331,9 +359,11 @@ export class DrawingStore {
       this.early = null;
       const known = new Set(kept.map((d) => d.id));
       const drawings = placeNewDrawings(kept, [...kept, ...early.filter((d) => !known.has(d.id))]);
-      // Undo steps taken before the drawings came would undo them too: they start afresh.
+      // Undo steps taken before the drawings came would undo them too: they start afresh. Text
+      // typed meanwhile is one step on the drawings as they came (D5a).
       this.past = [];
       this.future = [];
+      if (this.session) this.session = { ...this.session, before: untyped(this.session, drawings) };
       this.commit({
         ...this.value,
         drawings,
@@ -663,6 +693,65 @@ export class DrawingStore {
   }
 
   /**
+   * Typing starts in a drawing's text on the chart (D5a): a Text just placed (`added`), which
+   * joins the group its tool was chosen in as any drawing made with a tool does and brings the
+   * drawings back while they're hidden; or a drawing here already. What's typed shows at once and
+   * is kept when typing ends (endTyping), as one undo step.
+   */
+  beginTyping(id: string, added: Drawing | null): void {
+    this.endTyping();
+    const before = this.value.drawings;
+    let drawings = before;
+    if (added) {
+      const join = this.joining;
+      const joined =
+        join.length === 0 || added.groups.length > 0 ? added : { ...added, groups: join };
+      drawings = placeNewDrawings(before, [...before, joined]);
+    } else if (!before.some((drawing) => drawing.id === id)) return;
+    this.session = { id, added: added !== null, before };
+    this.show(drawings, id);
+    if (added) this.showDrawings();
+  }
+
+  /** The text typed on the chart so far (D5a): shown at once, kept when typing ends. */
+  typed(id: string, value: string): void {
+    if (this.session?.id !== id) return;
+    let changed = false;
+    const drawings = this.value.drawings.map((drawing) => {
+      if (drawing.id !== id || drawing.style.text.value === value) return drawing;
+      changed = true;
+      return { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, value } } };
+    });
+    if (changed) this.show(drawings, id);
+  }
+
+  /**
+   * Typing on the chart ends (D5a): what was typed is kept, one undo step with whatever the
+   * floating toolbar changed meanwhile, and saved. A Text left with no text stays while it's
+   * selected, saved as none (see `kept`), so a new one that's never typed in is no step at all.
+   */
+  endTyping(): void {
+    const session = this.session;
+    if (!session) return;
+    this.session = null;
+    const { before } = session;
+    const changed = !sameDrawings(kept(this.value.drawings), kept(before));
+    if (changed) this.pushHistory(before);
+    this.commit({ ...this.value, typing: null, ...this.undoFlags() });
+    if (changed) this.settle();
+    this.dropBlanks();
+  }
+
+  /**
+   * The drawings as they're typed in (D5a): shown, neither saved nor an undo step yet; before the
+   * symbol's drawings have come, kept for when they do, as an edit is.
+   */
+  private show(drawings: readonly Drawing[], typing: string): void {
+    this.commit({ ...this.value, drawings, typing });
+    if (this.value.status !== 'ready') this.early = drawings.slice();
+  }
+
+  /**
    * A drawing as its settings dialog has it now: shown at once, neither saved nor an undo step
    * until the dialog's Ok (finishPreview).
    */
@@ -685,25 +774,31 @@ export class DrawingStore {
     }
     if (before === this.value.drawings) return;
     this.styles?.remember(before, this.value.drawings);
+    // Only Texts with no text changed: no step, nothing to save (see `apply`; D5a).
+    if (sameDrawings(kept(before), kept(this.value.drawings))) return;
     this.pushHistory(before);
     this.commit({ ...this.value, ...this.undoFlags() });
     this.queueSave();
   }
 
   undo(): void {
+    this.endTyping();
     const previous = this.past.pop();
     if (!previous) return;
     this.future.push(this.value.drawings);
     this.commit({ ...this.value, drawings: previous, ...this.undoFlags() });
     this.queueSave();
+    this.dropBlanks();
   }
 
   redo(): void {
+    this.endTyping();
     const next = this.future.pop();
     if (!next) return;
     this.past.push(this.value.drawings);
     this.commit({ ...this.value, drawings: next, ...this.undoFlags() });
     this.queueSave();
+    this.dropBlanks();
   }
 
   /**
@@ -722,6 +817,25 @@ export class DrawingStore {
     if (!same || picked !== this.value.picked) {
       this.commit({ ...this.value, selection: ids.slice(), picked });
     }
+    this.dropBlanks();
+  }
+
+  /**
+   * A Text with no text is kept only while it's selected or typed in (D5a): once it's neither,
+   * it goes, with no undo step and nothing to save (none was ever saved: `kept`). A new Text
+   * clicked away from untyped leaves nothing, as TradingView's saves no empty text box (the
+   * Charting Library's v29.3.0), while its floating toolbar, menu and settings still work on it.
+   */
+  private dropBlanks(): void {
+    const { drawings, selection, typing } = this.value;
+    const going = drawings.filter(
+      (drawing) => isBlankText(drawing) && drawing.id !== typing && !selection.includes(drawing.id),
+    );
+    if (going.length === 0) return;
+    const gone = new Set(going.map((drawing) => drawing.id));
+    const left = drawings.filter((drawing) => !gone.has(drawing.id));
+    this.commit({ ...this.value, drawings: left });
+    if (this.value.status !== 'ready' && this.early) this.early = left.slice();
   }
 
   /**
@@ -731,13 +845,15 @@ export class DrawingStore {
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
     // A trend line tool becomes its group's button, a shape or brush the geometric shapes' (D4a,
-    // D4b).
+    // D4b), the Text the Annotation group's (D5a).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
         : isGeometricTool(tool) && tool !== current.shapeTool
           ? { ...current, shapeTool: tool }
-          : current;
+          : isAnnotationTool(tool) && tool !== current.annotationTool
+            ? { ...current, annotationTool: tool }
+            : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
     if (tool === null) this.joining = [];
     else if (this.value.tool === null) {
@@ -873,19 +989,33 @@ export class DrawingStore {
   }
 
   private apply(drawings: readonly Drawing[], history: boolean): void {
-    if (history) this.pushHistory(this.value.drawings);
+    // A change to Texts with no text alone (moved, recolored, removed) is no undo step and
+    // nothing to save, as they're never saved (D5a).
+    const unsaved = sameDrawings(kept(drawings), kept(this.value.drawings));
+    if (history && !unsaved) this.pushHistory(this.value.drawings);
     this.commit({ ...this.value, drawings, ...this.undoFlags() });
+    if (!unsaved) this.settle();
+  }
+
+  /** The drawings as they are now are kept: saved, or before the symbol's have loaded, held. */
+  private settle(): void {
     if (this.value.status === 'ready') {
       this.queueSave();
       return;
     }
     // Not loaded yet (or the load failed): kept until the stored drawings are in, then saved
     // with them; a failed load is tried again.
-    this.early = drawings.slice();
+    this.early = this.value.drawings.slice();
     if (this.value.status === 'failed') void this.load();
   }
 
   private pushHistory(drawings: readonly Drawing[]): void {
+    // While text is typed on the chart, the floating toolbar's changes are part of its one step,
+    // which typing's end takes (D5a).
+    if (this.session) {
+      this.future = [];
+      return;
+    }
     this.past.push(drawings);
     if (this.past.length > UNDO_LIMIT) this.past.shift();
     this.future = [];
@@ -898,7 +1028,7 @@ export class DrawingStore {
   private queueSave(): void {
     const { symbol, drawings, status } = this.value;
     if (!symbol || status !== 'ready') return;
-    this.pending.set(symbol, drawings);
+    this.pending.set(symbol, kept(drawings));
     // The newest list takes the place of one whose save failed.
     this.unsaved.delete(symbol);
     this.drainSoon();
@@ -960,6 +1090,32 @@ export class DrawingStore {
     this.value = next;
     for (const listener of [...this.listeners]) listener();
   }
+}
+
+/**
+ * Drawings with what was typed on the chart taken back (D5a): a Text just placed left out, a
+ * drawing typed in as it was before.
+ */
+function untyped(session: TypingSession, drawings: readonly Drawing[]): readonly Drawing[] {
+  if (session.added) return drawings.filter((drawing) => drawing.id !== session.id);
+  const was = session.before.find((drawing) => drawing.id === session.id);
+  return was ? drawings.map((drawing) => (drawing.id === session.id ? was : drawing)) : drawings;
+}
+
+/** A Text with no text (nothing but spaces and line breaks), which is never saved (D5a). */
+const isBlankText = (drawing: Drawing) =>
+  drawing.tool === 'text' && isBlank(drawing.style.text.value);
+
+/** The drawings as saved: a Text with no text left out (D5a). */
+function kept(drawings: readonly Drawing[]): readonly Drawing[] {
+  return drawings.some(isBlankText)
+    ? drawings.filter((drawing) => !isBlankText(drawing))
+    : drawings;
+}
+
+/** The same drawings, each the very same object, in the same order. */
+function sameDrawings(a: readonly Drawing[], b: readonly Drawing[]): boolean {
+  return a.length === b.length && a.every((drawing, i) => drawing === b[i]);
 }
 
 /** The ids of the indicators on the chart: a drawing on a pane belongs to one of them. */

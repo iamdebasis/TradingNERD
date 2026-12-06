@@ -6,6 +6,7 @@ import { marketApi, searchApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
 import { DrawingMenu, selectAdded } from '../drawings/DrawingMenu';
 import { DrawingSettingsDialog, SelectedDrawingsDialog } from '../drawings/DrawingSettingsDialog';
+import { DrawingTextEditor } from '../drawings/DrawingTextEditor';
 import { drawingKeyAction } from '../drawings/drawingKeys';
 import {
   DRAWINGS_RETRY_MS,
@@ -209,10 +210,16 @@ export function ChartPane({
         onEdit: (list) => drawingStore.edit(list),
         onSelect: (ids) => drawingStore.setSelection(ids),
         onToolDone: () => drawingStore.toolDone(),
-        onOpen: (id) => setDrawingSettings({ ids: [id], group: null }),
+        onOpen: (id) => {
+          // Its settings hold its text: typing on the chart ends first (D5a).
+          drawingStore.endTyping();
+          setDrawingSettings({ ids: [id], group: null });
+        },
         onMenu: (_id, x, y) => setDrawingMenu({ x, y }),
         // A new drawing starts in its tool's last style (D3b).
         styleOf: toolStyles.styleOf,
+        // Its text typed on the chart, in the field over it (D5a).
+        onType: (id, added) => drawingStore.beginTyping(id, added),
       },
     });
     values.chart = created;
@@ -226,6 +233,8 @@ export function ChartPane({
     return () => {
       stopSettings();
       cancelAnimationFrame(scriptsFrame);
+      // Typing on the chart ends with it, what's typed kept (D5a).
+      drawingStore.endTyping();
       values.chart = null;
       created.destroy();
       setChart(null);
@@ -511,6 +520,8 @@ export function ChartPane({
   const selectedIds = selected.map((drawing) => drawing.id);
   // Their settings: a group picked in the tree opens its own, every drawing in it (D3c2).
   const openSettings = () => {
+    // Its settings hold its text: typing on the chart ends first (D5a).
+    drawingStore.endTyping();
     const items = drawingStore.pickedItems();
     const one = items.length === 1 ? items[0] : undefined;
     if (!items.some((item) => item.kind === 'group')) {
@@ -539,6 +550,11 @@ export function ChartPane({
   return (
     <div className={styles.pane}>
       <div ref={container} className={styles.chart} />
+      {chart && drawings.typing !== null && (
+        // Keyed apart from the floating toolbar beside it, keyed by its drawings' ids: a ":" is in
+        // no drawing's id, so the two never share a key (React would then keep the field open).
+        <DrawingTextEditor key={`typing:${drawings.typing}`} chart={chart} id={drawings.typing} />
+      )}
       <Legend
         ref={legend}
         seriesHidden={settings.seriesHidden}
@@ -571,6 +587,8 @@ export function ChartPane({
         <FloatingToolbar
           key={selectedIds.join(' ')}
           drawings={selected}
+          typing={drawings.typing}
+          chart={chart}
           lockAll={prefs.lockAll}
           onSettings={openSettings}
           onMore={(at) => setDrawingMenu(at)}

@@ -580,11 +580,15 @@ test('puts a curve’s and a double curve’s handles on them, with no guide lin
   expect(selected.equals(unselected)).toBe(true);
 });
 
-test('gives every shape its line’s color, thickness and style on the floating toolbar (D4b)', async ({
+test('gives every shape its buttons on the floating toolbar in TradingView’s order (SPEC §11, item 290)', async ({
   page,
   market,
 }) => {
-  // Five of D4a's shapes had none (the user's screenshot of an arc's, 30 November 2026).
+  // Every shape's thickness in px (the user's word of 30 November 2026, D4b); in TradingView's
+  // order, a Line style only where its line has one: a rectangle's (its Help Center image of 7
+  // November 2025) and a rotated rectangle's (its Help Center), not a circle's, ellipse's,
+  // triangle's, arc's or brush's (their Help Center articles, its GIFs of November 2024, the
+  // Charting Library's properties); the curves' (the user's screenshots, 30 November 2026).
   const tools: DrawingTool[] = [
     'rectangle',
     'rotated-rectangle',
@@ -619,8 +623,24 @@ test('gives every shape its line’s color, thickness and style on the floating 
       }),
     ),
   );
-  const line = ['Line color', 'Line thickness', 'Line style'];
   const rest = ['Settings', 'Lock', 'Remove', 'More'];
+  const filled = ['Templates', 'Line color', 'Background color', 'Line thickness'];
+  const styled = ['Templates', 'Line color', 'Line thickness', 'Line style'];
+  const want: Record<string, string[]> = {
+    rectangle: [...filled, 'Line style'],
+    'rotated-rectangle': [...filled, 'Line style'],
+    // No T while there's no text (TradingView's GIFs of a circle and an ellipse just drawn).
+    circle: filled,
+    ellipse: filled,
+    triangle: filled,
+    arc: filled,
+    curve: styled,
+    'double-curve': styled,
+    path: styled,
+    polyline: [...filled, 'Line style'],
+    brush: ['Templates', 'Line color', 'Line thickness'],
+    highlighter: ['Templates', 'Line color'],
+  };
   for (const tool of tools) {
     await page.evaluate(
       (id) => (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings([id]),
@@ -628,27 +648,100 @@ test('gives every shape its line’s color, thickness and style on the floating 
     );
     const bar = page.getByRole('toolbar', { name: 'Drawing toolbar' });
     await expect(bar).toBeVisible();
-    // A filled shape's background has a button of its own; a curve's, a path's and a brush's
-    // don't; a highlighter's line is its color alone.
-    const filled = !['curve', 'double-curve', 'path', 'brush', 'highlighter'].includes(tool);
-    const want = [
-      'Templates',
-      ...(tool === 'highlighter' ? ['Line color'] : line),
-      ...(filled ? ['Background color'] : []),
-      ...rest,
-    ];
     await expect
       .poll(() =>
         bar
           .getByRole('button')
           .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label'))),
       )
-      .toEqual(want);
+      .toEqual([...(want[tool] ?? []), ...rest]);
     // Its thickness in pixels.
     if (tool !== 'highlighter') {
       await expect(bar.getByRole('button', { name: 'Line thickness' })).toHaveText('2px');
     }
   }
+});
+
+test('lays the floating toolbar out as TradingView’s: 38 px apart, no separators, “— 2px” (SPEC §7.8)', async ({
+  page,
+  market,
+}) => {
+  await withDrawings(page, market, async (at) => [
+    await stored(page, 'box', 'rectangle', [
+      [at.bar(0.3), at.price(0.7)],
+      [at.bar(0.5), at.price(0.5)],
+    ]),
+  ]);
+  await page.evaluate(() =>
+    (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings(['box']),
+  );
+  const bar = page.getByRole('toolbar', { name: 'Drawing toolbar' });
+  await expect(bar).toBeVisible();
+  // TradingView's, measured at 2× (its GIFs of November 2024, the user's screenshots of 30
+  // November 2026): 38 px tall; the first button 26 px in, after the grip; 34 px buttons, 4 px
+  // apart, with nothing between them.
+  const layout = await bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      height: box.height,
+      children: Array.from(element.children).map((child) => {
+        const rect = child.getBoundingClientRect();
+        return {
+          tag: child.tagName,
+          label: child.getAttribute('aria-label') ?? child.getAttribute('title'),
+          left: rect.left - box.left,
+          width: rect.width,
+        };
+      }),
+    };
+  });
+  expect(layout.height).toBe(38);
+  const [grip, ...buttons] = layout.children;
+  expect(grip?.label).toBe('Drag');
+  expect(buttons.map((button) => button.tag)).toEqual(buttons.map(() => 'BUTTON'));
+  expect(buttons[0]?.left).toBe(26);
+  for (let i = 1; i < buttons.length; i++) {
+    const before = buttons[i - 1];
+    const after = buttons[i];
+    if (!before || !after) throw new Error('A button is missing');
+    expect(after.left - before.left - before.width, `${before.label} to ${after.label}`).toBe(4);
+  }
+  for (const button of buttons) {
+    if (button.label !== 'Line thickness') expect(button.width, button.label ?? '').toBe(34);
+  }
+  // "— 2px": 8 px in, an 18 px line as thick as the rectangle's, 8 px on, "2px" in 14 px.
+  const thickness = bar.getByRole('button', { name: 'Line thickness' });
+  await expect(thickness).toHaveText('2px');
+  const glyph = () =>
+    thickness.evaluate((button) => {
+      const line = button.querySelector('span');
+      if (!line) throw new Error('No line on the thickness button');
+      const outer = button.getBoundingClientRect();
+      const inner = line.getBoundingClientRect();
+      return {
+        inset: inner.left - outer.left,
+        width: inner.width,
+        height: inner.height,
+        middle: inner.top + inner.height / 2 - (outer.top + outer.height / 2),
+        font: getComputedStyle(button).fontSize,
+        buttonWidth: outer.width,
+      };
+    });
+  const two = await glyph();
+  expect(two).toMatchObject({ inset: 8, width: 18, height: 2, middle: 0, font: '14px' });
+  // About 64 px wide, as TradingView's measures 64 to 66 (the text's width is the font's).
+  expect(two.buttonWidth).toBeGreaterThan(58);
+  expect(two.buttonWidth).toBeLessThan(72);
+  for (const width of [1, 3, 4]) {
+    await thickness.click();
+    await page
+      .getByRole('group', { name: 'Thickness' })
+      .getByRole('button', { name: `${width}px` })
+      .click();
+    await expect(thickness).toHaveText(`${width}px`);
+    expect((await glyph()).height, `${width}px`).toBe(width);
+  }
+  await expect.poll(() => market.drawings.get(SYMBOL)?.[0]?.style.width).toBe(4);
 });
 
 test('cuts a rectangle’s middle line round the text written on it', async ({ page, market }) => {

@@ -1,7 +1,8 @@
 import type { DrawingLineStyle, HAlign } from '@tradingnerd/core';
 import { luminance } from '../plugins/ValueLabelsPrimitive';
-import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt } from './geometry';
+import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt, type Rect } from './geometry';
 import type { StatsIcon, StatsRow } from './stats';
+import type { TextField } from './textBox';
 
 /**
  * How the drawing tools look on the canvas (docs/SPEC.md §7.8). The sizes and colors are a
@@ -476,6 +477,92 @@ export function drawText(ctx: CanvasRenderingContext2D, layout: TextLayout): voi
     ctx.fillText(line, x, layout.top + i * layout.lineHeight);
   });
   ctx.restore();
+}
+
+/**
+ * Where a box text's line puts its baseline, down from the line's top (D5a): as a text field lays
+ * it out, so the text painted here and the same text typed in the app's field over it line up.
+ * CSS's line box: the font's ascent and descent centred in the line's height, the room over them
+ * rounded down (Blink's CalculateLeadingSpace), from the font's own ascent and descent, which the
+ * canvas gives as its font bounding box (whole pixels, as layout rounds them).
+ */
+export function fieldBaseline(
+  ctx: CanvasRenderingContext2D,
+  lineHeight: number,
+  size: number,
+): number {
+  const metrics = ctx.measureText(' ');
+  const ascent = Math.round(metrics.fontBoundingBoxAscent ?? size * 0.8);
+  const descent = Math.round(metrics.fontBoundingBoxDescent ?? size * 0.2);
+  return Math.floor((lineHeight - (ascent + descent)) / 2) + ascent;
+}
+
+/**
+ * A text field's lines (D5a): each at the field's left, one under the other, a placeholder's at
+ * half its color (TradingView's "Add text" and "+ Add text", its GIFs of November 2024).
+ */
+export function drawField(ctx: CanvasRenderingContext2D, field: TextField, opacity: number): void {
+  ctx.save();
+  ctx.font = field.font;
+  ctx.fillStyle = opacity === 1 ? field.color : withAlpha(field.color, opacity);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const baseline = fieldBaseline(ctx, field.lineHeight, field.size);
+  field.lines.forEach((line, i) => {
+    ctx.fillText(line, field.left, field.top + i * field.lineHeight + baseline);
+  });
+  ctx.restore();
+}
+
+/** A box's edges on whole device pixels, the nearest each. */
+function deviceRect(ctx: CanvasRenderingContext2D, rect: Rect): Rect {
+  const { a: sx, d: sy } = ctx.getTransform();
+  return {
+    left: Math.round(rect.left * sx) / sx,
+    top: Math.round(rect.top * sy) / sy,
+    right: Math.round(rect.right * sx) / sx,
+    bottom: Math.round(rect.bottom * sy) / sy,
+  };
+}
+
+/** A box filled in a color, its edges on whole device pixels (the Text's background, D5a). */
+export function fillBox(ctx: CanvasRenderingContext2D, rect: Rect, color: string): void {
+  const box = deviceRect(ctx, rect);
+  ctx.save();
+  ctx.fillStyle = withAlpha(color, 1);
+  ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
+  ctx.restore();
+}
+
+/**
+ * A frame `width` CSS px wide round the outside of a box, on whole device pixels and a device
+ * pixel wide at least, so it's as sharp as the chart's lines (the Text's border, and its blue
+ * outline while it's selected, D5a). The box it's round, grown by it.
+ */
+export function frameBox(
+  ctx: CanvasRenderingContext2D,
+  rect: Rect,
+  width: number,
+  color: string,
+): Rect {
+  const { a: sx, d: sy } = ctx.getTransform();
+  const inner = deviceRect(ctx, rect);
+  const wx = Math.max(1, Math.round(width * sx)) / sx;
+  const wy = Math.max(1, Math.round(width * sy)) / sy;
+  const outer = {
+    left: inner.left - wx,
+    top: inner.top - wy,
+    right: inner.right + wx,
+    bottom: inner.bottom + wy,
+  };
+  ctx.save();
+  ctx.fillStyle = withAlpha(color, 1);
+  ctx.beginPath();
+  ctx.rect(outer.left, outer.top, outer.right - outer.left, outer.bottom - outer.top);
+  ctx.rect(inner.left, inner.top, inner.right - inner.left, inner.bottom - inner.top);
+  ctx.fill('evenodd');
+  ctx.restore();
+  return outer;
 }
 
 /** Where a block of text goes from a point: over it or under it, centred, or left or right of it. */

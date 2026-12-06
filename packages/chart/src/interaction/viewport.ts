@@ -40,6 +40,17 @@ export class TimeViewport {
     }
   }
 
+  /**
+   * `bars` were added on the left (a page of older history), so every bar's number grew by as
+   * many. A range asked for in this frame was counted in the old numbers, and the library would
+   * apply it in the new ones, that many bars later: it's asked for again, moved by them, and
+   * replaces the one waiting (docs/SPEC.md §11, item 291).
+   */
+  shift(bars: number): void {
+    if (this.pending === null || bars === 0) return;
+    this.set({ from: this.pending.from + bars, to: this.pending.to + bars });
+  }
+
   /** Forgets a pending range, e.g. when the view is reset by other means. */
   clear(): void {
     cancelAnimationFrame(this.frame);
