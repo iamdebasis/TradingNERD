@@ -110,7 +110,9 @@ test('day charts stay on the regular sessions with extended hours on', async ({ 
   await settingsDialog(page).getByRole('button', { name: 'Ok' }).click();
   await page.getByRole('button', { name: 'D', exact: true }).click();
   await expect(page.getByText('Apple Inc. · 1D · NASDAQ')).toBeVisible();
-  expect(market.barRequests.at(-1)?.get('resolution')).toBe('1D');
+  // The legend says 1D before the app asks for the day's bars, so the test waits for that
+  // request rather than reading the last one at once (SPEC §11, item 298).
+  await expect.poll(() => market.barRequests.at(-1)?.get('resolution')).toBe('1D');
   expect(market.barRequests.at(-1)?.has('session')).toBe(false);
   await settle(page);
   expect((await chartState(page)).sessionBands).toEqual([]);
