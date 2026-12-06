@@ -1,12 +1,15 @@
 import type { Page } from '@playwright/test';
 import {
+  chartBars,
   chartCall,
   chartState,
   DAY,
+  dispatchWheel,
   expect,
   LAST_DAY,
   openChart,
   paneOrigin,
+  settle,
   spacingOf,
   test,
 } from './fixtures';
@@ -170,6 +173,122 @@ test('scrolling back loads older history, page by page, until the listing', asyn
   await page.waitForTimeout(300);
   expect(market.barRequests).toHaveLength(3); // the start of history was reached
   expect((await chartState(page)).firstBarTime).toBe(market.bars[0]?.time);
+});
+
+/**
+ * Holds the chart's pages of older history (GET /api/bars with a `to`), each until a `release()`
+ * lets it on to the market, so a test can read the view while one is on its way; `asked` counts
+ * the pages asked for.
+ */
+async function holdOlderPages(page: Page) {
+  const waiting: (() => void)[] = [];
+  const pages = { asked: 0, release: () => waiting.shift()?.() };
+  await page.route(/\/api\/bars\?(.*&)?to=\d/, async (route) => {
+    pages.asked += 1;
+    await new Promise<void>((resolve) => waiting.push(resolve));
+    await route.fallback();
+  });
+  return pages;
+}
+
+/** The visible range, the time of the bar in the middle of the view, and how many bars there are. */
+async function view(page: Page) {
+  await settle(page);
+  const state = await chartState(page);
+  const range = state.logicalRange;
+  if (!range) throw new Error('no visible range');
+  const bars = await chartBars(page);
+  const middle = bars[Math.round((range.from + range.to) / 2)]?.time ?? null;
+  return { range, middle, count: state.barCount };
+}
+
+/**
+ * Scrolls back to just short of the bars that ask for older history, then crosses it with a
+ * gesture; the page of older bars waits, and the view is read before and after it lands.
+ */
+async function landOlderPage(page: Page, gesture: () => Promise<void>) {
+  const pages = await holdOlderPages(page);
+  const start = await view(page);
+  // The chart asks for older bars once fewer than twice its visible bars are left of the view.
+  const visible = start.range.to - start.range.from;
+  await chartCall(page, 'scrollBars', -Math.floor(start.range.from - visible * 2 - 5));
+  await settle(page);
+  expect(pages.asked).toBe(0);
+  await gesture();
+  await expect.poll(() => pages.asked).toBe(1);
+  const before = await view(page);
+  await page.waitForTimeout(200); // no gliding left over from the gesture
+  expect(await view(page)).toEqual(before);
+  pages.release();
+  await expect.poll(async () => (await chartState(page)).barCount).toBe(2_000);
+  return { before, after: await view(page), pages };
+}
+
+for (const [name, gesture] of [
+  [
+    '⌘← (the keys)',
+    async (page: Page) => {
+      for (let i = 0; i < 2; i++) await page.keyboard.press('ControlOrMeta+ArrowLeft');
+    },
+  ],
+  ['a sideways wheel', (page: Page) => dispatchWheel(page, 600, 400, [{ deltaX: -150 }])],
+  [
+    'a drag',
+    async (page: Page) => {
+      const origin = await paneOrigin(page);
+      await page.mouse.move(origin.x + 600, origin.y + 400);
+      await page.mouse.down();
+      // A slow drag, so no flick momentum is added.
+      for (let i = 1; i <= 30; i++) {
+        await page.mouse.move(origin.x + 600 + i * 4, origin.y + 400);
+        await page.waitForTimeout(25);
+      }
+      await page.waitForTimeout(150);
+      await page.mouse.up();
+    },
+  ],
+] as const) {
+  test(`older history arriving after ${name} keeps the view on its bars (SPEC §11, item 291)`, async ({
+    page,
+  }) => {
+    await openChart(page);
+    const { before, after, pages } = await landOlderPage(page, () => gesture(page));
+    expect(before.count).toBe(1_000);
+    // The same bars in view: 1,000 more on the left, nothing else moved.
+    expect(after.range.from).toBeCloseTo(before.range.from + 1_000, 6);
+    expect(after.range.to).toBeCloseTo(before.range.to + 1_000, 6);
+    expect(after.middle).toBe(before.middle);
+    // Still far enough from the oldest bar: no other page asked for.
+    expect(pages.asked).toBe(1);
+  });
+}
+
+test('a scroll asked for as older history lands moves from the bars in view (SPEC §11, item 291)', async ({
+  page,
+}) => {
+  await openChart(page);
+  // The page lands between two scrolls of one frame: a held key or a trackpad's stream.
+  await page.evaluate(() => {
+    type Prepending = {
+      prependBars(...args: unknown[]): void;
+      scrollBars(bars: number): void;
+    };
+    const chart = (window as unknown as { __tradingNerd: { chart: Prepending } }).__tradingNerd
+      .chart;
+    const prepend = chart.prependBars;
+    chart.prependBars = (...args: unknown[]) => {
+      chart.scrollBars(-10);
+      prepend.apply(chart, args);
+      chart.scrollBars(-10);
+    };
+  });
+  const { before, after, pages } = await landOlderPage(page, () =>
+    page.keyboard.press('ControlOrMeta+ArrowLeft'),
+  );
+  // 20 bars back from the bars in view, counted in the new numbering.
+  expect(after.range.from).toBeCloseTo(before.range.from + 1_000 - 20, 6);
+  expect(after.range.to).toBeCloseTo(before.range.to + 1_000 - 20, 6);
+  expect(pages.asked).toBe(1);
 });
 
 test('with a script on the chart, scrolling back asks for the most bars a page holds', async ({

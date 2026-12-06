@@ -1,10 +1,5 @@
 import type { ChartController } from '@tradingnerd/chart';
-import {
-  type Drawing,
-  type DrawingLineStyle,
-  recolorDrawing,
-  TOOL_OPTIONS,
-} from '@tradingnerd/core';
+import { type Drawing, type DrawingLineStyle, recolorDrawing } from '@tradingnerd/core';
 import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
@@ -32,18 +27,11 @@ import {
   TextColorIcon,
   TrashIcon,
 } from './icons';
-import {
-  anchoredAs,
-  hasLine,
-  hasWidth,
-  severalStyle,
-  sizedText,
-  withFill,
-  withTextColor,
-} from './severalStyle';
+import { anchoredAs, hasWidth, sizedText, withFill, withTextColor } from './severalStyle';
 import { templateEntries } from './TemplateMenu';
 import { useTemplates } from './templateStore';
 import { textSizeChoices } from './textSizes';
+import { hasToolbarLineStyle, toolbarButtons } from './toolbarButtons';
 
 /** Where the floating toolbar was dragged to, kept in this browser. */
 export const FLOATING_TOOLBAR_KEY = 'tn.drawings.floatingToolbar';
@@ -65,23 +53,27 @@ function readPlace(): Place | null {
 }
 
 /**
- * TradingView's floating toolbar for the drawings selected (docs/SPEC.md §5.27): moved by its
- * grip and left where it's put; the line's color, thickness and style (every shape's too, D4b; a
- * highlighter's color alone), the settings, Lock and Remove, and More (⋯), the drawings' menu
- * (D3a). With several selected each button sets every
- * one of them (TradingView's blog, Change the color of multiple tools at once), showing the
- * first's; Remove leaves the locked ones, as the Delete key does. Templates (D3b), first after
- * the grip, shows while they're all of one tool (Help Center, How to apply a template to several
- * tools of the same type at once?), its menu without "Save…" for several. Drawings of different
- * tools get the background's and the text's colors too, a rainbow where they differ, as
- * TradingView's blog GIF of December 2021 shows (D3c2). A circle's, an ellipse's and a Text's
- * get their text's color (T), a Text its size after it, and a Text the anchor between Lock and
- * Remove, pressed while it's anchored (TradingView's GIFs of November 2024 and its images of a
- * Pin's and a Table's toolbars, 2025 and 2026; D5a). Its buttons and look are provisional until
- * measured from a screenshot (§11).
+ * TradingView's floating toolbar for the drawings selected (docs/SPEC.md §5.27, §7.8): moved by
+ * its grip and left where it's put. After the grip, in TradingView's order (toolbarButtons):
+ * Templates (D3b), while they're all of one tool (Help Center, How to apply a template to several
+ * tools of the same type at once?), its menu without "Save…" for several; the line's color; a
+ * filled shape's Background; the Text color (T), a Text's always, a circle's and an ellipse's once
+ * it has text or while it's typed in; a Text's size; the line's thickness, "— 2px", its line as
+ * thick as the drawing's; the Line style, for the tools whose line has one (a rectangle's and a
+ * rotated rectangle's, not a circle's, ellipse's, triangle's, arc's or brush's; a highlighter's
+ * color alone, D4b); then the settings, Lock, a Text's anchor,
+ * pressed while it's anchored (TradingView's images of a Pin's and a Table's toolbars, 2025 and
+ * 2026; D5a), Remove and More (⋯), the drawings' menu (D3a). No separators, the buttons 38 px
+ * apart (TradingView's GIFs of November 2024 and the user's screenshots of 30 November 2026,
+ * measured: §7.8). With several selected each button sets every one of them that has it
+ * (TradingView's blog, Change the color of multiple tools at once), showing the first's; Remove
+ * leaves the locked ones, as the Delete key does. Drawings of different tools get the
+ * background's and the text's colors too, a rainbow where they differ, as TradingView's blog GIF
+ * of December 2021 shows (D3c2). Its icons are provisional (§11, items 156 and 293).
  */
 export function FloatingToolbar({
   drawings,
+  typing,
   chart,
   lockAll,
   onSettings,
@@ -89,6 +81,8 @@ export function FloatingToolbar({
 }: {
   /** The drawings selected, in drawing order: one at least. */
   drawings: readonly Drawing[];
+  /** The drawing whose text is being typed on the chart, if any (D5a). */
+  typing: string | null;
   /** Places a drawing anchored, or back on the bars and prices (the anchor); none yet, no anchor. */
   chart: ChartController | null;
   /** Lock all drawings is on: none can be removed. */
@@ -111,30 +105,19 @@ export function FloatingToolbar({
   const before = useRef<readonly Drawing[] | null>(null);
   const drawing = drawings[0] as Drawing;
   const ids = drawings.map((item) => item.id);
-  const { style } = drawing;
-  const lined = drawings.some((item) => hasLine(item.tool));
+  const { style, tool } = drawing;
   const allLocked = drawings.every((item) => item.locked);
   const removable = !lockAll && !allLocked;
-  const { tool } = drawing;
-  const oneTool = drawings.every((item) => item.tool === tool);
-  const look = severalStyle(drawings);
-  // Different tools: their background and text colors too (TradingView's 2021 GIF).
-  // A filled shape's background has its own button (TradingView's floating toolbar for a
-  // rectangle and an ellipse: a pencil, then a bucket; its GIFs of November 2024; D4a), as
-  // drawings of different tools have; a curve's doesn't (the user's screenshots of
-  // TradingView's, 30 November 2026; D4b).
-  const fill = oneTool && !TOOL_OPTIONS[tool].toolbarFill ? null : look.fill;
-  // The thickness and style of those whose line has them: none for highlighters alone (D4b).
-  const width = look.line?.width ?? null;
-  const lineStyle = look.line?.lineStyle ?? null;
-  const options = TOOL_OPTIONS[tool];
-  // One tool's text color where its toolbar has it (a circle's, an ellipse's, a Text's: D5a).
-  const text = oneTool && !options.toolbarText ? null : look.text;
-  // A Text's size, the first's (D5a).
-  const size = oneTool && options.toolbarSize ? drawing.style.text.size : null;
-  // A Text's anchor: pressed while they're all anchored (D5a).
-  const anchorable = oneTool && options.anchor;
-  const allAnchored = drawings.every((item) => item.anchored !== null);
+  const {
+    templates: oneTool,
+    lineColor,
+    fill,
+    text,
+    size,
+    width,
+    lineStyle,
+    anchor,
+  } = toolbarButtons(drawings, typing);
 
   // Gone while its color was being changed (deselected, removed): what was chosen stays.
   useEffect(
@@ -186,9 +169,12 @@ export function FloatingToolbar({
     handle.addEventListener('pointercancel', up);
   };
 
-  const change = (next: { width?: number; lineStyle?: DrawingLineStyle }) =>
+  // The thickness on each whose line has one; the style on each whose toolbar offers it.
+  const change = (next: { width: number } | { lineStyle: DrawingLineStyle }) =>
     drawingStore.updateMany(ids, (current) =>
-      hasWidth(current.tool) ? { ...current, style: { ...current.style, ...next } } : current,
+      ('width' in next ? hasWidth(current.tool) : hasToolbarLineStyle(current.tool))
+        ? { ...current, style: { ...current.style, ...next } }
+        : current,
     );
 
   const openColor = (which: 'color' | 'fill' | 'text' = 'color') => {
@@ -244,48 +230,18 @@ export function FloatingToolbar({
           <TemplatesIcon />
         </button>
       )}
-      {lined && (
-        <>
-          <button
-            type="button"
-            className={styles.tool}
-            data-color-opener
-            aria-label="Line color"
-            title="Line color"
-            aria-expanded={popup === 'color'}
-            onClick={() => openColor('color')}
-          >
-            <LineColorIcon
-              color={look.line?.color.value ?? style.color}
-              mixed={look.line?.color.mixed ?? false}
-            />
-          </button>
-          {width && lineStyle && (
-            <>
-              <button
-                type="button"
-                className={styles.tool}
-                aria-label="Line thickness"
-                title="Line thickness"
-                aria-expanded={popup === 'width'}
-                onClick={() => setPopup(popup === 'width' ? null : 'width')}
-              >
-                {width.value}px
-              </button>
-              <button
-                type="button"
-                className={styles.tool}
-                aria-label="Line style"
-                title="Line style"
-                aria-expanded={popup === 'style'}
-                onClick={() => setPopup(popup === 'style' ? null : 'style')}
-              >
-                <LineStyleIcon style={lineStyle.value} />
-              </button>
-            </>
-          )}
-          <span className={styles.toolSeparator} />
-        </>
+      {lineColor && (
+        <button
+          type="button"
+          className={styles.tool}
+          data-color-opener
+          aria-label="Line color"
+          title="Line color"
+          aria-expanded={popup === 'color'}
+          onClick={() => openColor('color')}
+        >
+          <LineColorIcon color={lineColor.value} mixed={lineColor.mixed} />
+        </button>
       )}
       {fill && (
         <button
@@ -334,7 +290,32 @@ export function FloatingToolbar({
           {size}
         </button>
       )}
-      {(fill || text || size !== null) && <span className={styles.toolSeparator} />}
+      {width && (
+        <button
+          type="button"
+          className={`${styles.tool} ${styles.widthTool}`}
+          aria-label="Line thickness"
+          title="Line thickness"
+          aria-expanded={popup === 'width'}
+          onClick={() => setPopup(popup === 'width' ? null : 'width')}
+        >
+          {/* "— 2px": the line as thick as the drawing's (TradingView's, §7.8). */}
+          <span className={styles.widthLine} style={{ height: width.value }} />
+          {width.value}px
+        </button>
+      )}
+      {lineStyle && (
+        <button
+          type="button"
+          className={styles.tool}
+          aria-label="Line style"
+          title="Line style"
+          aria-expanded={popup === 'style'}
+          onClick={() => setPopup(popup === 'style' ? null : 'style')}
+        >
+          <LineStyleIcon style={lineStyle.value} />
+        </button>
+      )}
       <button
         type="button"
         className={styles.tool}
@@ -358,16 +339,16 @@ export function FloatingToolbar({
       >
         <PadlockIcon locked={allLocked} />
       </button>
-      {anchorable && (
+      {anchor && (
         <button
           type="button"
           className={`${styles.tool} ${styles.anchorTool}`}
           aria-label="Anchor"
           title="Anchor"
-          aria-pressed={allAnchored}
+          aria-pressed={anchor.pressed}
           disabled={!chart}
           onClick={() =>
-            drawingStore.updateMany(ids, (current) => anchoredAs(current, !allAnchored, chart))
+            drawingStore.updateMany(ids, (current) => anchoredAs(current, !anchor.pressed, chart))
           }
         >
           <AnchorIcon />

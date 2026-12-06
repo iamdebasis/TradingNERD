@@ -673,6 +673,65 @@ test('anchors a Text where it is on the pane: it stays as the chart scrolls, and
   expect(moved).toBeCloseTo(again * (await barSpacing(page)), 0);
 });
 
+test('shows an ellipse’s T once it’s typed in or has text, none just drawn (SPEC §11, item 290)', async ({
+  page,
+  market,
+}) => {
+  await withDrawings(page, market, async ({ bar, price }) => [
+    await stored(page, 'e', 'ellipse', [
+      [bar(0.3), price(0.5)],
+      [bar(0.5), price(0.6)],
+      [bar(0.4), price(0.4)],
+    ]),
+  ]);
+  const { at } = await spots(page);
+  const middle = await at(0.4, 0.55);
+  await clickAt(page, await at(0.5, 0.6));
+  await expect.poll(async () => (await drawingsState(page)).selection).toEqual(['e']);
+  const toolbar = page.getByRole('toolbar', { name: 'Drawing toolbar' });
+  const names = () =>
+    toolbar
+      .getByRole('button')
+      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')));
+  const rest = ['Line thickness', 'Settings', 'Lock', 'Remove', 'More'];
+  const without = ['Templates', 'Line color', 'Background color', ...rest];
+  const withT = ['Templates', 'Line color', 'Background color', 'Text color', ...rest];
+  // Just drawn, no text: no T (TradingView's GIFs of a circle and an ellipse, November 2024).
+  await expect.poll(names).toEqual(without);
+  // Typed in: the T at once, before a letter, as TradingView's Text box is ticked.
+  await page.mouse.move(middle.x, middle.y, { steps: 4 });
+  await expect.poll(async () => (await shapeOf(page, 'e')).field?.lines).toEqual(['+ Add text']);
+  const plus = (await shapeOf(page, 'e')).field;
+  if (!plus) throw new Error('No "+ Add text"');
+  await page.mouse.click(plus.left + plus.width / 2, plus.top + plus.height / 2);
+  await expect(typingField(page)).toBeFocused();
+  await expect.poll(names).toEqual(withT);
+  // Its color, chosen while typing, goes on the text; Escape closes the color editor first, the
+  // typing going on, then ends the typing.
+  await toolbar.getByRole('button', { name: 'Text color' }).click();
+  await page.getByRole('button', { name: '#F23645' }).click();
+  await page.keyboard.press('Escape');
+  await expect(typingField(page)).toBeFocused();
+  await page.keyboard.type('Leap');
+  await page.keyboard.press('Escape');
+  await expect(typingField(page)).toHaveCount(0);
+  await expect
+    .poll(() => savedOf(market)[0]?.style.text)
+    .toMatchObject({ value: 'Leap', color: '#F23645' });
+  // With its text: the T stays.
+  await page.evaluate(() =>
+    (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings(['e']),
+  );
+  await expect.poll(names).toEqual(withT);
+  // Its text taken back: no T again.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => savedOf(market)[0]?.style.text.value).toBe('');
+  await page.evaluate(() =>
+    (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings(['e']),
+  );
+  await expect.poll(names).toEqual(without);
+});
+
 test('takes back what was typed in one undo step, and brings it back with redo', async ({
   page,
   market,

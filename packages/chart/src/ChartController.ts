@@ -627,6 +627,8 @@ export class ChartController {
     this.fromListing = fromListing;
     this.historyEnded = !hasMore;
     this.setSeriesData(fresh.length);
+    // A scroll asked for in this frame counted the bars before the page came.
+    this.viewport.shift(fresh.length);
   }
 
   /** Replaces everything from the first of `recent` onward, e.g. to refill a gap after a reconnect. */
@@ -1454,10 +1456,21 @@ export class ChartController {
       candles.push(toCandle(bar, time));
     }
     this.displayTimes = times;
-    // At the candles' first time, before them: they never take the lone series' shortcut.
     const first = candles[0];
-    this.anchor.setData(first ? [{ time: first.time }] : []);
-    this.series.setData(candles);
+    const anchor = first ? [{ time: first.time }] : [];
+    if (prepended > 0) {
+      // A page of older history: the candles first, while the anchor still holds the old first
+      // time (so they aren't alone either). The library sees the first time move back and keeps
+      // the view on its bars. With the anchor first, the page's first bar came alone and the
+      // rest looked like bars added on the right, which the library made up for by moving the
+      // view back as many: 1,000 bars landed it on bars 804 to 1,000 (docs/SPEC.md §11, item 291).
+      this.series.setData(candles);
+      this.anchor.setData(anchor);
+    } else {
+      // At the candles' first time, before them: they never take the lone series' shortcut.
+      this.anchor.setData(anchor);
+      this.series.setData(candles);
+    }
     this.recolored = false;
     this.indicators.setBars(this.bars, this.displayTimes, this.fromListing, prepended);
     this.recolorBars();

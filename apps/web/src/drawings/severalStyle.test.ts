@@ -56,9 +56,9 @@ describe('several drawings’ style (D3c2)', () => {
 
 describe('every shape’s line on the floating toolbar (D4b)', () => {
   it('gives every geometric shape its line, the highlighter and the arrow marks their color alone', () => {
-    // The rotated rectangle, circle, ellipse, triangle and arc had none (the user's screenshot of
-    // an arc's toolbar, 30 November 2026). The Arrow marker and the Arrow marks are a color, of a
-    // fixed size or filled (D4c); the Arrow a line.
+    // The rotated rectangle, circle, ellipse, triangle and arc had none before D4b (the user asked
+    // for the thickness in px on every shape, the arc's too, on 30 November 2026). The Arrow
+    // marker and the Arrow marks are a color, of a fixed size or filled (D4c); the Arrow a line.
     for (const tool of GEOMETRIC_TOOLS) expect(hasLine(tool), tool).toBe(true);
     const colorOnly = ['highlighter', 'arrow-marker', 'arrow-mark-up', 'arrow-mark-down'];
     for (const tool of GEOMETRIC_TOOLS) {

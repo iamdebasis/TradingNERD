@@ -1,0 +1,164 @@
+import { type Drawing, type DrawingTool, newDrawing, TOOL_POINTS } from '@tradingnerd/core';
+import { describe, expect, it } from 'vitest';
+import { hasToolbarLineStyle, toolbarButtons } from './toolbarButtons';
+
+const make = (id: string, tool: DrawingTool, text = ''): Drawing => {
+  const points = Array.from({ length: TOOL_POINTS[tool] }, (_, i) => ({
+    time: 600 + i * 60,
+    price: 10 + i,
+  }));
+  const drawing = newDrawing(id, tool, points);
+  return { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, value: text } } };
+};
+
+/** The buttons shown, by TradingView's names, in the toolbar's order. */
+const shown = (drawings: readonly Drawing[], typing: string | null = null) => {
+  const buttons = toolbarButtons(drawings, typing);
+  return [
+    buttons.templates && 'Templates',
+    buttons.lineColor && 'Line color',
+    buttons.fill && 'Background color',
+    buttons.text && 'Text color',
+    buttons.size !== null && 'Font size',
+    buttons.width && 'Line thickness',
+    buttons.lineStyle && 'Line style',
+    buttons.anchor && 'Anchor',
+  ].filter(Boolean);
+};
+
+describe('the floating toolbar’s buttons, as TradingView’s', () => {
+  it('gives a rectangle and a rotated rectangle their color, background, thickness and style', () => {
+    // TradingView's rectangle toolbar (its Help Center image of 7 November 2025); its border's
+    // style (its blog, 5 February 2025) and the rotated rectangle's (its Help Center).
+    for (const tool of ['rectangle', 'rotated-rectangle'] as const) {
+      expect(shown([make('a', tool)]), tool).toEqual([
+        'Templates',
+        'Line color',
+        'Background color',
+        'Line thickness',
+        'Line style',
+      ]);
+    }
+  });
+
+  it('gives a triangle and an arc their color, background and thickness, no style', () => {
+    // Their Help Center articles and the Charting Library's properties: no line style.
+    for (const tool of ['triangle', 'arc'] as const) {
+      expect(shown([make('a', tool)]), tool).toEqual([
+        'Templates',
+        'Line color',
+        'Background color',
+        'Line thickness',
+      ]);
+    }
+  });
+
+  it('gives a circle and an ellipse their T once they have text, or while one is typed in', () => {
+    for (const tool of ['circle', 'ellipse'] as const) {
+      const empty = make('c', tool);
+      // Just drawn: no T (TradingView's GIFs of a circle and an ellipse, November 2024).
+      expect(shown([empty]), tool).toEqual([
+        'Templates',
+        'Line color',
+        'Background color',
+        'Line thickness',
+      ]);
+      // Typed in, even before a letter; with text; not with spaces and line breaks alone.
+      const withT = ['Templates', 'Line color', 'Background color', 'Text color', 'Line thickness'];
+      expect(shown([empty], 'c'), tool).toEqual(withT);
+      expect(shown([empty], 'other'), tool).not.toContain('Text color');
+      expect(shown([make('c', tool, 'Top')]), tool).toEqual(withT);
+      expect(shown([make('c', tool, ' \n ')]), tool).not.toContain('Text color');
+      // Several of them: the T while any has text.
+      expect(shown([empty, make('d', tool, 'Top')]), tool).toContain('Text color');
+    }
+    const look = toolbarButtons([make('c', 'circle', 'Top')], null);
+    expect(look.text).toEqual({ value: make('c', 'circle').style.text.color, mixed: false });
+  });
+
+  it('never gives a rectangle a T, typed in or not (its GIF of typing in one, November 2024)', () => {
+    expect(shown([make('r', 'rectangle', 'Box')], 'r')).not.toContain('Text color');
+  });
+
+  it('gives the curves, the path and the lines their thickness and style, no background', () => {
+    // The user's screenshots of TradingView's curve and double curve, 30 November 2026.
+    for (const tool of [
+      'curve',
+      'double-curve',
+      'path',
+      'trend-line',
+      'horizontal-line',
+    ] as const) {
+      expect(shown([make('l', tool)]), tool).toEqual([
+        'Templates',
+        'Line color',
+        'Line thickness',
+        'Line style',
+      ]);
+    }
+  });
+
+  it('gives a polyline its background and its line style, a brush its thickness alone', () => {
+    // The Charting Library: a Polyline's linestyle; a Brush's none, its background off at first.
+    expect(shown([make('p', 'polyline')])).toEqual([
+      'Templates',
+      'Line color',
+      'Background color',
+      'Line thickness',
+      'Line style',
+    ]);
+    expect(shown([make('b', 'brush')])).toEqual(['Templates', 'Line color', 'Line thickness']);
+    expect(shown([make('h', 'highlighter')])).toEqual(['Templates', 'Line color']);
+  });
+
+  it('gives a Text its T, its size and its anchor, and no line', () => {
+    const text = make('t', 'text', 'Note');
+    expect(shown([text])).toEqual(['Templates', 'Text color', 'Font size', 'Anchor']);
+    expect(shown([make('t', 'text')])).toContain('Text color');
+    expect(toolbarButtons([text], null).size).toBe(text.style.text.size);
+    expect(toolbarButtons([text], null).anchor).toEqual({ pressed: false });
+    const anchored = { ...text, anchored: { x: 0.5, y: 0.5 } };
+    expect(toolbarButtons([anchored], null).anchor).toEqual({ pressed: true });
+    expect(toolbarButtons([anchored, text], null).anchor).toEqual({ pressed: false });
+  });
+
+  it('for drawings of different tools: no Templates, the style of those that have one', () => {
+    const ellipse = make('e', 'ellipse');
+    const line = make('l', 'trend-line');
+    line.style.lineStyle = 'dashed';
+    ellipse.style.lineStyle = 'dotted';
+    const buttons = toolbarButtons([ellipse, line], null);
+    expect(buttons.templates).toBe(false);
+    // The trend line's style alone: the ellipse has none on the toolbar.
+    expect(buttons.lineStyle).toEqual({ value: 'dashed', mixed: false });
+    expect(buttons.width).toEqual({ value: 2, mixed: ellipse.style.width !== 2 });
+    // Background and text: any of them with one (D3c2).
+    expect(buttons.fill).not.toBeNull();
+    expect(buttons.text).not.toBeNull();
+    // With a rectangle, whose border has a style too: both styles, mixed.
+    const rectangle = make('r', 'rectangle');
+    rectangle.style.lineStyle = 'dotted';
+    expect(toolbarButtons([rectangle, line], null).lineStyle).toEqual({
+      value: 'dotted',
+      mixed: true,
+    });
+    // Several of one tool keep Templates (D3b).
+    expect(shown([ellipse, make('e2', 'ellipse')])).toEqual([
+      'Templates',
+      'Line color',
+      'Background color',
+      'Line thickness',
+    ]);
+  });
+
+  it('offers the line style on a tool’s toolbar only with a thickness', () => {
+    expect(hasToolbarLineStyle('trend-line')).toBe(true);
+    expect(hasToolbarLineStyle('polyline')).toBe(true);
+    expect(hasToolbarLineStyle('rectangle')).toBe(true);
+    expect(hasToolbarLineStyle('ellipse')).toBe(false);
+    expect(hasToolbarLineStyle('brush')).toBe(false);
+    expect(hasToolbarLineStyle('highlighter')).toBe(false);
+    expect(hasToolbarLineStyle('arrow-mark-up')).toBe(false);
+    expect(hasToolbarLineStyle('text')).toBe(false);
+  });
+});

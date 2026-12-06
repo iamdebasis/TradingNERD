@@ -1079,14 +1079,29 @@ describe('the Text (D5a)', () => {
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual(['text']);
   });
 
-  it('puts a Text color button on a circle’s, an ellipse’s and a Text’s toolbar, a size on a Text’s', () => {
-    // TradingView's GIFs of November 2024: a rectangle's toolbar has no T, before or after typing.
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarText)).toEqual([
+  it('puts a Text color button on a Text’s toolbar always, on a circle’s and an ellipse’s with text, a size on a Text’s', () => {
+    // TradingView's GIFs of November 2024: a rectangle's toolbar has no T, before or after typing;
+    // a circle's and an ellipse's just drawn have none; a circle's with its Text box ticked has.
+    const rule = (kind: string) =>
+      DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarText === kind);
+    expect(rule('always')).toEqual(['text']);
+    expect(rule('with-text')).toEqual(['circle', 'ellipse']);
+    expect(rule('none')).toHaveLength(DRAWING_TOOLS.length - 3);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual(['text']);
+  });
+
+  it('puts a Line style button on every line’s toolbar but a circle’s, ellipse’s, triangle’s, arc’s and brush’s, as TradingView', () => {
+    // TradingView's Help Center (read 6 December 2026): a color and a thickness alone for the
+    // circle's, ellipse's, arc's and brush's lines; a style for the rectangle's border (its
+    // blog, 5 February 2025) and the rotated rectangle's. No article for the triangle; the
+    // Charting Library's properties have no style for the five.
+    expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].toolbarLineStyle)).toEqual([
+      'brush',
       'circle',
       'ellipse',
-      'text',
+      'triangle',
+      'arc',
     ]);
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual(['text']);
   });
 
   it('reads back as written, its box and its anchored place with it', () => {

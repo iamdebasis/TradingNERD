@@ -376,11 +376,28 @@ export interface ToolOptions {
    */
   toolbarFill: boolean;
   /**
-   * The floating toolbar's Text color button (T), for one drawing of the tool, with or without a
-   * text: a circle's, an ellipse's and a Text's (TradingView's GIFs of them, November 2024), not a
-   * rectangle's (its GIF of typing in one, November 2024: none before or after; D5a).
+   * The floating toolbar's Text color button (T), for one drawing of the tool: a Text's always
+   * ('always'; TradingView's GIF of typing in one, November 2024); a circle's and an ellipse's
+   * once it has text, or while it's typed in ('with-text'); a rectangle's never (its GIF of
+   * typing in one, November 2024: none before or after; D5a). TradingView's circle and ellipse
+   * show it while their Text tab's "Text" box is ticked: its GIFs of a circle with it ticked, T
+   * there with or without text, and of a circle and an ellipse just drawn, no T (November 2024);
+   * its blog's GIF of 2022, T once the box is ticked and text typed. We have no box: the text
+   * decides (docs/SPEC.md §11, item 290).
    */
-  toolbarText: boolean;
+  toolbarText: 'none' | 'with-text' | 'always';
+  /**
+   * The floating toolbar's Line style button, for a tool whose line has a thickness and a style.
+   * A rectangle's border has one since 5 February 2025 (TradingView's blog, "Dashed borders for
+   * rectangles": solid, dashed, dotted), its toolbar's Line style after "— 1px" in its Help
+   * Center image of 7 November 2025, and a rotated rectangle's outline "solid, dashed, or
+   * dotted" (its Help Center). None for a circle, ellipse, arc or brush, whose Help Center
+   * articles give their line a color and a thickness alone (read 6 December 2026), nor for a
+   * triangle, which has no article: the Charting Library's properties for the five have no
+   * style, and TradingView's GIFs of a circle and an ellipse (November 2024) show none. Their
+   * settings still offer one (docs/SPEC.md §11, items 290 and 292).
+   */
+  toolbarLineStyle: boolean;
   /**
    * The floating toolbar's Font size drop-down after the T: a Text's ("24" in TradingView's GIF
    * of one, November 2024; a Pin's "14", 2026; D5a). The shapes' toolbars have none.
@@ -434,7 +451,8 @@ const NO_OPTIONS: ToolOptions = {
   textPlace: 'line',
   colorOnly: false,
   toolbarFill: false,
-  toolbarText: false,
+  toolbarText: 'none',
+  toolbarLineStyle: true,
   toolbarSize: false,
   typing: false,
   textBox: false,
@@ -476,6 +494,7 @@ const SHAPE_OPTIONS: ToolOptions = {
   lineName: 'Border',
   fill: 'color',
   toolbarFill: true,
+  toolbarLineStyle: false,
 };
 /** A curve's: Line with its ends, Extend, Background (Help Center, Curve and double curve). */
 const CURVE_OPTIONS: ToolOptions = { ...NO_OPTIONS, ends: true, extendMenu: true, fill: 'color' };
@@ -511,6 +530,8 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   // Its dialog's Style tab: Extend (one drop-down), Border, Middle line, Background; then Text,
   // Coordinates and Visibility (TradingView's images of it, September 2025).
   // Its text typed on the chart, as a circle's and an ellipse's (D5a).
+  // Its border's style: TradingView's blog of 5 February 2025, its Help Center image of 7
+  // November 2025.
   rectangle: {
     ...SHAPE_OPTIONS,
     extendMenu: true,
@@ -518,10 +539,18 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     text: true,
     textPlace: 'box',
     typing: true,
+    toolbarLineStyle: true,
   },
-  // Style and Visibility only (its images of August 2026).
-  'rotated-rectangle': { ...SHAPE_OPTIONS, coordinates: false },
-  circle: { ...SHAPE_OPTIONS, text: true, textPlace: 'centre', typing: true, toolbarText: true },
+  // Style and Visibility only (its images of August 2026); its outline "solid, dashed, or
+  // dotted" (its Help Center).
+  'rotated-rectangle': { ...SHAPE_OPTIONS, coordinates: false, toolbarLineStyle: true },
+  circle: {
+    ...SHAPE_OPTIONS,
+    text: true,
+    textPlace: 'centre',
+    typing: true,
+    toolbarText: 'with-text',
+  },
   // Style, Text and Visibility: no Coordinates (its image of September 2025).
   ellipse: {
     ...SHAPE_OPTIONS,
@@ -529,7 +558,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     textPlace: 'centre',
     coordinates: false,
     typing: true,
-    toolbarText: true,
+    toolbarText: 'with-text',
   },
   triangle: SHAPE_OPTIONS,
   arc: { ...SHAPE_OPTIONS, coordinates: false },
@@ -539,9 +568,11 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   // TradingView's blog, 18 September 2020); no Coordinates for any number of points (ours).
   path: { ...NO_OPTIONS, ends: true, coordinates: false },
   // Border and Background; Style and Visibility only (Help Center, Polyline, and its images).
-  polyline: { ...SHAPE_OPTIONS, coordinates: false },
+  // Its line has a style (the Charting Library's linestyle), unlike the other filled shapes'.
+  polyline: { ...SHAPE_OPTIONS, coordinates: false, toolbarLineStyle: true },
   // Line with its ends, and Background; Style and Visibility only (its image, September 2025).
-  brush: { ...NO_OPTIONS, ends: true, fill: 'color', coordinates: false },
+  // No line style (the Charting Library's Brush properties have none).
+  brush: { ...NO_OPTIONS, ends: true, fill: 'color', coordinates: false, toolbarLineStyle: false },
   highlighter: { ...NO_OPTIONS, colorOnly: true, coordinates: false },
   // D4c. The Arrow marker: its color, its text (its tabs aren't seen anywhere; provisional §11).
   'arrow-marker': {
@@ -582,7 +613,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     textBox: true,
     anchor: true,
     styleTab: false,
-    toolbarText: true,
+    toolbarText: 'always',
     toolbarSize: true,
   },
 };

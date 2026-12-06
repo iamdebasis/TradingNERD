@@ -587,6 +587,7 @@ export function ChartPane({
         <FloatingToolbar
           key={selectedIds.join(' ')}
           drawings={selected}
+          typing={drawings.typing}
           chart={chart}
           lockAll={prefs.lockAll}
           onSettings={openSettings}

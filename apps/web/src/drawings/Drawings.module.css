@@ -358,15 +358,20 @@
   line-height: 18px;
 }
 
-/* The floating toolbar over the chart while a drawing is selected. */
+/*
+ * The floating toolbar over the chart while a drawing is selected, and the favorites toolbar
+ * (D3b). TradingView's, measured from its GIFs of November 2024 and the user's screenshots of 30
+ * November 2026 (2×): 38 px tall, its 34 px buttons 4 px apart, 38 from one to the next, with no
+ * separators; the first 26 px from its left edge, after the grip (docs/SPEC.md §7.8).
+ */
 .floating {
   position: absolute;
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   height: 38px;
-  padding: 0 4px 0 2px;
+  padding: 0 2px;
   border-radius: 6px;
   background: var(--color-popup);
   box-shadow: 0 2px 8px rgb(0 0 0 / 50%);
@@ -377,7 +382,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
+  width: 20px;
   height: 34px;
   color: var(--color-text-secondary);
   cursor: grab;
@@ -400,8 +405,25 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: 14px;
   cursor: pointer;
+}
+
+/*
+ * The thickness, "— 2px": 8 px in, an 18 px line as thick as the drawing's, 8 px on, "2px"
+ * (TradingView's, measured from the user's screenshots of 30 November 2026 at 2×: 64 to 66 px
+ * wide; docs/SPEC.md §7.8).
+ */
+.widthTool {
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.widthLine {
+  flex: none;
+  width: 18px;
+  border-radius: 0.5px;
+  background: currentColor;
 }
 
 .tool:hover,
@@ -437,13 +459,6 @@
 .tool:focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: -1px;
-}
-
-.toolSeparator {
-  width: 1px;
-  height: 22px;
-  margin: 0 2px;
-  background: var(--color-separator);
 }
 
 /* The favorites toolbar's tools (D3b): the chosen one on the left toolbar's #303030 (ours,
