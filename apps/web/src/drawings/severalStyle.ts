@@ -132,6 +132,29 @@ export function withTextColor(drawings: readonly Drawing[], color: string): Draw
   );
 }
 
+/** A drawing with its text in this size, if it has text (a Text's floating toolbar, D5a). */
+export function sizedText(drawing: Drawing, size: number): Drawing {
+  return hasText(drawing.tool) && drawing.style.text.size !== size
+    ? { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, size } } }
+    : drawing;
+}
+
+/**
+ * A drawing anchored to its place on its pane, or back on the chart's bars and prices, where it
+ * shows now (the floating toolbar's anchor and the menu's Anchor, D5a): only a tool that can be,
+ * and only when the chart can place it now; else as it was.
+ */
+export function anchoredAs(
+  drawing: Drawing,
+  on: boolean,
+  chart: Pick<ChartController, 'drawingAnchored'> | null,
+): Drawing {
+  if (!chart || !TOOL_OPTIONS[drawing.tool].anchor || (drawing.anchored !== null) === on) {
+    return drawing;
+  }
+  return chart.drawingAnchored(drawing, on) ?? drawing;
+}
+
 /**
  * The drawings after a Displacement (D3c2): each point's price, or its bar (through the chart's
  * bars, as the Coordinates tab's), changed by the expression. A locked drawing stays where it is,

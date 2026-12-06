@@ -60,6 +60,7 @@ import {
 } from './severalStyle';
 import { APPLY_DEFAULTS, templateDialogs, templateEntries } from './TemplateMenu';
 import { useTemplates } from './templateStore';
+import { textSizeChoices } from './textSizes';
 
 type Tab = 'inputs' | 'style' | 'text' | 'coordinates' | 'visibility';
 
@@ -98,9 +99,6 @@ const UNIT_NAMES: Record<VisibilityUnit, string> = {
   ranges: 'Ranges',
 };
 
-/** The text sizes offered (provisional, §11). */
-const TEXT_SIZES = [10, 11, 12, 14, 16, 20, 24, 28, 32, 40];
-
 /**
  * A drawing's settings (TradingView's dialog: Style, Text, Coordinates, Visibility; Help Center,
  * Trendline drawing tool). Changes show on the chart at once; Ok keeps them as one undo step,
@@ -122,10 +120,13 @@ export function DrawingSettingsDialog({
   const { drawings } = useDrawings();
   const drawing = drawings.find((item) => item.id === id);
   const [before] = useState(() => drawingStore.get().drawings);
-  // A regression trend opens on its Inputs, as TradingView's studies do (provisional, §11).
-  const [tab, setTab] = useState<Tab>(() =>
-    drawing && TOOL_OPTIONS[drawing.tool].regression ? 'inputs' : 'style',
-  );
+  // A regression trend opens on its Inputs, as TradingView's studies do (provisional, §11); a
+  // Text on its Text tab, its only one but Visibility (TradingView's image of it, 2025; D5a).
+  const [tab, setTab] = useState<Tab>(() => {
+    const options = drawing ? TOOL_OPTIONS[drawing.tool] : null;
+    if (options?.regression) return 'inputs';
+    return options && !options.styleTab ? 'text' : 'style';
+  });
   const dialog = useRef<HTMLDivElement>(null);
   const templates = useTemplates();
   /** The Template menu, open at this place in the window. */
@@ -147,7 +148,15 @@ export function DrawingSettingsDialog({
   cancelRef.current = cancel;
 
   useEffect(() => {
-    dialog.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    // Opened on its Text tab, the text is ready to type over, selected (TradingView's image of a
+    // Text's dialog, 2025, and its GIF of a circle's, November 2024; D5a); else the tab.
+    const area = dialog.current?.querySelector<HTMLTextAreaElement>('[role="tabpanel"] textarea');
+    if (area) {
+      area.focus();
+      area.select();
+    } else {
+      dialog.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (templateOpen.current || templateDialogs.get() !== null) return;
@@ -170,7 +179,8 @@ export function DrawingSettingsDialog({
     set({ ...drawing, style: { ...drawing.style, ...change } });
   const tabs: { tab: Tab; name: string }[] = [
     ...(options.regression ? [{ tab: 'inputs' as const, name: 'Inputs' }] : []),
-    { tab: 'style', name: 'Style' },
+    // A Text's whole look is on its Text tab (TradingView's image of its dialog, 2025; D5a).
+    ...(options.styleTab ? [{ tab: 'style' as const, name: 'Style' }] : []),
     ...(options.text ? [{ tab: 'text' as const, name: 'Text' }] : []),
     // A rotated rectangle's, an ellipse's and an arc's dialogs have none (TradingView's, D4a).
     ...(options.coordinates ? [{ tab: 'coordinates' as const, name: 'Coordinates' }] : []),
@@ -224,6 +234,7 @@ export function DrawingSettingsDialog({
             <TextTab
               text={drawing.style.text}
               names={verticalNamesOf(drawing)}
+              box={options.textBox}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
             />
           )}
@@ -1337,16 +1348,20 @@ function verticalNamesOf(
  * A drawing's Text tab, as TradingView's shows it (its images of a trend line's, a rectangle's
  * and an Arrow mark's, September 2025; D4c): the text's color, size, Bold and Italic on one row,
  * the text under them, then one "Text alignment" row, vertical then horizontal, where the
- * drawing has one.
+ * drawing has one. A Text's has its box's rows instead: Background and Border, each on or off
+ * with its color, and Text wrap (TradingView's image of its dialog, 2025; D5a).
  */
 function TextTab({
   text,
   names,
+  box,
   onText,
 }: {
   text: DrawingText;
   /** The vertical alignments' names and order, or none to choose. */
   names: { names: Record<VAlign, string>; order: readonly VAlign[] } | null;
+  /** The rows of the box round the text (a Text's). */
+  box: boolean;
   onText(change: Partial<DrawingText>): void;
 }) {
   return (
@@ -1357,9 +1372,10 @@ function TextTab({
           <Dropdown
             label="Font size"
             value={String(text.size)}
-            options={[...new Set([...TEXT_SIZES, text.size])]
-              .sort((a, b) => a - b)
-              .map((size) => ({ value: String(size), label: String(size) }))}
+            options={textSizeChoices(text.size).map((size) => ({
+              value: String(size),
+              label: String(size),
+            }))}
             onChange={(value) => onText({ size: Number(value) })}
           />
         </div>
@@ -1388,11 +1404,40 @@ function TextTab({
         className={frame.textArea}
         aria-label="Text"
         placeholder="Add text"
-        rows={4}
+        // A Text's is taller, its text the dialog's main field: 172 px in TradingView's image of
+        // it (2025, measured at 2.5 device px a CSS px); 8 rows of 20 px here, 174 px (D5a).
+        rows={box ? 8 : 4}
         maxLength={MAX_DRAWING_TEXT}
         value={text.value}
         onChange={(event) => onText({ value: event.target.value })}
       />
+      {box && (
+        <>
+          <CheckRow
+            label="Background"
+            checked={text.background.on}
+            onChecked={(on) => onText({ background: { ...text.background, on } })}
+          >
+            <ColorField
+              label="Background"
+              color={text.background.color}
+              onChange={(color) => onText({ background: { ...text.background, color } })}
+            />
+          </CheckRow>
+          <CheckRow
+            label="Border"
+            checked={text.border.on}
+            onChecked={(on) => onText({ border: { ...text.border, on } })}
+          >
+            <ColorField
+              label="Border"
+              color={text.border.color}
+              onChange={(color) => onText({ border: { ...text.border, color } })}
+            />
+          </CheckRow>
+          <Check label="Text wrap" checked={text.wrap} onChange={(wrap) => onText({ wrap })} />
+        </>
+      )}
       {names && (
         <div className={frame.row}>
           <span className={frame.label}>Text alignment</span>

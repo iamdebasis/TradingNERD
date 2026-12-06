@@ -1,3 +1,4 @@
+import type { ChartController } from '@tradingnerd/chart';
 import {
   type Drawing,
   type DrawingLineStyle,
@@ -12,12 +13,14 @@ import {
   useRef,
   useState,
 } from 'react';
+import { isEditable } from '../lib/dom';
 import { readJson, writeJson } from '../lib/storage';
 import { PopupMenu } from '../watchlist/PopupMenu';
 import { ColorEditor, LineStyles, LineWidths } from './ColorEditor';
 import styles from './Drawings.module.css';
 import { drawingStore } from './drawingStore';
 import {
+  AnchorIcon,
   FillColorIcon,
   GearIcon,
   GripIcon,
@@ -29,9 +32,18 @@ import {
   TextColorIcon,
   TrashIcon,
 } from './icons';
-import { hasLine, hasWidth, severalStyle, withFill, withTextColor } from './severalStyle';
+import {
+  anchoredAs,
+  hasLine,
+  hasWidth,
+  severalStyle,
+  sizedText,
+  withFill,
+  withTextColor,
+} from './severalStyle';
 import { templateEntries } from './TemplateMenu';
 import { useTemplates } from './templateStore';
+import { textSizeChoices } from './textSizes';
 
 /** Where the floating toolbar was dragged to, kept in this browser. */
 export const FLOATING_TOOLBAR_KEY = 'tn.drawings.floatingToolbar';
@@ -62,17 +74,23 @@ function readPlace(): Place | null {
  * the grip, shows while they're all of one tool (Help Center, How to apply a template to several
  * tools of the same type at once?), its menu without "Save…" for several. Drawings of different
  * tools get the background's and the text's colors too, a rainbow where they differ, as
- * TradingView's blog GIF of December 2021 shows (D3c2). Its buttons and look are provisional
- * until measured from a screenshot (§11).
+ * TradingView's blog GIF of December 2021 shows (D3c2). A circle's, an ellipse's and a Text's
+ * get their text's color (T), a Text its size after it, and a Text the anchor between Lock and
+ * Remove, pressed while it's anchored (TradingView's GIFs of November 2024 and its images of a
+ * Pin's and a Table's toolbars, 2025 and 2026; D5a). Its buttons and look are provisional until
+ * measured from a screenshot (§11).
  */
 export function FloatingToolbar({
   drawings,
+  chart,
   lockAll,
   onSettings,
   onMore,
 }: {
   /** The drawings selected, in drawing order: one at least. */
   drawings: readonly Drawing[];
+  /** Places a drawing anchored, or back on the bars and prices (the anchor); none yet, no anchor. */
+  chart: ChartController | null;
   /** Lock all drawings is on: none can be removed. */
   lockAll: boolean;
   onSettings(): void;
@@ -85,6 +103,9 @@ export function FloatingToolbar({
   /** The Templates menu, open at this place in the window. */
   const [templatesAt, setTemplatesAt] = useState<Place | null>(null);
   const templatesButton = useRef<HTMLButtonElement>(null);
+  /** A Text's size list, open at this place in the window (D5a). */
+  const [sizesAt, setSizesAt] = useState<Place | null>(null);
+  const sizeButton = useRef<HTMLButtonElement>(null);
   const templates = useTemplates();
   /** The drawings before the color editor opened: its changes are one undo step. */
   const before = useRef<readonly Drawing[] | null>(null);
@@ -106,7 +127,14 @@ export function FloatingToolbar({
   // The thickness and style of those whose line has them: none for highlighters alone (D4b).
   const width = look.line?.width ?? null;
   const lineStyle = look.line?.lineStyle ?? null;
-  const text = oneTool ? null : look.text;
+  const options = TOOL_OPTIONS[tool];
+  // One tool's text color where its toolbar has it (a circle's, an ellipse's, a Text's: D5a).
+  const text = oneTool && !options.toolbarText ? null : look.text;
+  // A Text's size, the first's (D5a).
+  const size = oneTool && options.toolbarSize ? drawing.style.text.size : null;
+  // A Text's anchor: pressed while they're all anchored (D5a).
+  const anchorable = oneTool && options.anchor;
+  const allAnchored = drawings.every((item) => item.anchored !== null);
 
   // Gone while its color was being changed (deselected, removed): what was chosen stays.
   useEffect(
@@ -185,6 +213,12 @@ export function FloatingToolbar({
       role="toolbar"
       aria-label="Drawing toolbar"
       style={place ? { left: place.x, top: place.y } : { visibility: 'hidden' }}
+      // It works on a drawing whose text is typed on the chart without ending the typing, and its
+      // buttons leave the focus in the field typed in (D5a).
+      data-keeps-typing
+      onMouseDown={(event) => {
+        if (drawingStore.get().typing !== null && !isEditable(event.target)) event.preventDefault();
+      }}
     >
       <span className={styles.grip} title="Drag" onPointerDown={grab}>
         <GripIcon />
@@ -279,7 +313,28 @@ export function FloatingToolbar({
           <TextColorIcon color={text.value} mixed={text.mixed} />
         </button>
       )}
-      {(fill || text) && <span className={styles.toolSeparator} />}
+      {size !== null && (
+        <button
+          ref={sizeButton}
+          type="button"
+          className={styles.tool}
+          aria-label="Font size"
+          title="Font size"
+          aria-haspopup="menu"
+          aria-expanded={sizesAt !== null}
+          onClick={(event) => {
+            if (sizesAt) {
+              setSizesAt(null);
+              return;
+            }
+            const at = event.currentTarget.getBoundingClientRect();
+            setSizesAt({ x: Math.round(at.left), y: Math.round(at.bottom + 4) });
+          }}
+        >
+          {size}
+        </button>
+      )}
+      {(fill || text || size !== null) && <span className={styles.toolSeparator} />}
       <button
         type="button"
         className={styles.tool}
@@ -303,6 +358,21 @@ export function FloatingToolbar({
       >
         <PadlockIcon locked={allLocked} />
       </button>
+      {anchorable && (
+        <button
+          type="button"
+          className={`${styles.tool} ${styles.anchorTool}`}
+          aria-label="Anchor"
+          title="Anchor"
+          aria-pressed={allAnchored}
+          disabled={!chart}
+          onClick={() =>
+            drawingStore.updateMany(ids, (current) => anchoredAs(current, !allAnchored, chart))
+          }
+        >
+          <AnchorIcon />
+        </button>
+      )}
       <button
         type="button"
         className={styles.tool}
@@ -340,6 +410,20 @@ export function FloatingToolbar({
             several: drawings.length > 1,
           })}
           onClose={() => setTemplatesAt(null)}
+        />
+      )}
+      {sizesAt && size !== null && (
+        <PopupMenu
+          x={sizesAt.x}
+          y={sizesAt.y}
+          label="Font size"
+          anchor={sizeButton.current}
+          items={textSizeChoices(size).map((choice) => ({
+            label: String(choice),
+            checked: choice === size,
+            onSelect: () => drawingStore.updateMany(ids, (current) => sizedText(current, choice)),
+          }))}
+          onClose={() => setSizesAt(null)}
         />
       )}
       {popup === 'color' && (

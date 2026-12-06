@@ -3,6 +3,7 @@ import {
   type Drawing,
   type DrawingPoint,
   type DrawingStyle,
+  type DrawingText,
   type DrawingTool,
   defaultDrawingStyle,
   MAX_DRAWING_POINTS,
@@ -1690,5 +1691,346 @@ describe('the Arrows (D4c)', () => {
     const mark = given('up', 'arrow-mark-up', [[10, 200]]);
     engine.setDrawings([mark]);
     expect(engine.shapes(0)[0]?.axis).toEqual([{ x: 105, y: 300, price: 200, time: at(10) }]);
+  });
+});
+
+describe('the Text and typing on the chart (D5a)', () => {
+  let typed: [string, Drawing | null][];
+
+  beforeEach(() => {
+    typed = [];
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onToolDone: () => toolDone++,
+      onType: (id, added) => typed.push([id, added]),
+      newId: () => `n${++ids}`,
+    });
+  });
+
+  /** A Text at a bar and price, its text 12 px unless given (7.2 px a character here). */
+  function textAt(
+    id: string,
+    bar: number,
+    price: number,
+    text: Partial<DrawingText> = {},
+    options: Partial<Drawing> = {},
+  ): Drawing {
+    const drawing = given(id, 'text', [[bar, price]], options);
+    const { style } = drawing;
+    return { ...drawing, style: { ...style, text: { ...style.text, size: 12, ...text } } };
+  }
+
+  /** A drawing's shape on the price pane, as the engine has it now. */
+  function shapeOn(id: string) {
+    const shape = engine.shapes(0).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on the price pane`);
+    return shape;
+  }
+
+  /** A drawing with this text. */
+  const withText = (drawing: Drawing, value: string): Drawing => ({
+    ...drawing,
+    style: { ...drawing.style, text: { ...drawing.style.text, value } },
+  });
+
+  it('places a Text with one click and types in it at once, saving nothing until it has text', () => {
+    engine.setSettings({ tool: 'text' });
+    click(105, 300);
+    expect(edits).toHaveLength(0);
+    expect(typed.map(([id, added]) => [id, added?.tool, added?.points])).toEqual([
+      ['n1', 'text', [{ time: at(10), price: 200 }]],
+    ]);
+    expect(engine.typingId()).toBe('n1');
+    expect(engine.selection()).toEqual(['n1']);
+    expect(toolDone).toBe(1);
+    // "Add text" in its box, faint, the box's top left where it was clicked.
+    const { field } = shapeOn('n1');
+    expect(field?.lines).toEqual(['Add text']);
+    expect(field?.placeholder).toBe(true);
+    expect(field?.box).toMatchObject({ left: 105, top: 300 });
+    expect(engine.textField('n1')).toMatchObject({ pane: 0, field: { lines: ['Add text'] } });
+  });
+
+  it('lays a Text’s lines out in its box, which takes a press anywhere on it', () => {
+    engine.setDrawings([textAt('t', 10, 200, { value: 'Hi\nthere' })]);
+    const shape = shapeOn('t');
+    // 12 px: padded 2, its lines 12 apart, "there" 36 px wide.
+    expect(shape.field).toMatchObject({
+      left: 107,
+      top: 302,
+      width: 36,
+      height: 24,
+      lines: ['Hi', 'there'],
+      placeholder: false,
+    });
+    expect(shape.field?.box).toEqual({ left: 105, top: 300, right: 145, bottom: 328 });
+    expect(shape.handles).toEqual([]);
+    expect(shape.axis).toEqual([{ x: 105, y: 300, price: 200, time: at(10) }]);
+    expect(engine.hitTest(0, 144, 327)).toEqual({ id: 't', handle: null });
+    expect(engine.hitTest(0, 146, 320)).toBeNull();
+    expect(engine.hitTest(0, 120, 299)).toBeNull();
+  });
+
+  it('types in a Text with a second click on it, and moves it with a drag', () => {
+    engine.setDrawings([textAt('t', 10, 200, { value: 'Hi' })]);
+    // The first click selects it.
+    click(110, 305);
+    expect(engine.selection()).toEqual(['t']);
+    expect(typed).toEqual([]);
+    // The second types in it.
+    click(110, 305);
+    expect(typed).toEqual([['t', null]]);
+    expect(engine.typingId()).toBe('t');
+    expect(edits).toHaveLength(0);
+    engine.stopTyping();
+    expect(engine.typingId()).toBeNull();
+    // A drag moves it, 10 bars on and 20 px up, and doesn't type.
+    drag([110, 305], [210, 285]);
+    expect(lastEdit()[0]?.points).toEqual([{ time: at(20), price: 220 }]);
+    expect(typed).toHaveLength(1);
+  });
+
+  it('shows an I-beam over the text a click types in, a pointer over one not selected', () => {
+    engine.setDrawings([textAt('t', 10, 200, { value: 'Hi' })]);
+    engine.pointerMove(input(110, 305), false);
+    expect(host.cursor).toBe('pointer');
+    engine.select(['t']);
+    engine.pointerMove(input(111, 305), false);
+    expect(host.cursor).toBe('text');
+    engine.pointerMove(input(400, 100), false);
+    expect(host.cursor).toBe('crosshair');
+  });
+
+  it('shows "+ Add text" on a rectangle selected alone with none, while the pointer is on it', () => {
+    const rect = given('r', 'rectangle', [
+      [10, 300],
+      [30, 200],
+    ]);
+    engine.setDrawings([
+      { ...rect, style: { ...rect.style, fill: { ...rect.style.fill, on: false } } },
+    ]);
+    // Not selected: nothing in its middle takes a press.
+    expect(engine.hitTest(0, 205, 250)).toBeNull();
+    engine.select(['r']);
+    // Selected, its place takes a press whether it shows or not; 14 px: 84 px wide, centred.
+    const place = engine.addTextField(shapeOn('r'));
+    expect(place?.lines).toEqual(['+ Add text']);
+    expect(place?.placeholder).toBe(true);
+    expect(place?.left).toBeCloseTo(205 - 42, 9);
+    expect(place?.top).toBeCloseTo(250 - 7, 9);
+    expect(engine.hitTest(0, 205, 250)).toEqual({ id: 'r', handle: null });
+    // It shows once the pointer is on the rectangle, and goes when it leaves.
+    expect(engine.addTextShown(shapeOn('r'))).toBeNull();
+    engine.pointerMove(input(205, 250), false);
+    expect(engine.addTextShown(shapeOn('r'))?.lines).toEqual(['+ Add text']);
+    expect(host.cursor).toBe('text');
+    engine.pointerMove(input(500, 50), false);
+    expect(engine.addTextShown(shapeOn('r'))).toBeNull();
+    // A click on it types; while it's typed in, the app's field holds "Add text", the canvas none.
+    click(205, 250);
+    expect(typed).toEqual([['r', null]]);
+    expect(engine.typingId()).toBe('r');
+    expect(engine.addTextField(shapeOn('r'))).toBeNull();
+    expect(engine.textField('r')?.field.lines).toEqual(['Add text']);
+  });
+
+  it('has no "+ Add text" for two selected, a locked one, one with text, or a tool chosen', () => {
+    const a = given('a', 'rectangle', [
+      [10, 300],
+      [30, 200],
+    ]);
+    const b = given('b', 'rectangle', [
+      [40, 300],
+      [60, 200],
+    ]);
+    engine.setDrawings([a, b]);
+    engine.select(['a', 'b']);
+    expect(engine.addTextField(shapeOn('a'))).toBeNull();
+    expect(engine.addTextField(shapeOn('b'))).toBeNull();
+    engine.setDrawings([{ ...a, locked: true }, withText(b, 'Hi')]);
+    engine.select(['a']);
+    expect(engine.addTextField(shapeOn('a'))).toBeNull();
+    engine.select(['b']);
+    expect(engine.addTextField(shapeOn('b'))).toBeNull();
+    expect(shapeOn('b').field?.lines).toEqual(['Hi']);
+    engine.setDrawings([a, b]);
+    engine.select(['a']);
+    expect(engine.addTextField(shapeOn('a'))).not.toBeNull();
+    engine.setSettings({ tool: 'trend-line' });
+    expect(engine.addTextField(shapeOn('a'))).toBeNull();
+  });
+
+  it('hides a selected circle’s centre handle while its middle holds its text or "+ Add text"', () => {
+    const circle = given('c', 'circle', [
+      [10, 200],
+      [20, 200],
+    ]);
+    engine.setDrawings([circle]);
+    const points = () => engine.handlesOf(shapeOn('c')).map((handle) => handle.point);
+    // Hovered on its edge point, not selected: both.
+    engine.pointerMove(input(205, 300), false);
+    expect(points()).toEqual([0, 1]);
+    // Selected with the pointer on it: "+ Add text" in its middle, its edge point's alone.
+    engine.select(['c']);
+    expect(engine.addTextShown(shapeOn('c'))?.lines).toEqual(['+ Add text']);
+    expect(points()).toEqual([1]);
+    // The pointer away: both, and no "+ Add text" (TradingView's image of September 2025).
+    engine.pointerMove(input(600, 50), false);
+    expect(engine.addTextShown(shapeOn('c'))).toBeNull();
+    expect(points()).toEqual([0, 1]);
+    // A press on its middle types in it, rather than moving it by its centre.
+    expect(engine.hitTest(0, 105, 300)).toEqual({ id: 'c', handle: null });
+    // With text, its centre's handle stays hidden with the pointer away too.
+    engine.setDrawings([withText(circle, 'Look')]);
+    expect(points()).toEqual([1]);
+  });
+
+  it('gives the press on a selected drawing’s text to it, as its handles, over a line on top', () => {
+    const circle = given('c', 'circle', [
+      [10, 200],
+      [20, 200],
+    ]);
+    // A trend line over the circle's middle, drawn after it, so on top of it.
+    const line = given('l', 'trend-line', [
+      [0, 250],
+      [20, 150],
+    ]);
+    engine.setDrawings([circle, line]);
+    // Not selected, the line on top takes it.
+    expect(engine.hitTest(0, 105, 300)).toEqual({ id: 'l', handle: null });
+    engine.select(['c']);
+    // Selected alone, its "+ Add text" does: hovered, it shows, its centre's handle hidden.
+    expect(engine.hitTest(0, 105, 300)).toEqual({ id: 'c', handle: null });
+    engine.pointerMove(input(105, 300), false);
+    expect(engine.isHovered('c')).toBe(true);
+    expect(engine.addTextShown(shapeOn('c'))?.lines).toEqual(['+ Add text']);
+    expect(engine.handlesOf(shapeOn('c')).map((handle) => handle.point)).toEqual([1]);
+    expect(host.cursor).toBe('text');
+    // A drag from it moves the circle, the line staying where it is.
+    drag([105, 300], [125, 290]);
+    expect(lastEdit().find((drawing) => drawing.id === 'c')?.points).toEqual([
+      { time: at(12), price: 210 },
+      { time: at(22), price: 210 },
+    ]);
+    expect(lastEdit().find((drawing) => drawing.id === 'l')?.points).toEqual(line.points);
+    // With text, its text takes the press too, and a click on it types.
+    engine.setDrawings([withText(circle, 'Look'), line]);
+    engine.select(['c']);
+    click(105, 300);
+    expect(typed).toEqual([['c', null]]);
+  });
+
+  it('sets a wrapped Text’s width by its handle, at its box’s right edge halfway down', () => {
+    engine.setDrawings([
+      textAt('t', 10, 200, { value: 'Hello world', wrap: true, wrapWidth: 100 }),
+    ]);
+    // 100 px wide, padded 2: its box from x 105 to 209, y 300 to 316.
+    expect(shapeOn('t').handles).toEqual([{ x: 209, y: 308, point: 1, square: true }]);
+    engine.select(['t']);
+    drag([209, 308], [239, 300]);
+    expect(lastEdit()[0]?.style.text.wrapWidth).toBe(130);
+    // No narrower than 20 px; its point stays.
+    drag([239, 308], [0, 308]);
+    expect(lastEdit()[0]?.style.text.wrapWidth).toBe(20);
+    expect(lastEdit()[0]?.points).toEqual([{ time: at(10), price: 200 }]);
+  });
+
+  it('keeps an anchored Text at its shares of its pane as the chart scrolls, moved by pixels', () => {
+    const anchored = textAt('t', 10, 200, { value: 'A' }, { anchored: { x: 0.25, y: 0.5 } });
+    engine.setDrawings([anchored]);
+    expect(shapeOn('t').field?.box).toMatchObject({ left: 200, top: 250 });
+    // Its place isn't a time and price: nothing on the axes.
+    expect(shapeOn('t').axis).toEqual([]);
+    host.shift = 50;
+    expect(shapeOn('t').field?.box).toMatchObject({ left: 200, top: 250 });
+    // A drag moves it by the pointer's pixels, across and down.
+    drag([202, 252], [242, 302]);
+    const moved = lastEdit()[0];
+    expect(moved?.anchored?.x).toBeCloseTo(0.3, 12);
+    expect(moved?.anchored?.y).toBeCloseTo(0.6, 12);
+    expect(moved?.points).toEqual(anchored.points);
+    // The arrow keys: a bar's width a press across, a pixel up or down.
+    engine.nudge(2, 0);
+    expect(lastEdit()[0]?.anchored?.x).toBeCloseTo(0.325, 12);
+    engine.nudge(0, -10);
+    expect(lastEdit()[0]?.anchored?.y).toBeCloseTo(0.58, 12);
+    // Kept on its pane, however far it's dragged.
+    drag([262, 292], [2000, -400]);
+    expect(lastEdit()[0]?.anchored).toEqual({ x: 1, y: 0 });
+  });
+
+  it('anchors a Text where it shows, and lets it go to the time and price there', () => {
+    const text = textAt('t', 10, 200, { value: 'A' });
+    const on = engine.anchorToggled(text, true);
+    expect(on?.anchored).toEqual({ x: 105 / 800, y: 0.6 });
+    expect(on?.points).toEqual(text.points);
+    if (!on) throw new Error('not anchored');
+    // Let go after a scroll: where it shows now, between bars too.
+    host.shift = 50;
+    expect(engine.anchorToggled(on, false)).toMatchObject({
+      anchored: null,
+      points: [{ time: at(5), price: 200 }],
+    });
+    host.shift = 45;
+    expect(engine.anchorToggled(on, false)?.points).toEqual([{ time: at(5.5), price: 200 }]);
+    // Itself when it's so already, or for a tool that can't be anchored.
+    expect(engine.anchorToggled(text, false)).toBe(text);
+    const line = given('l', 'trend-line', [
+      [10, 200],
+      [20, 250],
+    ]);
+    expect(engine.anchorToggled(line, true)).toBe(line);
+  });
+
+  it('stops typing when its drawing goes, or when the app’s field closes', () => {
+    engine.setSettings({ tool: 'text' });
+    click(105, 300);
+    expect(engine.typingId()).toBe('n1');
+    // The app keeps an empty Text only while it's typed in: gone, typing stops.
+    engine.setDrawings([]);
+    expect(engine.typingId()).toBeNull();
+    engine.setSettings({ tool: null });
+    engine.setDrawings([textAt('t', 10, 200, { value: 'Hi' })]);
+    engine.select(['t']);
+    click(110, 305);
+    expect(engine.typingId()).toBe('t');
+    engine.stopTyping();
+    expect(engine.typingId()).toBeNull();
+  });
+
+  it('lays out a shape typed in exactly as typed, a blank line too', () => {
+    const rect = given('r', 'rectangle', [
+      [10, 300],
+      [30, 200],
+    ]);
+    engine.setDrawings([rect]);
+    engine.select(['r']);
+    click(205, 250);
+    expect(engine.typingId()).toBe('r');
+    // The app's field holds a line break: both lines kept.
+    engine.setDrawings([withText(rect, '\n')]);
+    expect(engine.textField('r')?.field.lines).toEqual(['', '']);
+    // Typing over, a blank text is none: the field would hold "Add text" again.
+    engine.stopTyping();
+    expect(shapeOn('r').field).toBeNull();
+    expect(engine.textField('r')?.field.lines).toEqual(['Add text']);
+  });
+
+  it('selects a Text with a Ctrl/⌘ box touching its box', () => {
+    engine.setDrawings([textAt('t', 10, 200, { value: 'Hi' })]);
+    // "Hi" 14.4 px wide: its box from (105, 300) to (123.4, 316).
+    drag([60, 260], [110, 305], { mod: true });
+    expect(engine.selection()).toEqual(['t']);
+  });
+
+  it('doesn’t type in a locked Text', () => {
+    engine.setDrawings([textAt('t', 10, 200, { value: 'Hi' }, { locked: true })]);
+    engine.select(['t']);
+    click(110, 305);
+    expect(typed).toEqual([]);
+    expect(engine.typingId()).toBeNull();
+    engine.pointerMove(input(111, 305), false);
+    expect(host.cursor).toBe('pointer');
   });
 });

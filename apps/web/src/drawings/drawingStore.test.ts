@@ -1162,3 +1162,156 @@ describe('“Manage layout drawings” in the store (D3c3)', () => {
     expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual([]);
   });
 });
+
+describe('typing on the chart (D5a)', () => {
+  const SYMBOL = 'BINANCE:XRPUSDT';
+  const at = { time: 1_700_000_000, price: 1 };
+  const text = (id: string): Drawing => newDrawing(id, 'text', [at]);
+  const box = (id: string): Drawing =>
+    newDrawing(id, 'rectangle', [at, { time: 1_700_003_600, price: 2 }]);
+  const textOf = (store: DrawingStore, id: string) =>
+    store.get().drawings.find((drawing) => drawing.id === id)?.style.text.value;
+
+  it('shows a new Text as it’s typed, saved and one undo step once typing ends', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.edit([line('a')]);
+    await store.whenSaved();
+    const saves = gateway.saves.length;
+    store.beginTyping('t', text('t'));
+    expect(store.get().typing).toBe('t');
+    store.typed('t', 'H');
+    store.typed('t', 'Hi');
+    expect(textOf(store, 't')).toBe('Hi');
+    await store.whenSaved();
+    expect(gateway.saves).toHaveLength(saves);
+    store.endTyping();
+    expect(store.get().typing).toBeNull();
+    await store.whenSaved();
+    const held = gateway.held.get(SYMBOL);
+    expect(held?.map((drawing) => drawing.id)).toEqual(['a', 't']);
+    expect(held?.[1]?.style.text.value).toBe('Hi');
+    store.undo();
+    expect(store.get().drawings.map((drawing) => drawing.id)).toEqual(['a']);
+    store.redo();
+    expect(textOf(store, 't')).toBe('Hi');
+  });
+
+  it('leaves nothing of a new Text never typed in: no step, nothing saved, gone once not selected', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.beginTyping('t', text('t'));
+    store.setSelection(['t']);
+    store.endTyping();
+    // Still there while it's selected, for its toolbar, menu and settings.
+    expect(store.get().drawings.map((drawing) => drawing.id)).toEqual(['t']);
+    store.updateMany(['t'], (drawing) => ({
+      ...drawing,
+      style: { ...drawing.style, text: { ...drawing.style.text, color: '#F23645' } },
+    }));
+    expect(store.get().canUndo).toBe(false);
+    await store.whenSaved();
+    expect(gateway.saves).toEqual([]);
+    store.setSelection([]);
+    expect(store.get().drawings).toEqual([]);
+    expect(store.get().canUndo).toBe(false);
+  });
+
+  it('saves a Text left with only spaces as none, and drops it once it’s let go', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.edit([line('a')]);
+    store.beginTyping('t', text('t'));
+    store.typed('t', ' \n ');
+    store.endTyping();
+    expect(store.get().drawings.map((drawing) => drawing.id)).toEqual(['a']);
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.map((drawing) => drawing.id)).toEqual(['a']);
+    store.undo();
+    expect(store.get().drawings).toEqual([]);
+  });
+
+  it('keeps what’s typed in a drawing already there, the floating toolbar’s changes in the same step', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([box('r')]);
+    const before = store.get().drawings;
+    store.beginTyping('r', null);
+    store.typed('r', 'Look');
+    store.updateMany(['r'], (drawing) => ({
+      ...drawing,
+      style: { ...drawing.style, color: '#F23645' },
+    }));
+    store.typed('r', 'Look first');
+    store.endTyping();
+    const typed = store.get().drawings[0];
+    expect([typed?.style.text.value, typed?.style.color]).toEqual(['Look first', '#F23645']);
+    store.undo();
+    expect(store.get().drawings).toBe(before);
+    store.redo();
+    expect(textOf(store, 'r')).toBe('Look first');
+  });
+
+  it('makes no step when typing changes nothing, and ends it before an undo or another symbol', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.edit([box('r')]);
+    store.beginTyping('r', null);
+    store.endTyping();
+    store.undo();
+    expect(store.get().drawings).toEqual([]);
+    store.redo();
+    store.beginTyping('r', null);
+    store.typed('r', 'x');
+    store.undo();
+    expect([store.get().typing, textOf(store, 'r')]).toEqual([null, '']);
+    store.beginTyping('r', null);
+    store.typed('r', 'y');
+    await ready(store, 'BINANCE:BTCUSDT');
+    expect(store.get().typing).toBeNull();
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.[0]?.style.text.value).toBe('y');
+  });
+
+  it('types in a Text placed before the symbol’s drawings came, one step on them once they do', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set(SYMBOL, [line('a')]);
+    gateway.hold = true;
+    const store = storeOf(gateway);
+    store.setSymbol(SYMBOL);
+    store.beginTyping('t', text('t'));
+    store.typed('t', 'Early');
+    gateway.answer();
+    await settle();
+    expect(store.get().drawings.map((drawing) => drawing.id)).toEqual(['a', 't']);
+    expect(store.get().typing).toBe('t');
+    store.typed('t', 'Early bird');
+    store.endTyping();
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.[1]?.style.text.value).toBe('Early bird');
+    store.undo();
+    expect(store.get().drawings.map((drawing) => drawing.id)).toEqual(['a']);
+  });
+
+  it('ignores text for a drawing not typed in, and typing in a drawing that isn’t there', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([box('r')]);
+    store.typed('r', 'nope');
+    expect(textOf(store, 'r')).toBe('');
+    store.beginTyping('missing', null);
+    expect(store.get().typing).toBeNull();
+  });
+
+  it('remembers the Text as the Annotation group’s choice', () => {
+    const store = new DrawingStore(new FakeGateway());
+    expect(store.get().prefs.annotationTool).toBe('text');
+    store.setTool('text');
+    expect(new DrawingStore(new FakeGateway()).get().prefs.annotationTool).toBe('text');
+    expect(sanitizeToolbar({ annotationTool: 'ray' }).annotationTool).toBe('text');
+  });
+});

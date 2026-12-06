@@ -413,6 +413,17 @@
   color: var(--color-text);
 }
 
+/*
+ * The anchor while its drawing is anchored (D5a): TradingView's light theme fills it #2E2E2E with
+ * a white anchor (its image of a table's toolbar, 2025: a 34 px square, measured); ours is the
+ * dark theme's same inverted look, as a checked menu row has it (provisional, §11).
+ */
+.anchorTool[aria-pressed="true"],
+.anchorTool[aria-pressed="true"]:hover {
+  background: var(--color-bright);
+  color: var(--color-bg);
+}
+
 /* Remove with nothing it can remove (locked drawings, Lock all): greyed out (ours, §11). */
 .tool:disabled {
   color: var(--color-avatar-text);
@@ -530,4 +541,36 @@
   color: var(--color-text);
   font: inherit;
   outline: none;
+}
+
+/*
+ * The field a drawing's text is typed in on the chart (D5a): see-through, borderless and the
+ * size of its text, so its lines fall where the chart paints them; its place, font, line height,
+ * colors and wrapping are set as it's typed (DrawingTextEditor's fieldStyle). Over the chart,
+ * under the floating toolbar.
+ */
+.typingField {
+  position: absolute;
+  z-index: 3;
+  box-sizing: content-box;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  text-align: left;
+  text-indent: 0;
+  text-transform: none;
+  letter-spacing: normal;
+  word-spacing: normal;
+  word-break: normal;
+  tab-size: 1;
+  cursor: text;
+  scrollbar-width: none;
+}
+
+.typingField::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
 }

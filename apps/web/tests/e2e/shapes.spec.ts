@@ -635,6 +635,9 @@ test('gives every shape its line’s color, thickness and style on the floating 
       'Templates',
       ...(tool === 'highlighter' ? ['Line color'] : line),
       ...(filled ? ['Background color'] : []),
+      // A circle's and an ellipse's text color too, with text or without; not a rectangle's
+      // (TradingView's GIFs of November 2024; D5a).
+      ...(tool === 'circle' || tool === 'ellipse' ? ['Text color'] : []),
       ...rest,
     ];
     await expect

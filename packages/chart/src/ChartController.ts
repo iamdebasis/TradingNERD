@@ -47,6 +47,7 @@ import {
 } from './drawings/DrawingEngine';
 import { DrawingLayer, type DrawingLayerHost } from './drawings/DrawingLayer';
 import type { Pt } from './drawings/geometry';
+import { moveField, type TextField } from './drawings/textBox';
 import { formatCountdown, formatCrosshairTime, formatTickMark, formatValue } from './format';
 import {
   type IndicatorDebugState,
@@ -315,6 +316,10 @@ export class ChartController {
   /** When a release last finished a Path or Polyline by a click on its point (event time, ms). */
   private placedByClickAt = Number.NEGATIVE_INFINITY;
   private drawingCursor: string | null = null;
+  /** A canvas of its own that measures the drawings' text (D5a), made when first asked. */
+  private textContext: CanvasRenderingContext2D | null = null;
+  /** The font last given it, as given (the canvas writes it back its own way). */
+  private textFont = '';
   private bars: Bar[] = [];
   /** Some bar's body has a script's barcolor() color. */
   private recolored = false;
@@ -1000,6 +1005,35 @@ export class ChartController {
   }
 
   /**
+   * Where the field to type a drawing's text in goes (D5a), in px from the chart's top left: its
+   * text's field as the canvas lays it out, or the one "Add text" would have. Null when it isn't
+   * on the chart now.
+   */
+  drawingTextField(id: string): TextField | null {
+    const placed = this.drawings.textField(id);
+    const top = placed ? this.paneTops()[placed.pane] : undefined;
+    return placed && top !== undefined ? moveField(placed.field, 0, top) : null;
+  }
+
+  /** The drawing whose text is typed on the chart now, or null (D5a). */
+  drawingTypingId(): string | null {
+    return this.drawings.typingId();
+  }
+
+  /** The app's field for typing closed: the drawing's text is painted again (D5a). */
+  stopDrawingTyping(): void {
+    this.drawings.stopTyping();
+  }
+
+  /**
+   * A drawing anchored to its place on its pane, or back to the chart's bars and prices, where it
+   * shows now (D5a): null when it can't be placed now.
+   */
+  drawingAnchored(drawing: Drawing, on: boolean): Drawing | null {
+    return this.drawings.anchorToggled(drawing, on);
+  }
+
+  /**
    * The drawings' state for the browser tests: the engine's, and each pane's drawings as shown
    * (their points, handles and lines in chart px from the chart's top left).
    */
@@ -1021,6 +1055,24 @@ export class ChartController {
       axisLabels: boolean;
       /** Its solid parts and their edges: an Arrow marker's body, an Arrow mark (D4c). */
       bodies: { points: Pt[]; edge: number }[];
+      /**
+       * Its handles as painted now: a selected or hovered drawing's, a selected circle's without
+       * its centre's while its middle holds its text (D5a); none for any other.
+       */
+      shownHandles: Pt[];
+      /**
+       * Its text's field as painted now: its lines' block, its lines, and a Text's box; or the
+       * "+ Add text" shown while the pointer is on a shape selected alone (D5a).
+       */
+      field: {
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+        lines: string[];
+        placeholder: boolean;
+        box: { left: number; top: number; right: number; bottom: number } | null;
+      } | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1028,6 +1080,7 @@ export class ChartController {
       this.drawings.shapes(pane).map((shape) => {
         const top = tops[pane] ?? 0;
         const move = (point: Pt) => ({ x: point.x, y: point.y + top });
+        const field = shape.field ?? this.drawings.addTextShown(shape);
         return {
           id: shape.drawing.id,
           pane,
@@ -1047,6 +1100,24 @@ export class ChartController {
           arrows: shape.arrows.map((arrow) => arrow.map(move)),
           axisLabels: shape.axisLabels,
           bodies: shape.bodies.map((body) => ({ points: body.points.map(move), edge: body.edge })),
+          shownHandles: this.drawings.showsHandles(shape.drawing)
+            ? this.drawings.handlesOf(shape).map(move)
+            : [],
+          field: field
+            ? {
+                left: field.left,
+                top: field.top + top,
+                width: field.width,
+                height: field.height,
+                lines: field.lines,
+                placeholder: field.placeholder,
+                box: field.box && {
+                  ...field.box,
+                  top: field.box.top + top,
+                  bottom: field.box.bottom + top,
+                },
+              }
+            : null,
         };
       }),
     );
@@ -1176,7 +1247,21 @@ export class ChartController {
         this.drawingCursor = cursor;
         this.applyDrawingCursor();
       },
+      fontFamily: this.theme.fontFamily,
+      measureText: (text, font) => this.measureText(text, font),
     };
+  }
+
+  /** A line of text's width in a CSS font, as the drawings' canvas measures it (D5a). */
+  private measureText(text: string, font: string): number {
+    this.textContext ??= document.createElement('canvas').getContext('2d');
+    const ctx = this.textContext;
+    if (!ctx) return text.length * this.theme.fontSize * 0.6;
+    if (this.textFont !== font) {
+      ctx.font = font;
+      this.textFont = font;
+    }
+    return ctx.measureText(text).width;
   }
 
   /**

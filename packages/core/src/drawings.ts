@@ -90,9 +90,21 @@ export const GEOMETRIC_TOOLS = [...BRUSH_TOOLS, ...ARROW_TOOLS, ...SHAPE_TOOLS] 
  */
 export const CLICK_TOOLS = ['path', 'polyline'] as const;
 
-/** Every tool a drawing can be made with (later milestones add text and measuring). */
-export const DRAWING_TOOLS = [...TREND_LINE_TOOLS, ...GEOMETRIC_TOOLS] as const;
+/**
+ * The Text and notes section of TradingView's Annotation group, the toolbar's group after its
+ * Geometric shapes ("TEXT AND NOTES", its menu's first section in its image of spring 2026, the
+ * last seen; docs/SPEC.md §4.31): the Text (D5a); the notes, a later milestone's (D5b).
+ */
+export const ANNOTATION_TOOLS = ['text'] as const;
+
+/** Every tool a drawing can be made with (a later milestone adds measuring). */
+export const DRAWING_TOOLS = [
+  ...TREND_LINE_TOOLS,
+  ...GEOMETRIC_TOOLS,
+  ...ANNOTATION_TOOLS,
+] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
+export type AnnotationTool = (typeof ANNOTATION_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
 export type ShapeTool = (typeof SHAPE_TOOLS)[number];
 export type BrushTool = (typeof BRUSH_TOOLS)[number];
@@ -150,6 +162,11 @@ export function isGeometricTool(value: unknown): value is GeometricTool {
   return typeof value === 'string' && (GEOMETRIC_TOOLS as readonly string[]).includes(value);
 }
 
+/** In TradingView's Annotation group: its toolbar button and menu (D5a). */
+export function isAnnotationTool(value: unknown): value is AnnotationTool {
+  return typeof value === 'string' && (ANNOTATION_TOOLS as readonly string[]).includes(value);
+}
+
 /** Drawn click by click, its points as many as clicked (Path, Polyline). */
 export function isClickTool(value: unknown): value is ClickTool {
   return typeof value === 'string' && (CLICK_TOOLS as readonly string[]).includes(value);
@@ -205,6 +222,7 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   arc: 'Arc',
   curve: 'Curve',
   'double-curve': 'Double curve',
+  text: 'Text',
 };
 
 /**
@@ -232,7 +250,8 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * Bézier control points). The tools of any number of points (`hasAnyPoints`) keep at least two.
  * An Arrow marker's tail then its tip, the second click setting its direction (TradingView's
  * blog, Arrow marker, 22 May 2020); an Arrow mark's tip, its one handle (its Help Center images,
- * September 2025; D4c).
+ * September 2025; D4c). A Text's one point, its box's top left (TradingView's image of a selected
+ * Text, 2025: its price mark level with the box's top; D5a).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -268,6 +287,7 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   arc: 3,
   curve: 3,
   'double-curve': 4,
+  text: 1,
 };
 
 /** Whether a drawing of this tool may keep this many points. */
@@ -337,9 +357,10 @@ export interface ToolOptions {
    * "Text alignment" row's Top above it, Middle inside, Bottom under it ('box', a rectangle); or
    * in its middle, with no alignment to choose ('centre', a circle's and an ellipse's). With no
    * alignment either: at an Arrow marker's tail, on the side away from its tip ('marker'); under
-   * an Arrow mark up, over an Arrow mark down ('mark'; their images, 2025 and 2026; D4c).
+   * an Arrow mark up, over an Arrow mark down ('mark'; their images, 2025 and 2026; D4c). In a
+   * box whose top left is its one point ('point', the Text's: TradingView's image of 2025; D5a).
    */
-  textPlace: 'line' | 'box' | 'centre' | 'marker' | 'mark';
+  textPlace: 'line' | 'box' | 'centre' | 'marker' | 'mark' | 'point';
   /**
    * Its line, or its body, is a color alone, with its opacity: no thickness or line style to
    * choose (the Highlighter: "You can change the color and transparency": TradingView's blog, 11
@@ -354,6 +375,42 @@ export interface ToolOptions {
    * background starts off (D4b, provisional §11).
    */
   toolbarFill: boolean;
+  /**
+   * The floating toolbar's Text color button (T), for one drawing of the tool, with or without a
+   * text: a circle's, an ellipse's and a Text's (TradingView's GIFs of them, November 2024), not a
+   * rectangle's (its GIF of typing in one, November 2024: none before or after; D5a).
+   */
+  toolbarText: boolean;
+  /**
+   * The floating toolbar's Font size drop-down after the T: a Text's ("24" in TradingView's GIF
+   * of one, November 2024; a Pin's "14", 2026; D5a). The shapes' toolbars have none.
+   */
+  toolbarSize: boolean;
+  /**
+   * Its text is typed on the chart: a click on its text field while it's selected, or on its
+   * "+ Add text" while it has none, opens a field there ("you just need to click on the text
+   * field, and you can type": TradingView's Help Center, Text, and Circle and ellipse; its GIFs
+   * of a rectangle, a circle and an ellipse, November 2024; D5a). A new Text opens it at once.
+   */
+  typing: boolean;
+  /**
+   * The box round its text: the Text tab's Background, Border and Text wrap rows (TradingView's
+   * Help Center, Text: "Background", "Border", "Text Wrap"; its image of the Text's dialog, 2025;
+   * D5a).
+   */
+  textBox: boolean;
+  /**
+   * It can be anchored to its place on its pane, staying there as the chart scrolls and zooms
+   * (the Charting Library's v32.0.0, 1 July 2026: "Use the Text tool with the Anchor option
+   * switched on"; the floating toolbar's anchor and the menu's Anchor: TradingView's blog,
+   * Anchor tables, 3 February 2025; D5a).
+   */
+  anchor: boolean;
+  /**
+   * The Style tab: the Text's dialog has none, its whole look on its Text tab (TradingView's
+   * image of it, 2025: "Text" and "Visibility"; D5a).
+   */
+  styleTab: boolean;
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -377,6 +434,12 @@ const NO_OPTIONS: ToolOptions = {
   textPlace: 'line',
   colorOnly: false,
   toolbarFill: false,
+  toolbarText: false,
+  toolbarSize: false,
+  typing: false,
+  textBox: false,
+  anchor: false,
+  styleTab: true,
 };
 const TREND_OPTIONS: ToolOptions = {
   ...NO_OPTIONS,
@@ -447,12 +510,27 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'inside-pitchfork': PITCHFORK_OPTIONS,
   // Its dialog's Style tab: Extend (one drop-down), Border, Middle line, Background; then Text,
   // Coordinates and Visibility (TradingView's images of it, September 2025).
-  rectangle: { ...SHAPE_OPTIONS, extendMenu: true, middleLine: true, text: true, textPlace: 'box' },
+  // Its text typed on the chart, as a circle's and an ellipse's (D5a).
+  rectangle: {
+    ...SHAPE_OPTIONS,
+    extendMenu: true,
+    middleLine: true,
+    text: true,
+    textPlace: 'box',
+    typing: true,
+  },
   // Style and Visibility only (its images of August 2026).
   'rotated-rectangle': { ...SHAPE_OPTIONS, coordinates: false },
-  circle: { ...SHAPE_OPTIONS, text: true, textPlace: 'centre' },
+  circle: { ...SHAPE_OPTIONS, text: true, textPlace: 'centre', typing: true, toolbarText: true },
   // Style, Text and Visibility: no Coordinates (its image of September 2025).
-  ellipse: { ...SHAPE_OPTIONS, text: true, textPlace: 'centre', coordinates: false },
+  ellipse: {
+    ...SHAPE_OPTIONS,
+    text: true,
+    textPlace: 'centre',
+    coordinates: false,
+    typing: true,
+    toolbarText: true,
+  },
   triangle: SHAPE_OPTIONS,
   arc: { ...SHAPE_OPTIONS, coordinates: false },
   curve: CURVE_OPTIONS,
@@ -491,6 +569,21 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     textPlace: 'mark',
     lineName: 'Arrow',
     colorOnly: true,
+  },
+  // D5a. The Text: its Text tab (its color, size, Bold, Italic, the text, Background, Border,
+  // Text wrap) and Visibility, no Style or Coordinates (TradingView's image of its dialog, 2025);
+  // typed on the chart; anchored or not.
+  text: {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'point',
+    coordinates: false,
+    typing: true,
+    textBox: true,
+    anchor: true,
+    styleTab: false,
+    toolbarText: true,
+    toolbarSize: true,
   },
 };
 
@@ -534,6 +627,16 @@ export interface DrawingText {
   italic: boolean;
   alignH: HAlign;
   alignV: VAlign;
+  /**
+   * The box round it (`textBox` tools: the Text's, D5a; protocol 23): its background, shown or
+   * not, in a color with its opacity ("#RRGGBBAA").
+   */
+  background: DrawingFill;
+  /** Its box's border, shown or not, in a color. */
+  border: DrawingFill;
+  /** Text wrap: its lines broken at spaces to fit `wrapWidth` CSS px, its box that wide. */
+  wrap: boolean;
+  wrapWidth: number;
 }
 
 /**
@@ -688,6 +791,12 @@ export const PITCHFORK_LEVELS: readonly DrawingLevel[] = [
 export const MAX_LEVEL_COEFF = 100;
 /** A regression's deviations stay within this, either way. */
 export const MAX_DEVIATION = 100;
+/**
+ * A text's wrap width stays within these, CSS px (ours: TradingView doesn't say; its handle can't
+ * make a box narrower than a word's start, provisional §11).
+ */
+export const MIN_WRAP_WIDTH = 20;
+export const MAX_WRAP_WIDTH = 10_000;
 
 /** Charting Library docs, RegressiontrendLineToolOverrides: ±2 deviations of the closes. */
 const DEFAULT_REGRESSION: RegressionSettings = {
@@ -726,6 +835,13 @@ const BASE_STYLE: DrawingStyle = {
     italic: false,
     alignH: 'center',
     alignV: 'bottom',
+    // The Text's box (D5a): TradingView's defaults (Charting Library docs, TextLineToolOverrides,
+    // read whole 2026-12-05): its background off, rgba(41, 98, 255, 0.25); its border off, #707070;
+    // Text wrap off, 200 px. Every other tool's is off and unused.
+    background: { on: false, color: '#2962FF40' },
+    border: { on: false, color: '#707070' },
+    wrap: false,
+    wrapWidth: 200,
   },
   levels: [],
   fill: { on: false, color: '#2962FF33' },
@@ -738,7 +854,11 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
   return {
     ...style,
     stats: { ...style.stats },
-    text: { ...style.text },
+    text: {
+      ...style.text,
+      background: { ...style.text.background },
+      border: { ...style.text.border },
+    },
     levels: style.levels.map((level) => ({ ...level })),
     fill: { ...style.fill },
     regression: {
@@ -936,6 +1056,12 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
     case 'arrow-mark-down':
       style.color = ARROW_DOWN_RED;
       style.text.color = ARROW_DOWN_RED;
+      break;
+    // D5a: the Text, #2962FF at 14 px, its box off (BASE_STYLE's, TradingView's own defaults);
+    // its lines at its left, from its top (ours: it has no alignment to set; provisional §11).
+    case 'text':
+      style.text.alignH = 'left';
+      style.text.alignV = 'top';
       break;
     default:
       break;
@@ -1171,6 +1297,20 @@ export interface Drawing {
    * Help Center, Polyline; docs/SPEC.md §5.27, D4b). Protocol 21; false for every other drawing.
    */
   closed: boolean;
+  /**
+   * Anchored: where it stays on its pane as the chart scrolls and zooms, as shares of the pane's
+   * width and height from its top left, 0 to 1 ("The drawing points are measured as percentage
+   * from the top-left corner of the chart": the Charting Library docs, createAnchoredShape); its
+   * points kept as they were, unused while it is. Null when it isn't; only tools that can be
+   * (`anchor`: the Text's, D5a). Protocol 23.
+   */
+  anchored: DrawingPlace | null;
+}
+
+/** A place on a pane, as shares of its width and height from its top left (0 to 1). */
+export interface DrawingPlace {
+  x: number;
+  y: number;
 }
 
 /** A group of drawings, as each drawing in it names it: the same id and name on each. */
@@ -1205,6 +1345,7 @@ export function newDrawing(
     groups: [],
     modified: null,
     closed: false,
+    anchored: null,
   };
 }
 
@@ -1362,12 +1503,33 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
       italic: bool(text.italic, base.text.italic),
       alignH: oneOf(H_ALIGNS, text.alignH, base.text.alignH),
       alignV: oneOf(V_ALIGNS, text.alignV, base.text.alignV),
+      background: parseSwitch(text.background, base.text.background),
+      border: parseSwitch(text.border, base.text.border),
+      wrap: bool(text.wrap, base.text.wrap),
+      wrapWidth: Math.round(
+        number(text.wrapWidth, MIN_WRAP_WIDTH, MAX_WRAP_WIDTH, base.text.wrapWidth),
+      ),
     },
     levels: parseLevels(value.levels, base.levels),
-    fill: { on: bool(fill.on, base.fill.on), color: color(fill.color, base.fill.color) },
+    fill: parseSwitch(fill, base.fill),
     regression: parseRegression(value.regression, base.regression),
     middleLine: parseLine(value.middleLine, base.middleLine),
   };
+}
+
+/** A part that's shown or not in a color (a background, a border), as stored. */
+function parseSwitch(value: unknown, base: DrawingFill): DrawingFill {
+  if (!isRecord(value)) return { ...base };
+  return { on: bool(value.on, base.on), color: color(value.color, base.color) };
+}
+
+/** An anchored drawing's place, as stored: only a tool that can be, each share kept in 0 to 1. */
+function parseAnchored(value: unknown, tool: DrawingTool): DrawingPlace | null {
+  if (!TOOL_OPTIONS[tool].anchor || !isRecord(value)) return null;
+  const { x, y } = value;
+  if (typeof x !== 'number' || !Number.isFinite(x)) return null;
+  if (typeof y !== 'number' || !Number.isFinite(y)) return null;
+  return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
 }
 
 function parseVisibility(value: unknown): DrawingVisibility {
@@ -1417,6 +1579,7 @@ export function parseDrawing(value: unknown): Drawing | null {
     modified: parseModified(value.modified),
     // Three corners at least make a closed shape.
     closed: tool === 'polyline' && anchors.length >= 3 && bool(value.closed, false),
+    anchored: parseAnchored(value.anchored, tool),
   };
 }
 

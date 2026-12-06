@@ -1,9 +1,11 @@
 import type { CursorMode } from '@tradingnerd/chart';
 import {
+  ANNOTATION_TOOLS,
   ARROW_TOOLS,
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
   type DrawingTool,
+  isAnnotationTool,
   isGeometricTool,
   LINE_TOOLS,
   PITCHFORK_TOOLS,
@@ -104,10 +106,13 @@ export function hideTitle(prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): str
   return `${prefs.hideOn ? 'Show' : 'Hide'} ${what} (${hideShortcut()})`;
 }
 
-type MenuName = 'cursors' | 'lines' | 'shapes' | 'magnet' | 'hide' | 'remove';
+type MenuName = 'cursors' | 'lines' | 'shapes' | 'annotation' | 'magnet' | 'hide' | 'remove';
+
+/** A tool menu's section: its heading and its tools, in order. */
+type ToolSection = { name: string; tools: readonly DrawingTool[] };
 
 /** The trend line tools' menu: Lines, Channels and Pitchforks (the user's screenshot). */
-const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
+const TREND_SECTIONS: readonly ToolSection[] = [
   { name: 'Lines', tools: LINE_TOOLS },
   { name: 'Channels', tools: CHANNEL_TOOLS },
   { name: 'Pitchforks', tools: PITCHFORK_TOOLS },
@@ -117,19 +122,28 @@ const TREND_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[]
  * The geometric shapes' menu: its Brushes (D4b), Arrows (D4c) and Shapes (D4a, the Path and
  * Polyline D4b's) sections, in TradingView's order (its Help Center images of 2025 and 2026).
  */
-const SHAPE_SECTIONS: readonly { name: string; tools: readonly DrawingTool[] }[] = [
+const SHAPE_SECTIONS: readonly ToolSection[] = [
   { name: 'Brushes', tools: BRUSH_TOOLS },
   { name: 'Arrows', tools: ARROW_TOOLS },
   { name: 'Shapes', tools: SHAPE_TOOLS },
 ];
 
 /**
+ * The Annotation tools' menu: its Text and notes section, the Text first (TradingView's image of
+ * spring 2026, the last seen: "TEXT AND NOTES", sentence case; D5a). Its other tools and its
+ * Content section are later milestones' (D5b to D5d).
+ */
+const ANNOTATION_SECTIONS: readonly ToolSection[] = [
+  { name: 'Text and notes', tools: ANNOTATION_TOOLS },
+];
+
+/**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
- * (Lines, D1; Channels and Pitchforks, D2) and the geometric shapes (Brushes, Arrows and Shapes,
- * D4a to D4c), each group's button holding its last choice and a tab opening its menu; then the magnet
- * (weak or strong), Keep drawing, Lock all drawings, the Hide button with its menu (Hide
- * drawings, Hide indicators, Hide all: D3c3) and Remove objects. Later milestones add their
- * groups (text, measuring).
+ * (Lines, D1; Channels and Pitchforks, D2), the geometric shapes (Brushes, Arrows and Shapes,
+ * D4a to D4c) and the annotation tools (the Text, D5a), each group's button holding its last
+ * choice and a tab opening its menu; then the magnet (weak or strong), Keep drawing, Lock all
+ * drawings, the Hide button with its menu (Hide drawings, Hide indicators, Hide all: D3c3) and
+ * Remove objects. Later milestones add their groups (icons, measuring).
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
@@ -141,6 +155,7 @@ export function DrawingToolbar() {
     cursors: useRef<HTMLDivElement>(null),
     lines: useRef<HTMLDivElement>(null),
     shapes: useRef<HTMLDivElement>(null),
+    annotation: useRef<HTMLDivElement>(null),
     magnet: useRef<HTMLDivElement>(null),
     hide: useRef<HTMLDivElement>(null),
     remove: useRef<HTMLDivElement>(null),
@@ -153,7 +168,36 @@ export function DrawingToolbar() {
   const shapeTool = prefs.shapeTool;
   const drawingShape = isGeometricTool(tool);
   const ShapeIcon = TOOL_ICONS[shapeTool];
+  const annotationTool = prefs.annotationTool;
+  const drawingAnnotation = isAnnotationTool(tool);
+  const AnnotationIcon = TOOL_ICONS[annotationTool];
   const close = () => setMenu(null);
+  /** A tool menu's sections, each tool's row with its shortcut and star; a row takes its tool. */
+  const sections = (list: readonly ToolSection[]) =>
+    list.map(({ name, tools }, i) => (
+      <Fragment key={name}>
+        {i > 0 && <hr className={styles.divider} />}
+        <h3 className={styles.section}>{name}</h3>
+        {tools.map((item) => {
+          const Icon = TOOL_ICONS[item];
+          return (
+            <MenuItem
+              key={item}
+              icon={<Icon />}
+              name={TOOL_NAMES[item]}
+              shortcut={toolShortcut(item)}
+              checked={tool === item}
+              favorite={prefs.favorites.includes(item)}
+              onFavorite={() => drawingStore.toggleFavorite(item)}
+              onSelect={() => {
+                close();
+                drawingStore.setTool(item);
+              }}
+            />
+          );
+        })}
+      </Fragment>
+    ));
 
   // Hidden: a tab at the chart's left edge brings it back; it takes no room, as TradingView's
   // chart with the toolbar off has none (the user's October screenshots).
@@ -206,6 +250,17 @@ export function DrawingToolbar() {
         onMenu={() => toggle('shapes')}
       >
         <ShapeIcon />
+      </Group>
+      <Group
+        anchor={anchors.annotation}
+        label={toolTitle(annotationTool)}
+        menuLabel="Annotation tools"
+        pressed={drawingAnnotation}
+        menuOpen={menu === 'annotation'}
+        onClick={() => drawingStore.setTool(drawingAnnotation ? null : annotationTool)}
+        onMenu={() => toggle('annotation')}
+      >
+        <AnnotationIcon />
       </Group>
       <span className={styles.separator} />
       <Group
@@ -293,30 +348,7 @@ export function DrawingToolbar() {
       )}
       {menu === 'lines' && (
         <ToolMenu anchor={anchors.lines} toolbar={toolbar} label="Trend line tools" onClose={close}>
-          {TREND_SECTIONS.map(({ name, tools }, i) => (
-            <Fragment key={name}>
-              {i > 0 && <hr className={styles.divider} />}
-              <h3 className={styles.section}>{name}</h3>
-              {tools.map((item) => {
-                const Icon = TOOL_ICONS[item];
-                return (
-                  <MenuItem
-                    key={item}
-                    icon={<Icon />}
-                    name={TOOL_NAMES[item]}
-                    shortcut={toolShortcut(item)}
-                    checked={tool === item}
-                    favorite={prefs.favorites.includes(item)}
-                    onFavorite={() => drawingStore.toggleFavorite(item)}
-                    onSelect={() => {
-                      close();
-                      drawingStore.setTool(item);
-                    }}
-                  />
-                );
-              })}
-            </Fragment>
-          ))}
+          {sections(TREND_SECTIONS)}
         </ToolMenu>
       )}
       {menu === 'shapes' && (
@@ -327,30 +359,18 @@ export function DrawingToolbar() {
           width="shapes"
           onClose={close}
         >
-          {SHAPE_SECTIONS.map(({ name, tools }, i) => (
-            <Fragment key={name}>
-              {i > 0 && <hr className={styles.divider} />}
-              <h3 className={styles.section}>{name}</h3>
-              {tools.map((item) => {
-                const Icon = TOOL_ICONS[item];
-                return (
-                  <MenuItem
-                    key={item}
-                    icon={<Icon />}
-                    name={TOOL_NAMES[item]}
-                    shortcut={toolShortcut(item)}
-                    checked={tool === item}
-                    favorite={prefs.favorites.includes(item)}
-                    onFavorite={() => drawingStore.toggleFavorite(item)}
-                    onSelect={() => {
-                      close();
-                      drawingStore.setTool(item);
-                    }}
-                  />
-                );
-              })}
-            </Fragment>
-          ))}
+          {sections(SHAPE_SECTIONS)}
+        </ToolMenu>
+      )}
+      {menu === 'annotation' && (
+        <ToolMenu
+          anchor={anchors.annotation}
+          toolbar={toolbar}
+          label="Annotation tools"
+          width="annotation"
+          onClose={close}
+        >
+          {sections(ANNOTATION_SECTIONS)}
         </ToolMenu>
       )}
       {menu === 'magnet' && (
@@ -581,7 +601,7 @@ function ToolMenu({
    * Remove objects' menu is wider, for its switch's row; the Hide menu narrower, its words
    * alone (TradingView's, measured). The tools' menus have neither.
    */
-  width?: 'wide' | 'narrow' | 'shapes';
+  width?: 'wide' | 'narrow' | 'shapes' | 'annotation';
   onClose(): void;
   children: ReactNode;
 }) {

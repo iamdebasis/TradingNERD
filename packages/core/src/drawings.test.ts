@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ANNOTATION_TOOLS,
   ARROW_DOWN_RED,
   ARROW_MARKER_BLUE,
   ARROW_TOOLS,
@@ -23,6 +24,7 @@ import {
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
   intervalVisibility,
+  isAnnotationTool,
   isArrowMark,
   isArrowTool,
   isBrushTool,
@@ -35,6 +37,8 @@ import {
   MAX_DRAWING_POINTS,
   MAX_DRAWING_TEXT,
   MAX_DRAWINGS_PER_SYMBOL,
+  MAX_WRAP_WIDTH,
+  MIN_WRAP_WIDTH,
   newDrawing,
   newDrawingId,
   PITCHFORK_TOOLS,
@@ -633,7 +637,7 @@ describe('the geometric shapes (D4a)', () => {
       'curve',
       'double-curve',
     ]);
-    expect(DRAWING_TOOLS).toEqual([...TREND_LINE_TOOLS, ...GEOMETRIC_TOOLS]);
+    expect(DRAWING_TOOLS).toEqual([...TREND_LINE_TOOLS, ...GEOMETRIC_TOOLS, ...ANNOTATION_TOOLS]);
     expect(D4A_SHAPES.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Rectangle',
       'Rotated rectangle',
@@ -1023,6 +1027,127 @@ describe('the Arrows (D4c)', () => {
     expect([marker.style.color, marker.style.text.color]).toEqual(['#FF0000', ARROW_MARKER_BLUE]);
     const mark = recolorDrawing(newDrawing('m', 'arrow-mark-up', [at(1, 1)]), '#000000');
     expect([mark.style.color, mark.style.text.color]).toEqual(['#000000', ARROW_UP_GREEN]);
+  });
+});
+
+describe('the Text (D5a)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+
+  it('is the Annotation group’s first tool, after the Geometric shapes, as TradingView’s menu', () => {
+    expect(ANNOTATION_TOOLS).toEqual(['text']);
+    expect(DRAWING_TOOLS.slice(-2)).toEqual(['double-curve', 'text']);
+    expect([TOOL_NAMES.text, TOOL_POINTS.text]).toEqual(['Text', 1]);
+    expect([
+      isAnnotationTool('text'),
+      isAnnotationTool('rectangle'),
+      isGeometricTool('text'),
+    ]).toEqual([true, false, false]);
+    expect([0, 1, 2].map((n) => pointsFit('text', n))).toEqual([false, true, false]);
+  });
+
+  it('starts in TradingView’s own look: blue, 14 px, its box’s background, border and wrap off', () => {
+    const { text } = defaultDrawingStyle('text');
+    expect([text.color, text.size, text.bold, text.italic]).toEqual([
+      DRAWING_BLUE,
+      14,
+      false,
+      false,
+    ]);
+    // rgba(41, 98, 255, 0.25), #707070, 200 px (Charting Library docs, TextLineToolOverrides).
+    expect(text.background).toEqual({ on: false, color: '#2962FF40' });
+    expect(text.border).toEqual({ on: false, color: '#707070' });
+    expect([text.wrap, text.wrapWidth]).toEqual([false, 200]);
+    expect([text.alignH, text.alignV]).toEqual(['left', 'top']);
+  });
+
+  it('offers its Text tab and Visibility only, its text typed on the chart, anchored or not', () => {
+    const o = TOOL_OPTIONS.text;
+    expect([o.styleTab, o.text, o.coordinates, o.textPlace]).toEqual([false, true, false, 'point']);
+    expect([o.typing, o.textBox, o.anchor]).toEqual([true, true, true]);
+    expect([o.fill, o.toolbarFill]).toEqual(['none', false]);
+  });
+
+  it('takes typing on the chart in a rectangle, a circle and an ellipse too, and nowhere else yet', () => {
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].typing)).toEqual([
+      'rectangle',
+      'circle',
+      'ellipse',
+      'text',
+    ]);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].textBox)).toEqual(['text']);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].anchor)).toEqual(['text']);
+    expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual(['text']);
+  });
+
+  it('puts a Text color button on a circle’s, an ellipse’s and a Text’s toolbar, a size on a Text’s', () => {
+    // TradingView's GIFs of November 2024: a rectangle's toolbar has no T, before or after typing.
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarText)).toEqual([
+      'circle',
+      'ellipse',
+      'text',
+    ]);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual(['text']);
+  });
+
+  it('reads back as written, its box and its anchored place with it', () => {
+    const text = newDrawing('t1', 'text', [at(1_700_000_000, 2.5)]);
+    text.style.text.value = 'Hello\nthere';
+    text.style.text.background = { on: true, color: '#FF000080' };
+    text.style.text.border = { on: true, color: '#00FF00' };
+    text.style.text.wrap = true;
+    text.style.text.wrapWidth = 120;
+    const anchored = { ...text, anchored: { x: 0.25, y: 0.75 } };
+    expect(parseDrawing(JSON.parse(JSON.stringify(text)))).toEqual(text);
+    expect(parseDrawing(JSON.parse(JSON.stringify(anchored)))).toEqual(anchored);
+  });
+
+  it('reads a protocol 22 file’s text without a box as the defaults, and isn’t anchored', () => {
+    const old = JSON.parse(JSON.stringify(line()));
+    for (const key of ['background', 'border', 'wrap', 'wrapWidth']) delete old.style.text[key];
+    delete old.anchored;
+    const read = parseDrawing(old);
+    expect(read?.style.text.background).toEqual({ on: false, color: '#2962FF40' });
+    expect(read?.style.text.border).toEqual({ on: false, color: '#707070' });
+    expect([read?.style.text.wrap, read?.style.text.wrapWidth, read?.anchored]).toEqual([
+      false,
+      200,
+      null,
+    ]);
+  });
+
+  it('keeps a wrap width whole and in range, each bad part of its box its default', () => {
+    const text = JSON.parse(JSON.stringify(newDrawing('t', 'text', [at(1, 1)])));
+    const read = (change: Record<string, unknown>) =>
+      parseDrawing({ ...text, style: { ...text.style, text: { ...text.style.text, ...change } } })
+        ?.style.text;
+    expect(read({ wrapWidth: 150.6 })?.wrapWidth).toBe(151);
+    expect(read({ wrapWidth: 1 })?.wrapWidth).toBe(MIN_WRAP_WIDTH);
+    expect(read({ wrapWidth: 1e9 })?.wrapWidth).toBe(MAX_WRAP_WIDTH);
+    expect(read({ wrapWidth: 'wide' })?.wrapWidth).toBe(200);
+    expect(read({ background: { on: 'yes', color: 'blue' } })?.background).toEqual({
+      on: false,
+      color: '#2962FF40',
+    });
+    expect(read({ border: 7 })?.border).toEqual({ on: false, color: '#707070' });
+  });
+
+  it('keeps an anchored place in the pane, and only for a tool that can be anchored', () => {
+    const text = JSON.parse(JSON.stringify(newDrawing('t', 'text', [at(1, 1)])));
+    const place = (anchored: unknown) => parseDrawing({ ...text, anchored })?.anchored;
+    expect(place({ x: -0.5, y: 1.5 })).toEqual({ x: 0, y: 1 });
+    expect(place({ x: 0.5 })).toBeNull();
+    expect(place({ x: '0.5', y: 0.5 })).toBeNull();
+    expect(place(null)).toBeNull();
+    const trend = JSON.parse(JSON.stringify(line()));
+    expect(parseDrawing({ ...trend, anchored: { x: 0.5, y: 0.5 } })?.anchored).toBeNull();
+  });
+
+  it('gives each text box its own background and border, not a shared one', () => {
+    const style = defaultDrawingStyle('text');
+    const copy = copyStyle(style);
+    copy.text.background.on = true;
+    copy.text.border.color = '#000000';
+    expect([style.text.background.on, style.text.border.color]).toEqual([false, '#707070']);
   });
 });
 
