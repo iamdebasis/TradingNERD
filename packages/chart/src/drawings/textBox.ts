@@ -37,8 +37,18 @@ export interface TextField {
   placeholder: boolean;
   /** The Text's box round its lines (its background's edges), else null. */
   box: Rect | null;
-  /** Where a line under it is left out for it (a rectangle's middle line), or null. */
+  /**
+   * Where a line under it is left out for it (a rectangle's middle line, a line's own where its
+   * text sits on it), or null: on the pane, as drawn.
+   */
   gap: [Pt, Pt] | null;
+  /**
+   * Its lines turned round `pivot` by this angle, radians (a line's text along it, a vertical
+   * line's read upwards; typing on lines): its left, top, width, height and box are where they'd
+   * be before the turn. 0 for a level one (a Text's, a shape's, a vertical line's Horizontal).
+   */
+  angle: number;
+  pivot: Pt;
 }
 
 /** An empty Text's placeholder, and a shape's while it's selected with no text (TradingView's). */
@@ -150,6 +160,8 @@ export function textBoxField(
     placeholder,
     box: { left: at.x, top: at.y, right: at.x + width + 2 * pad, bottom: at.y + height + 2 * pad },
     gap: null,
+    angle: 0,
+    pivot: { x: at.x, y: at.y },
   };
 }
 
@@ -223,14 +235,198 @@ export function shapeTextField(
     placeholder: false,
     box: null,
     gap,
+    angle: 0,
+    pivot: { x: left, y: l.y + top },
   };
 }
 
 const mid = (a: Pt, b: Pt): Pt => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-/** A field moved by some pixels: its lines, its box and its gap with it. */
+/**
+ * TradingView's vertical alignment of a line's text says which side of the line it's on (what's
+ * stored: 'bottom' is the dialog's Top, over the line; D4c, §11 item 158).
+ */
+export const SIDE_OF: Record<VAlign, Side> = { bottom: 'above', middle: 'on', top: 'below' };
+
+/** A horizontal line's and horizontal ray's text sits this far in from their ends (the capture's). */
+export const H_TEXT_INSET = 3;
+
+/**
+ * A line's text field (typing on lines): along the line from `from` to `to`, read left to right
+ * and turned to it (straight up from the first point given, a vertical line's), at its left,
+ * centre or right end, `inset` in from it, over the line, on it or under it, a third of its size
+ * away (the capture's layout, as the channels' text is laid out: `layoutText`). Its lines are its
+ * size apart, rounded up, lined up at their left. On the line, the line is left out round its
+ * middle row, from a third of its size before it to as far after (`gap`), when that row has
+ * something in it (the capture's rule; TradingView's GIFs of typing on a horizontal and a
+ * vertical line, November 2024, show the gap following the text and its placeholder). Null when
+ * the text is blank, or only when it's empty while it's typed in (`exact`): the text given
+ * (`value`) is what's laid out, a placeholder's too.
+ */
+export function lineTextField(
+  from: Pt,
+  to: Pt,
+  text: DrawingText,
+  along: HAlign,
+  side: Side,
+  family: string,
+  measure: Measure,
+  inset = text.size / 3,
+  value = text.value,
+  exact = false,
+): TextField | null {
+  if (exact ? value === '' : isBlank(value)) return null;
+  // Left to right on screen; straight up (a vertical line's) from the first point given.
+  const [l, r] = to.x < from.x ? [to, from] : [from, to];
+  const length = Math.hypot(r.x - l.x, r.y - l.y);
+  const angle = length > 0 ? Math.atan2(r.y - l.y, r.x - l.x) : 0;
+  const { font, lineHeight } = lookOf(text, family);
+  const lines = value.split('\n');
+  const width = widest(lines, font, measure);
+  const height = lines.length * lineHeight;
+  const pad = text.size / 3;
+  const x =
+    along === 'left' ? inset : along === 'right' ? length - inset - width : (length - width) / 2;
+  const top = side === 'above' ? -pad - height : side === 'below' ? pad : -height / 2;
+  const middle = lines.length % 2 === 1 ? lines[(lines.length - 1) / 2] : undefined;
+  let gap: [Pt, Pt] | null = null;
+  if (side === 'on' && middle !== undefined && !isBlank(middle) && length > 0) {
+    const ux = (r.x - l.x) / length;
+    const uy = (r.y - l.y) / length;
+    const at = (s: number): Pt => ({ x: l.x + ux * s, y: l.y + uy * s });
+    gap = [at(x - pad), at(x + width + pad)];
+  }
+  return {
+    left: l.x + x,
+    top: l.y + top,
+    width,
+    height,
+    lines,
+    lineHeight,
+    font,
+    size: text.size,
+    color: text.color,
+    wrapWidth: null,
+    breakWords: false,
+    placeholder: false,
+    box: null,
+    gap,
+    angle,
+    pivot: { x: l.x, y: l.y },
+  };
+}
+
+/**
+ * How far a vertical line's level text is off the line beyond its third of its size: the
+ * capture's (its box padded a third of the size, 5 px off the line), which TradingView's blog GIF
+ * of a vertical line's Text orientation (16 April 2020) bears out: "Made with love", 16 px bold,
+ * about 10 px from the line, measured (5 + 16 / 3 = 10.3; provisional, §11 item 300).
+ */
+export const LEVEL_TEXT_OFF = 5;
+
+/**
+ * A vertical line's level text (its Text orientation "Horizontal", TradingView's image of 19
+ * September 2025 and its blog GIF of 16 April 2020): beside the line at `x`, left of it or right
+ * of it, a third of its size and 5 px off it, or centred on it, the line left out over its lines
+ * and a third of its size more each way (Left, Center, Right: the capture's layout); at the
+ * pane's top, middle or bottom, a third of its size in from the edge (Top, Middle, Bottom: what's
+ * stored, as the vertical line's text along it). Null as `lineTextField`'s.
+ */
+export function levelLineTextField(
+  x: number,
+  height: number,
+  text: DrawingText,
+  family: string,
+  measure: Measure,
+  value = text.value,
+  exact = false,
+): TextField | null {
+  if (exact ? value === '' : isBlank(value)) return null;
+  const { font, lineHeight } = lookOf(text, family);
+  const lines = value.split('\n');
+  const width = widest(lines, font, measure);
+  const block = lines.length * lineHeight;
+  const pad = text.size / 3;
+  const left =
+    text.alignH === 'left'
+      ? x - LEVEL_TEXT_OFF - pad - width
+      : text.alignH === 'right'
+        ? x + LEVEL_TEXT_OFF + pad
+        : x - width / 2;
+  const top =
+    text.alignV === 'top'
+      ? pad
+      : text.alignV === 'bottom'
+        ? height - pad - block
+        : (height - block) / 2;
+  const gap: [Pt, Pt] | null =
+    text.alignH === 'center'
+      ? [
+          { x, y: top - pad },
+          { x, y: top + block + pad },
+        ]
+      : null;
+  return {
+    left,
+    top,
+    width,
+    height: block,
+    lines,
+    lineHeight,
+    font,
+    size: text.size,
+    color: text.color,
+    wrapWidth: null,
+    breakWords: false,
+    placeholder: false,
+    box: null,
+    gap,
+    angle: 0,
+    pivot: { x: left, y: top },
+  };
+}
+
+/**
+ * A vertical line's text read upwards (its Text orientation "Vertical", TradingView's default):
+ * along it by its vertical alignment (Top at the pane's top), beside it by its horizontal one
+ * (Left on its left: TradingView's blog GIF of 16 April 2020, Middle and Left).
+ */
+const ALONG_VERTICAL: Record<VAlign, HAlign> = { top: 'right', middle: 'center', bottom: 'left' };
+const BESIDE_VERTICAL: Record<HAlign, Side> = { left: 'above', center: 'on', right: 'below' };
+
+/**
+ * A vertical line's text field at `x` on a pane `height` px tall (typing on lines): along it,
+ * read from its foot upwards, or level beside it (its Text orientation, protocol 24).
+ */
+export function verticalLineTextField(
+  x: number,
+  height: number,
+  text: DrawingText,
+  family: string,
+  measure: Measure,
+  value = text.value,
+  exact = false,
+): TextField | null {
+  if (text.orientation === 'horizontal') {
+    return levelLineTextField(x, height, text, family, measure, value, exact);
+  }
+  return lineTextField(
+    { x, y: height },
+    { x, y: 0 },
+    text,
+    ALONG_VERTICAL[text.alignV],
+    BESIDE_VERTICAL[text.alignH],
+    family,
+    measure,
+    text.size / 3,
+    value,
+    exact,
+  );
+}
+
+/** A field moved by some pixels: its lines, its box, its gap and its turn's pivot with it. */
 export function moveField(field: TextField, dx: number, dy: number): TextField {
-  const { box, gap } = field;
+  const { box, gap, pivot } = field;
   return {
     ...field,
     left: field.left + dx,
@@ -245,6 +441,7 @@ export function moveField(field: TextField, dx: number, dy: number): TextField {
       { x: gap[0].x + dx, y: gap[0].y + dy },
       { x: gap[1].x + dx, y: gap[1].y + dy },
     ],
+    pivot: { x: pivot.x + dx, y: pivot.y + dy },
   };
 }
 
@@ -257,7 +454,10 @@ export function sizeOfFont(font: string): number {
   return match ? Number(match[1]) : 12;
 }
 
-/** Whether a point is on a field's lines (or its placeholder's), `reach` px round them. */
+/**
+ * Whether a point is on a field's lines (or its placeholder's), `reach` px round them: a turned
+ * field's in its own turned frame, the point turned back round its pivot first.
+ */
 export function onField(field: TextField, at: Pt, reach = 0): boolean {
   const box = field.box ?? {
     left: field.left,
@@ -265,12 +465,22 @@ export function onField(field: TextField, at: Pt, reach = 0): boolean {
     right: field.left + field.width,
     bottom: field.top + field.height,
   };
+  const { x, y } = field.angle === 0 ? at : turned(at, field.pivot, -field.angle);
   return (
-    at.x >= box.left - reach &&
-    at.x <= box.right + reach &&
-    at.y >= box.top - reach &&
-    at.y <= box.bottom + reach
+    x >= box.left - reach &&
+    x <= box.right + reach &&
+    y >= box.top - reach &&
+    y <= box.bottom + reach
   );
+}
+
+/** A point turned round a pivot by an angle, radians (y down: a positive angle turns clockwise). */
+export function turned(at: Pt, pivot: Pt, angle: number): Pt {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = at.x - pivot.x;
+  const dy = at.y - pivot.y;
+  return { x: pivot.x + dx * cos - dy * sin, y: pivot.y + dx * sin + dy * cos };
 }
 
 /**

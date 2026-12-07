@@ -305,6 +305,14 @@
   min-width: 0;
 }
 
+/*
+ * A vertical line's Text orientation: one drop-down, as wide as the alignment's first and under
+ * it (TradingView's image of 19 September 2025; typing on lines).
+ */
+.alignControls[data-single] > * {
+  flex: 0 0 calc((100% - 8px) / 2);
+}
+
 /* Several drawings' colors that differ: TradingView's rainbow swatch (D3c2; its colors ours). */
 .swatchMixed {
   width: 100%;

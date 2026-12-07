@@ -1064,7 +1064,9 @@ export class ChartController {
       shownHandles: Pt[];
       /**
        * Its text's field as painted now: its lines' block, its lines, and a Text's box; or the
-       * "+ Add text" shown while the pointer is on a shape selected alone (D5a).
+       * "+ Add text" shown while the pointer is on a shape or line selected alone (D5a). A
+       * line's block is turned by `angle` round `pivot`, and its line left out over `gap`
+       * (typing on lines).
        */
       field: {
         left: number;
@@ -1074,6 +1076,9 @@ export class ChartController {
         lines: string[];
         placeholder: boolean;
         box: { left: number; top: number; right: number; bottom: number } | null;
+        angle: number;
+        pivot: Pt;
+        gap: Pt[] | null;
       } | null;
     }[];
   } {
@@ -1118,6 +1123,9 @@ export class ChartController {
                   top: field.box.top + top,
                   bottom: field.box.bottom + top,
                 },
+                angle: field.angle,
+                pivot: move(field.pivot),
+                gap: field.gap ? field.gap.map(move) : null,
               }
             : null,
         };

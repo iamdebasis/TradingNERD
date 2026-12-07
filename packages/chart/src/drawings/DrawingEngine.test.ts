@@ -2034,3 +2034,176 @@ describe('the Text and typing on the chart (D5a)', () => {
     expect(host.cursor).toBe('pointer');
   });
 });
+
+describe('typing on lines', () => {
+  let typed: [string, Drawing | null][];
+
+  beforeEach(() => {
+    typed = [];
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onToolDone: () => toolDone++,
+      onType: (id, added) => typed.push([id, added]),
+      newId: () => `n${++ids}`,
+    });
+  });
+
+  /** A drawing's shape on a pane, as the engine has it now. */
+  function shapeOn(id: string, pane = 0) {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  }
+
+  /** A drawing with its text changed. */
+  const withText = (drawing: Drawing, change: Partial<DrawingText>): Drawing => ({
+    ...drawing,
+    style: { ...drawing.style, text: { ...drawing.style.text, ...change } },
+  });
+
+  /** A flat trend line from bar 10 to bar 30 at 200: from (105, 300) to (305, 300). */
+  const flat = () =>
+    given('l', 'trend-line', [
+      [10, 200],
+      [30, 200],
+    ]);
+
+  it('shows "+ Add text" over a line selected alone with none, while the pointer is on it', () => {
+    engine.setDrawings([flat()]);
+    // Not selected: nothing over it takes a press.
+    expect(engine.hitTest(0, 205, 290)).toBeNull();
+    engine.select(['l']);
+    // Selected, its place takes a press whether it shows or not: over the line, centred between
+    // its points (14 px: 84 px wide, 14/3 px over it).
+    const place = engine.addTextField(shapeOn('l'));
+    expect(place?.lines).toEqual(['+ Add text']);
+    expect(place?.placeholder).toBe(true);
+    expect(place?.left).toBeCloseTo(205 - 42, 9);
+    expect(place?.top).toBeCloseTo(300 - 14 / 3 - 14, 9);
+    expect(place?.angle).toBe(0);
+    expect(engine.hitTest(0, 205, 290)).toEqual({ id: 'l', handle: null });
+    // It shows once the pointer is on it, with an I-beam, and goes when the pointer leaves.
+    expect(engine.addTextShown(shapeOn('l'))).toBeNull();
+    engine.pointerMove(input(205, 290), false);
+    expect(engine.addTextShown(shapeOn('l'))?.lines).toEqual(['+ Add text']);
+    expect(host.cursor).toBe('text');
+    engine.pointerMove(input(600, 50), false);
+    expect(engine.addTextShown(shapeOn('l'))).toBeNull();
+    // A click on it types; while an empty one is typed in, the field and the line hold "Add
+    // text", which the canvas leaves to the app's field.
+    click(205, 290);
+    expect(typed).toEqual([['l', null]]);
+    expect(engine.typingId()).toBe('l');
+    expect(engine.addTextField(shapeOn('l'))).toBeNull();
+    expect(shapeOn('l').field?.lines).toEqual(['Add text']);
+    expect(shapeOn('l').field?.placeholder).toBe(true);
+    expect(engine.textField('l')?.field.lines).toEqual(['Add text']);
+    engine.stopTyping();
+    expect(shapeOn('l').field).toBeNull();
+  });
+
+  it('puts a ray’s "+ Add text" halfway between its points, turned with it', () => {
+    engine.setDrawings([
+      given('r', 'ray', [
+        [10, 200],
+        [20, 250],
+      ]),
+    ]);
+    engine.select(['r']);
+    const place = engine.addTextField(shapeOn('r'));
+    if (!place) throw new Error('no "+ Add text"');
+    // From (105, 300) to (205, 250): its block's middle halfway along, whatever the ray runs on to.
+    expect(place.pivot).toEqual({ x: 105, y: 300 });
+    expect(place.angle).toBeCloseTo(Math.atan2(-50, 100), 12);
+    expect(place.left + place.width / 2 - place.pivot.x).toBeCloseTo(Math.hypot(100, 50) / 2, 9);
+  });
+
+  it('selects a line with a first click on its text, and types in it with the next', () => {
+    const line = withText(flat(), { value: 'Breakout' });
+    // A rectangle over the line's text, drawn after it, so on top of it.
+    const rect = given('x', 'rectangle', [
+      [18, 216],
+      [22, 208],
+    ]);
+    engine.setDrawings([line, rect]);
+    // "Breakout": 67.2 px, centred on 205, from y 281.3 to 295.3. The first click, clear of the
+    // rectangle, selects.
+    click(176, 288);
+    expect(engine.selection()).toEqual(['l']);
+    expect(typed).toEqual([]);
+    // The next types in it, though the rectangle's top edge, 4 px off, is under the pointer too
+    // (item 277).
+    click(205, 288);
+    expect(typed).toEqual([['l', null]]);
+    expect(engine.typingId()).toBe('l');
+    expect(edits).toHaveLength(0);
+  });
+
+  it('leaves a horizontal line out round its text, its "+ Add text" and its "Add text"', () => {
+    const line = given('h', 'horizontal-line', [[10, 200]]);
+    // Its text on the line, centred along the pane (12 px: "Hi" 14.4 px, 4 px each way past it).
+    engine.setDrawings([withText(line, { value: 'Hi' })]);
+    expect(shapeOn('h').field?.gap).toEqual([
+      { x: 400 - 7.2 - 4, y: 300 },
+      { x: 400 + 7.2 + 4, y: 300 },
+    ]);
+    engine.setDrawings([line]);
+    engine.select(['h']);
+    engine.pointerMove(input(400, 300), false);
+    // "+ Add text", 72 px.
+    expect(engine.addTextShown(shapeOn('h'))?.gap).toEqual([
+      { x: 400 - 36 - 4, y: 300 },
+      { x: 400 + 36 + 4, y: 300 },
+    ]);
+    click(400, 300);
+    expect(engine.typingId()).toBe('h');
+    // "Add text", 57.6 px, while it's typed in empty.
+    const gap = shapeOn('h').field?.gap;
+    expect(gap?.[0]?.x).toBeCloseTo(400 - 28.8 - 4, 9);
+    expect(gap?.[1]?.x).toBeCloseTo(400 + 28.8 + 4, 9);
+  });
+
+  it('turns a vertical line’s text to read upwards, or lays it level, on its own pane only', () => {
+    const line = withText(given('v', 'vertical-line', [[20, 200]]), { value: 'Halving' });
+    engine.setDrawings([line]);
+    const along = shapeOn('v').field;
+    expect(along?.angle).toBeCloseTo(-Math.PI / 2, 12);
+    expect(along?.pivot).toEqual({ x: 205, y: 500 });
+    // On the RSI pane the line crosses, no text.
+    expect(shapeOn('v', 1).field).toBeNull();
+    engine.setDrawings([withText(line, { value: 'Halving', orientation: 'horizontal' })]);
+    const level = shapeOn('v').field;
+    // "Halving": 58.8 px centred on the line, 14 px tall centred down the pane, the line left
+    // out over it and 14/3 px more each way.
+    expect(level?.angle).toBe(0);
+    expect(level?.left).toBeCloseTo(205 - 29.4, 9);
+    expect(level?.top).toBe(243);
+    expect(level?.gap?.[0]?.y).toBeCloseTo(243 - 14 / 3, 9);
+    expect(level?.gap?.[1]?.y).toBeCloseTo(257 + 14 / 3, 9);
+  });
+
+  it('has no "+ Add text" on a locked line, two selected, the trend angle or the crossline', () => {
+    const a = flat();
+    const b = given('b', 'horizontal-ray', [[40, 100]]);
+    engine.setDrawings([a, b]);
+    engine.select(['l', 'b']);
+    expect(engine.addTextField(shapeOn('l'))).toBeNull();
+    engine.setDrawings([{ ...a, locked: true }, b]);
+    engine.select(['l']);
+    expect(engine.addTextField(shapeOn('l'))).toBeNull();
+    engine.select(['b']);
+    expect(engine.addTextField(shapeOn('b'))?.lines).toEqual(['+ Add text']);
+    const angle = given('t', 'trend-angle', [
+      [10, 200],
+      [30, 150],
+    ]);
+    const cross = given('c', 'cross-line', [[50, 250]]);
+    engine.setDrawings([angle, cross]);
+    for (const id of ['t', 'c']) {
+      engine.select([id]);
+      expect(engine.addTextField(shapeOn(id))).toBeNull();
+      expect(shapeOn(id).field).toBeNull();
+    }
+  });
+});

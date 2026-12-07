@@ -74,6 +74,18 @@ const line = () =>
     { time: 1_700_086_400, price: 1.7 },
   ]);
 
+/** The lines whose text is typed on the chart, in the tools' order (TradingView's). */
+const LINES_TYPED_ON = [
+  'trend-line',
+  'ray',
+  'info-line',
+  'extended-line',
+  'horizontal-line',
+  'horizontal-ray',
+  'vertical-line',
+  'arrow',
+];
+
 describe('a tool starts with TradingView’s style (provisional, §11)', () => {
   it('draws the line tools in TradingView’s blue at 2 px, solid', () => {
     for (const tool of ['trend-line', 'ray', 'horizontal-line', 'vertical-line'] as const) {
@@ -1067,8 +1079,9 @@ describe('the Text (D5a)', () => {
     expect([o.fill, o.toolbarFill]).toEqual(['none', false]);
   });
 
-  it('takes typing on the chart in a rectangle, a circle and an ellipse too, and nowhere else yet', () => {
+  it('takes typing on the chart in the lines with text, a rectangle, a circle and an ellipse too, and nowhere else', () => {
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].typing)).toEqual([
+      ...LINES_TYPED_ON,
       'rectangle',
       'circle',
       'ellipse',
@@ -1079,14 +1092,15 @@ describe('the Text (D5a)', () => {
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual(['text']);
   });
 
-  it('puts a Text color button on a Text’s toolbar always, on a circle’s and an ellipse’s with text, a size on a Text’s', () => {
+  it('puts a Text color button on a Text’s and a line’s toolbar always, on a circle’s and an ellipse’s with text, a size on a Text’s', () => {
     // TradingView's GIFs of November 2024: a rectangle's toolbar has no T, before or after typing;
     // a circle's and an ellipse's just drawn have none; a circle's with its Text box ticked has.
+    // Its images of September 2025: every line's has one, with text or without.
     const rule = (kind: string) =>
       DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarText === kind);
-    expect(rule('always')).toEqual(['text']);
+    expect(rule('always')).toEqual([...LINES_TYPED_ON, 'text']);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
-    expect(rule('none')).toHaveLength(DRAWING_TOOLS.length - 3);
+    expect(rule('none')).toHaveLength(DRAWING_TOOLS.length - LINES_TYPED_ON.length - 3);
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual(['text']);
   });
 
@@ -1172,6 +1186,60 @@ describe('a horizontal line’s text (D4c)', () => {
     const ray = defaultDrawingStyle('horizontal-ray').text;
     expect([line.alignV, line.alignH, line.size]).toEqual(['middle', 'center', 12]);
     expect([ray.alignV, ray.alignH, ray.size]).toEqual(['top', 'center', 12]);
+  });
+});
+
+describe('typing on lines', () => {
+  it('types on every line with text, as TradingView’s, and not on a trend angle or a crossline', () => {
+    for (const tool of LINES_TYPED_ON) {
+      const o = TOOL_OPTIONS[tool as keyof typeof TOOL_OPTIONS];
+      expect([tool, o.text, o.typing, o.toolbarText, o.textPlace]).toEqual([
+        tool,
+        true,
+        true,
+        'always',
+        'line',
+      ]);
+    }
+    for (const tool of ['trend-angle', 'cross-line'] as const) {
+      const o = TOOL_OPTIONS[tool];
+      expect([tool, o.text, o.typing, o.toolbarText]).toEqual([tool, false, false, 'none']);
+    }
+  });
+
+  it('starts a vertical line’s text along it, as TradingView’s (textOrientation: vertical)', () => {
+    const text = defaultDrawingStyle('vertical-line').text;
+    expect([text.orientation, text.alignV, text.alignH, text.size]).toEqual([
+      'vertical',
+      'middle',
+      'center',
+      14,
+    ]);
+  });
+
+  it('reads a vertical line’s text orientation back as written', () => {
+    const vertical = newDrawing('v', 'vertical-line', [{ time: 1_700_000_000, price: 1 }]);
+    vertical.style.text.orientation = 'horizontal';
+    vertical.style.text.value = 'Halving';
+    expect(parseDrawing(JSON.parse(JSON.stringify(vertical)))).toEqual(vertical);
+  });
+
+  it('reads a protocol 23 file’s text, or a wrong orientation, as vertical', () => {
+    const vertical = newDrawing('v', 'vertical-line', [{ time: 1_700_000_000, price: 1 }]);
+    const old = JSON.parse(JSON.stringify(vertical));
+    delete old.style.text.orientation;
+    expect(parseDrawing(old)?.style.text.orientation).toBe('vertical');
+    old.style.text.orientation = 'diagonal';
+    expect(parseDrawing(old)?.style.text.orientation).toBe('vertical');
+    old.style.text.orientation = 'horizontal';
+    expect(parseDrawing(old)?.style.text.orientation).toBe('horizontal');
+  });
+
+  it('copies a style’s orientation with it, nothing shared', () => {
+    const style = defaultDrawingStyle('vertical-line');
+    const copy = copyStyle(style);
+    copy.text.orientation = 'horizontal';
+    expect(style.text.orientation).toBe('vertical');
   });
 });
 

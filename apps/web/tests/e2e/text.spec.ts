@@ -433,76 +433,119 @@ test('hides a selected circle’s centre handle while its middle holds its text'
   expect((await shapeOf(page, 'd')).field?.lines).toEqual(['Leap']);
 });
 
-test('lays the field over the text the chart draws: nothing moves when typing ends', async ({
-  page,
-  market,
-}) => {
-  await withDrawings(page, market, async ({ bar, price }) => [
-    await stored(page, 't', 'text', [[bar(0.3), price(0.6)]], 'Typed here', (d) => ({
-      ...d,
-      style: { ...d.style, text: { ...d.style.text, size: 20, color: '#FF9800' } },
-    })),
-  ]);
-  const box = (await shapeOf(page, 't')).field?.box;
-  if (!box) throw new Error('The Text has no box');
-  const inside = { x: box.left + 6, y: (box.top + box.bottom) / 2 };
-  await clickAt(page, inside);
-  await page.mouse.click(inside.x, inside.y);
-  await expect(typingField(page)).toBeFocused();
-  await page.mouse.move(10, 10);
-  const clip = {
-    x: Math.floor(box.left) - 4,
-    y: Math.floor(box.top) - 4,
-    width: Math.ceil(box.right - box.left) + 8,
-    height: Math.ceil(box.bottom - box.top) + 8,
-  };
-  const typing = await page.screenshot({ clip, caret: 'hide' });
-  // The field hidden for a moment: the chart leaves the text typed out, so it's the field's.
-  const area = typingField(page);
-  await area.evaluate((field) => field.style.setProperty('opacity', '0'));
-  const under = await page.screenshot({ clip, caret: 'hide' });
-  await area.evaluate((field) => field.style.removeProperty('opacity'));
-  await page.keyboard.press('Escape');
-  await expect(typingField(page)).toHaveCount(0);
-  await settle(page);
-  const drawn = await page.screenshot({ clip, caret: 'hide' });
-  // The orange text's ink: where it is, the same within a pixel, typed or drawn.
-  const ink = (png: Buffer) => {
-    const image = PNG.sync.read(png);
-    let left = Number.POSITIVE_INFINITY;
-    let right = Number.NEGATIVE_INFINITY;
-    let top = Number.POSITIVE_INFINITY;
-    let bottom = Number.NEGATIVE_INFINITY;
-    let count = 0;
-    for (let y = 0; y < image.height; y++) {
-      for (let x = 0; x < image.width; x++) {
-        const i = (y * image.width + x) * 4;
-        const [r, g, b] = [image.data[i] ?? 0, image.data[i + 1] ?? 0, image.data[i + 2] ?? 0];
-        // #FF9800 over the dark chart, and its edges blended into it: green about 0.6 of red,
-        // blue low (the red candles' green is a fifth of their red, the green ones' red low).
-        if (r > 90 && g > r * 0.45 && g < r * 0.75 && b < 60) {
-          left = Math.min(left, x);
-          right = Math.max(right, x);
-          top = Math.min(top, y);
-          bottom = Math.max(bottom, y);
-          count++;
+/**
+ * Where the orange text's ink is, to a fraction of a device px: its middle, each pixel weighed by
+ * how much more orange (red over blue) it is than in the same clip with the text left out
+ * (`under`), so the chart round the text counts for nothing.
+ */
+function inkMiddle(png: Buffer, under: Buffer): Pt {
+  const image = PNG.sync.read(png);
+  const base = PNG.sync.read(under);
+  let sum = 0;
+  let x = 0;
+  let y = 0;
+  for (let row = 0; row < image.height; row++) {
+    for (let column = 0; column < image.width; column++) {
+      const i = (row * image.width + column) * 4;
+      const orange = (image.data[i] ?? 0) - (image.data[i + 2] ?? 0);
+      const without = (base.data[i] ?? 0) - (base.data[i + 2] ?? 0);
+      const weight = Math.max(0, orange - without);
+      sum += weight;
+      x += weight * column;
+      y += weight * row;
+    }
+  }
+  return { x: x / sum, y: y / sum };
+}
+
+// 14 px: a Text's own size; 20 px: a size where the page and the canvas round the font's height
+// alike on this machine and on the Mac (typing on lines, measured 2026-12-07).
+for (const size of [14, 20]) {
+  test(`lays the field over the text the chart draws at ${size} px: nothing moves when typing ends`, async ({
+    page,
+    market,
+  }) => {
+    await withDrawings(page, market, async ({ bar, price }) => [
+      await stored(page, 't', 'text', [[bar(0.3), price(0.6)]], 'Typed here', (d) => ({
+        ...d,
+        style: { ...d.style, text: { ...d.style.text, size, color: '#FF9800' } },
+      })),
+    ]);
+    const box = (await shapeOf(page, 't')).field?.box;
+    if (!box) throw new Error('The Text has no box');
+    const inside = { x: box.left + 6, y: (box.top + box.bottom) / 2 };
+    await clickAt(page, inside);
+    await page.mouse.click(inside.x, inside.y);
+    await expect(typingField(page)).toBeFocused();
+    await page.mouse.move(10, 10);
+    const clip = {
+      x: Math.floor(box.left) - 4,
+      y: Math.floor(box.top) - 4,
+      width: Math.ceil(box.right - box.left) + 8,
+      height: Math.ceil(box.bottom - box.top) + 8,
+    };
+    const typing = await page.screenshot({ clip, caret: 'hide' });
+    // The field hidden for a moment: the chart leaves the text typed out, so it's the field's.
+    const area = typingField(page);
+    await area.evaluate((field) => field.style.setProperty('opacity', '0'));
+    const under = await page.screenshot({ clip, caret: 'hide' });
+    await area.evaluate((field) => field.style.removeProperty('opacity'));
+    await page.keyboard.press('Escape');
+    await expect(typingField(page)).toHaveCount(0);
+    await settle(page);
+    const drawn = await page.screenshot({ clip, caret: 'hide' });
+    // The orange text's ink: where it is, the same within a pixel, typed or drawn.
+    const ink = (png: Buffer) => {
+      const image = PNG.sync.read(png);
+      let left = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      let top = Number.POSITIVE_INFINITY;
+      let bottom = Number.NEGATIVE_INFINITY;
+      let count = 0;
+      for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+          const i = (y * image.width + x) * 4;
+          const [r, g, b] = [image.data[i] ?? 0, image.data[i + 1] ?? 0, image.data[i + 2] ?? 0];
+          // #FF9800 over the dark chart, and its edges blended into it: green about 0.6 of red,
+          // blue low (the red candles' green is a fifth of their red, the green ones' red low).
+          if (r > 90 && g > r * 0.45 && g < r * 0.75 && b < 60) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+            count++;
+          }
         }
       }
+      return { left, right, top, bottom, count };
+    };
+    const a = ink(typing);
+    const b = ink(drawn);
+    // And its middle within 0.4 of a device px: the page lays the field out at its pixel ratio,
+    // the canvas at the font's size, and the font's height rounds differently in each, a device
+    // px or more apart at some sizes, which the edges alone don't catch.
+    const typed = inkMiddle(typing, under);
+    const shown = inkMiddle(drawn, under);
+    const round = (n: number) => Math.round(n * 100) / 100;
+    test.info().annotations.push({
+      type: 'ink',
+      description: JSON.stringify({
+        typing: a,
+        drawn: b,
+        under: ink(under).count,
+        dx: round(shown.x - typed.x),
+        dy: round(shown.y - typed.y),
+      }),
+    });
+    expect(ink(under).count).toBe(0);
+    expect(a.count).toBeGreaterThan(50);
+    for (const side of ['left', 'right', 'top', 'bottom'] as const) {
+      expect(Math.abs(a[side] - b[side]), side).toBeLessThanOrEqual(1);
     }
-    return { left, right, top, bottom, count };
-  };
-  const a = ink(typing);
-  const b = ink(drawn);
-  test.info().annotations.push({
-    type: 'ink',
-    description: JSON.stringify({ typing: a, drawn: b, under: ink(under).count }),
+    expect(Math.abs(shown.x - typed.x), 'along the text').toBeLessThanOrEqual(0.4);
+    expect(Math.abs(shown.y - typed.y), 'across the text').toBeLessThanOrEqual(0.4);
   });
-  expect(ink(under).count).toBe(0);
-  expect(a.count).toBeGreaterThan(50);
-  for (const side of ['left', 'right', 'top', 'bottom'] as const) {
-    expect(Math.abs(a[side] - b[side]), side).toBeLessThanOrEqual(1);
-  }
-});
+}
 
 test('keeps typing through the floating toolbar: the T, the size, the anchor before Remove', async ({
   page,

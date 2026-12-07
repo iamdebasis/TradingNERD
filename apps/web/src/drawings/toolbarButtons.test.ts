@@ -80,15 +80,42 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(shown([make('r', 'rectangle', 'Box')], 'r')).not.toContain('Text color');
   });
 
-  it('gives the curves, the path and the lines their thickness and style, no background', () => {
+  it('gives the curves and the path their thickness and style, no background', () => {
     // The user's screenshots of TradingView's curve and double curve, 30 November 2026.
+    for (const tool of ['curve', 'double-curve', 'path'] as const) {
+      expect(shown([make('l', tool)]), tool).toEqual([
+        'Templates',
+        'Line color',
+        'Line thickness',
+        'Line style',
+      ]);
+    }
+  });
+
+  it('gives the lines their T between their color and thickness, with text or without', () => {
+    // TradingView's images of 8 to 19 September 2025 (typing on lines; the info line's not seen).
     for (const tool of [
-      'curve',
-      'double-curve',
-      'path',
       'trend-line',
+      'ray',
+      'info-line',
+      'extended-line',
       'horizontal-line',
+      'horizontal-ray',
+      'vertical-line',
+      'arrow',
     ] as const) {
+      for (const text of ['', 'Breakout']) {
+        expect(shown([make('l', tool, text)]), `${tool} ${text}`).toEqual([
+          'Templates',
+          'Line color',
+          'Text color',
+          'Line thickness',
+          'Line style',
+        ]);
+      }
+    }
+    // The trend angle and the crossline have no text to color.
+    for (const tool of ['trend-angle', 'cross-line'] as const) {
       expect(shown([make('l', tool)]), tool).toEqual([
         'Templates',
         'Line color',
