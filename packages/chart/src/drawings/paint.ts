@@ -499,10 +499,17 @@ export function fieldBaseline(
 
 /**
  * A text field's lines (D5a): each at the field's left, one under the other, a placeholder's at
- * half its color (TradingView's "Add text" and "+ Add text", its GIFs of November 2024).
+ * half its color (TradingView's "Add text" and "+ Add text", its GIFs of November 2024); a line's
+ * turned with it round its pivot (typing on lines).
  */
 export function drawField(ctx: CanvasRenderingContext2D, field: TextField, opacity: number): void {
   ctx.save();
+  if (field.angle !== 0) {
+    const { pivot } = field;
+    ctx.translate(pivot.x, pivot.y);
+    ctx.rotate(field.angle);
+    ctx.translate(-pivot.x, -pivot.y);
+  }
   ctx.font = field.font;
   ctx.fillStyle = opacity === 1 ? field.color : withAlpha(field.color, opacity);
   ctx.textAlign = 'left';

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cutSegment,
+  drawField,
   drawText,
   fillArea,
   layoutBlock,
@@ -10,6 +11,7 @@ import {
   textOn,
   withAlpha,
 } from './paint';
+import type { TextField } from './textBox';
 
 /** A canvas context that measures text at 6 px a character, as the tests need no more. */
 const ctx = {
@@ -326,5 +328,65 @@ describe('markerTextSide (D4c)', () => {
     // up (text left of it).
     expect(markerTextSide(tail, { x: 504, y: 520 })).toBe('above');
     expect(markerTextSide(tail, { x: 500, y: -283 })).toBe('left');
+  });
+});
+
+describe('drawField (typing on lines)', () => {
+  /** A canvas recording what's drawn, and each turn and move of its frame. */
+  const recorder = () => {
+    const calls: string[] = [];
+    const canvas = {
+      font: '',
+      fillStyle: '',
+      textAlign: '',
+      textBaseline: '',
+      save: () => calls.push('save'),
+      restore: () => calls.push('restore'),
+      translate: (x: number, y: number) => calls.push(`translate ${x} ${y}`),
+      rotate: (angle: number) => calls.push(`rotate ${angle}`),
+      measureText: () => ({ fontBoundingBoxAscent: 11, fontBoundingBoxDescent: 3 }),
+      fillText: (text: string, x: number, y: number) => calls.push(`text ${text} ${x} ${y}`),
+    };
+    return { calls, canvas: canvas as unknown as CanvasRenderingContext2D };
+  };
+  const field = (change: Partial<TextField> = {}): TextField => ({
+    left: 100,
+    top: 50,
+    width: 30,
+    height: 24,
+    lines: ['Hello', 'there'],
+    lineHeight: 12,
+    font: '12px X',
+    size: 12,
+    color: '#2962FF',
+    wrapWidth: null,
+    breakWords: false,
+    placeholder: false,
+    box: null,
+    gap: null,
+    angle: 0,
+    pivot: { x: 100, y: 50 },
+    ...change,
+  });
+
+  it('draws a level field’s lines one under the other, at their baseline', () => {
+    const { calls, canvas } = recorder();
+    drawField(canvas, field(), 1);
+    // Ascent 11 and descent 3 in a 12 px line: the room over them -1, then the ascent, 10 down.
+    expect(calls).toEqual(['save', 'text Hello 100 60', 'text there 100 72', 'restore']);
+  });
+
+  it('turns a line’s field round its pivot, its lines where they’d be unturned', () => {
+    const { calls, canvas } = recorder();
+    drawField(canvas, field({ angle: -Math.PI / 2, pivot: { x: 90, y: 80 } }), 1);
+    expect(calls).toEqual([
+      'save',
+      'translate 90 80',
+      `rotate ${-Math.PI / 2}`,
+      'translate -90 -80',
+      'text Hello 100 60',
+      'text there 100 72',
+      'restore',
+    ]);
   });
 });

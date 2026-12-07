@@ -1,4 +1,4 @@
-import { type HAlign, TOOL_OPTIONS, type VAlign } from '@tradingnerd/core';
+import { TOOL_OPTIONS } from '@tradingnerd/core';
 import type {
   IPrimitivePaneView,
   ISeriesApi,
@@ -94,18 +94,12 @@ function spanOf(axis: readonly AxisPoint[], along: 'x' | 'y'): [number, number] 
   }
   return count >= 2 ? [low, high] : null;
 }
-/** Horizontal lines' text sits this far in from their ends (the capture's). */
-const H_TEXT_INSET = 3;
-
 /**
  * The box Ctrl/⌘ + drag draws to select: a thin border in the drawings' blue over a light fill of
  * it (ours: TradingView's box isn't measured yet, provisional §11).
  */
 const BOX_COLOR = '#2962FF';
 const BOX_FILL = 0.1;
-
-/** TradingView's vertical alignment says which side of the text meets the line. */
-const SIDE_OF: Record<VAlign, TextSide> = { bottom: 'above', middle: 'on', top: 'below' };
 
 /**
  * From this many drawings standing still round those being moved or placed, the still ones under
@@ -344,8 +338,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const { style } = drawing;
     const options = TOOL_OPTIONS[drawing.tool];
     const { engine } = this.host;
-    // A rectangle's, circle's or ellipse's text laid out by the engine, or the "+ Add text" of
-    // one selected alone with none, while the pointer is on it; a Text's box and lines (D5a).
+    // A rectangle's, circle's, ellipse's or line's text laid out by the engine, or the "+ Add
+    // text" of one selected alone with none, while the pointer is on it; a Text's box and lines
+    // (D5a, typing on lines).
     const field = shape.field ?? engine.addTextShown(shape);
     if (drawing.tool === 'text') {
       if (field) this.drawTextBox(ctx, shape, field);
@@ -364,7 +359,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     }
     const text = !field && options.text ? this.textLayout(ctx, shape) : null;
     // Text sitting on a line leaves room in it: a rectangle's middle line (the capture's clip),
-    // else the drawing's own line.
+    // else the drawing's own line (a line's, round its text or its placeholder).
     const gap = field?.gap ?? text?.gap ?? null;
     const looks =
       gap && options.middleLine
@@ -440,9 +435,13 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (engine.isSelected(drawing.id)) frameBox(ctx, outer, width, SELECTION_BLUE);
   }
 
-  /** Where the drawing's text goes, by tool (the capture's layouts; provisional, §11). */
+  /**
+   * Where a channel's, an Arrow marker's or an Arrow mark's text goes (the capture's layouts;
+   * provisional, §11). A shape's, a line's and a Text's are the engine's to lay out, as fields
+   * the app's typing lines up with (D5a, typing on lines).
+   */
   private textLayout(ctx: CanvasRenderingContext2D, shape: PlacedShape): TextLayout | null {
-    const { drawing, segment, size, frame } = shape;
+    const { drawing, frame } = shape;
     const { text } = drawing.style;
     if (!text.value || !shape.own) return null;
     const family = this.host.fontFamily;
@@ -481,54 +480,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       const layout = layoutText(ctx, line[0], line[1], text, family, text.alignH, side);
       return layout ? { ...layout, gap: null } : null;
     }
-    switch (drawing.tool) {
-      case 'horizontal-line':
-      case 'horizontal-ray': {
-        if (!point) return null;
-        const from = drawing.tool === 'horizontal-ray' ? point.x : 0;
-        return layoutText(
-          ctx,
-          { x: from, y: point.y },
-          { x: size.width, y: point.y },
-          text,
-          family,
-          text.alignH,
-          SIDE_OF[text.alignV],
-          H_TEXT_INSET,
-        );
-      }
-      case 'vertical-line': {
-        if (!point) return null;
-        // Turned to read upwards: along the line is the vertical alignment, the side the
-        // horizontal one.
-        const alongLine: Record<VAlign, HAlign> = {
-          top: 'right',
-          middle: 'center',
-          bottom: 'left',
-        };
-        const side: Record<HAlign, TextSide> = { left: 'above', center: 'on', right: 'below' };
-        return layoutText(
-          ctx,
-          { x: point.x, y: size.height },
-          { x: point.x, y: 0 },
-          text,
-          family,
-          alongLine[text.alignV],
-          side[text.alignH],
-        );
-      }
-      default:
-        if (!segment) return null;
-        return layoutText(
-          ctx,
-          segment[0],
-          segment[1],
-          text,
-          family,
-          text.alignH,
-          SIDE_OF[text.alignV],
-        );
-    }
+    return null;
   }
 
   /** The stats box: always when the drawing asks, else while it's selected or hovered. */

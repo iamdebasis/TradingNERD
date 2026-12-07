@@ -1,4 +1,10 @@
-import { type ChartController, PLACEHOLDER_ALPHA, type TextField } from '@tradingnerd/chart';
+import {
+  type ChartController,
+  fieldBaseline,
+  PLACEHOLDER_ALPHA,
+  type TextField,
+  turned,
+} from '@tradingnerd/chart';
 import { MAX_DRAWING_TEXT } from '@tradingnerd/core';
 import { useLayoutEffect, useRef } from 'react';
 import { isEditable } from '../lib/dom';
@@ -64,7 +70,7 @@ export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: s
         return false;
       }
       const at = chart.drawingTextField(id);
-      const look = at ? fieldStyle(at) : 'visibility: hidden';
+      const look = at ? fieldStyle(at, typingShift(at)) : 'visibility: hidden';
       if (look !== shown) {
         field.style.cssText = look;
         shown = look;
@@ -135,7 +141,7 @@ export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: s
         // The chart lays the text out again at once, and the field follows it in this frame.
         chart.setDrawings(drawingStore.get().drawings);
         const at = chart.drawingTextField(id);
-        if (at) event.currentTarget.style.cssText = fieldStyle(at);
+        if (at) event.currentTarget.style.cssText = fieldStyle(at, typingShift(at));
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
@@ -158,24 +164,32 @@ export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: s
 
 /**
  * The field's place and look on the chart: over a Text's box, padded to put its lines where the
- * chart draws them, or over a shape's lines; as wide as its lines, or its wrap width, with room
- * for the caret after them; in their font, line height and color, the placeholder at half that.
+ * chart draws them, or over a shape's or a line's lines, with room round them; as wide as its
+ * lines, or its wrap width, with room for the caret after them; in their font, line height and
+ * color, the placeholder at half that; a line's turned with it round the same point as the chart
+ * turns its text (typing on lines), so the caret runs along the line. Its lines go `shift` CSS px
+ * down in it (up when it's negative), from the page's baseline onto the chart's (`typingShift`),
+ * its box where it is.
  */
-export function fieldStyle(field: TextField): string {
+export function fieldStyle(field: TextField, shift = 0): string {
   const { box, wrapWidth } = field;
-  const left = box?.left ?? field.left;
-  const top = box?.top ?? field.top;
+  // A field without a box of its own (a shape's, a line's) is only as tall as its lines, and a
+  // font's glyphs reach past them (descenders, accents), so it has room round them, or the field
+  // would cut them (measured 2026-12-07: a 20 px "Typed here" on a horizontal line lost the last
+  // pixel of its descenders). A Text's box pads its lines already.
+  const spare = box ? 0 : Math.ceil(field.size / 2);
+  const left = (box?.left ?? field.left) - spare;
+  const top = (box?.top ?? field.top) - spare;
   const padLeft = field.left - left;
   const padTop = field.top - top;
   // Room for the caret after the longest line, and for the page measuring it a hair wider.
   const room = Math.ceil(field.size);
   const width = wrapWidth ?? field.width;
   return [
-    `left: ${left}px`,
-    `top: ${top}px`,
+    ...placeOf(field, left, top),
     `width: ${width}px`,
     `height: ${field.height}px`,
-    `padding: ${padTop}px ${padLeft + (wrapWidth === null ? room : 0)}px ${padTop}px ${padLeft}px`,
+    `padding: ${Math.max(0, padTop + shift)}px ${padLeft + (wrapWidth === null ? room : 0)}px ${Math.max(0, padTop - shift)}px ${padLeft}px`,
     `font: ${field.font}`,
     `line-height: ${field.lineHeight}px`,
     `color: ${field.color}`,
@@ -184,6 +198,89 @@ export function fieldStyle(field: TextField): string {
     `white-space: ${wrapWidth === null ? 'pre' : 'pre-wrap'}`,
     `overflow-wrap: ${field.breakWords ? 'break-word' : 'normal'}`,
   ].join('; ');
+}
+
+/**
+ * Where the field's box goes, its top left at `left`, `top`: there, or for a turned field, at the
+ * pane's top left, moved and turned by its transform alone, round the point the chart turns its
+ * text round. The page puts a turned box's own place on a whole device px, which moved its lines
+ * up to half a device px each way off the chart's (measured 2026-12-07 at 2×, a blank page and the
+ * app's); it doesn't round a transform.
+ */
+function placeOf(field: TextField, left: number, top: number): string[] {
+  if (field.angle === 0) return [`left: ${left}px`, `top: ${top}px`];
+  const cos = Math.cos(field.angle);
+  const sin = Math.sin(field.angle);
+  const at = turned({ x: left, y: top }, field.pivot, field.angle);
+  return [
+    'left: 0px',
+    'top: 0px',
+    'transform-origin: 0px 0px',
+    `transform: matrix(${cos}, ${sin}, ${-sin}, ${cos}, ${at.x}, ${at.y})`,
+  ];
+}
+
+/** The shifts measured, by font, line height and pixel ratio. */
+const shifts = new Map<string, number>();
+
+/**
+ * How far the field's lines go down to sit on the chart's (up when it's negative), CSS px. The
+ * chart draws a line of text on a baseline worked out from its font at its size (fieldBaseline);
+ * the page lays the field out at its pixel ratio, rounding the font's ascent and descent, and the
+ * room over them, to whole device px there, so the two baselines can be a device px or more apart
+ * (measured 2026-12-07 at 2×, Inter: 14 px text 1 CSS px lower in the field, 16 px half a px
+ * higher, 18 px 1.5 px lower, 11, 12 and 20 px the same). The page's own baseline is measured, so
+ * the field follows whatever the browser does: once per font, line height and pixel ratio.
+ */
+function typingShift(field: TextField): number {
+  const key = `${field.font}|${field.lineHeight}|${window.devicePixelRatio}`;
+  let shift = shifts.get(key);
+  if (shift === undefined) {
+    const drawn = drawnBaseline(field);
+    shift = drawn === null ? 0 : drawn - pageBaseline(field);
+    shifts.set(key, shift);
+  }
+  return shift;
+}
+
+/** A canvas of the page's own, to measure fonts as the chart's canvas does; null without one. */
+let measuring: CanvasRenderingContext2D | null | undefined;
+
+/** Where the chart draws a line's baseline in a field, down from the line's top, CSS px. */
+function drawnBaseline(field: TextField): number | null {
+  if (measuring === undefined) measuring = document.createElement('canvas').getContext('2d');
+  if (!measuring) return null;
+  measuring.font = field.font;
+  measuring.textBaseline = 'alphabetic';
+  return fieldBaseline(measuring, field.lineHeight, field.size);
+}
+
+/**
+ * Where the page puts a line's baseline in a field, down from the line's top, CSS px: measured on
+ * a hidden line in the field's font and line height, at an empty box sitting on its baseline.
+ */
+function pageBaseline(field: TextField): number {
+  const line = document.createElement('div');
+  line.style.cssText = [
+    'position: absolute',
+    'left: 0',
+    'top: 0',
+    'visibility: hidden',
+    'pointer-events: none',
+    'margin: 0',
+    'border: 0',
+    'padding: 0',
+    'white-space: pre',
+    `font: ${field.font}`,
+    `line-height: ${field.lineHeight}px`,
+  ].join('; ');
+  const mark = document.createElement('span');
+  mark.style.cssText = 'display: inline-block; width: 0; height: 0; vertical-align: baseline';
+  line.append('x', mark);
+  document.body.append(line);
+  const at = mark.getBoundingClientRect().top - line.getBoundingClientRect().top;
+  line.remove();
+  return at;
 }
 
 /** A text color at half its opacity, as the chart draws a placeholder (PLACEHOLDER_ALPHA). */

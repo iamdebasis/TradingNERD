@@ -63,6 +63,21 @@ describe('drawing templates (D3b)', () => {
     expect(applyDrawingStyle(styled, red())).toBe(styled);
   });
 
+  it('keeps a vertical line’s text orientation in its style, and tells it apart', () => {
+    const style = defaultDrawingStyle('vertical-line');
+    style.text.orientation = 'horizontal';
+    style.text.value = 'Halving';
+    const kept = styleWithoutText(style);
+    expect([kept.text.orientation, kept.text.value]).toEqual(['horizontal', '']);
+    expect(sameStyle(kept, defaultDrawingStyle('vertical-line'))).toBe(false);
+    const read = parseToolTemplates(
+      JSON.parse(
+        JSON.stringify({ tool: 'vertical-line', templates: [{ name: 'Level', style: kept }] }),
+      ),
+    );
+    expect(read?.templates[0]?.style.text.orientation).toBe('horizontal');
+  });
+
   it('tells two styles the same whatever their text and their keys’ order', () => {
     const a = red();
     const b = JSON.parse(JSON.stringify({ ...a, text: { ...a.text, value: 'x' } }));

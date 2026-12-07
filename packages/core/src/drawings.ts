@@ -377,9 +377,13 @@ export interface ToolOptions {
   toolbarFill: boolean;
   /**
    * The floating toolbar's Text color button (T), for one drawing of the tool: a Text's always
-   * ('always'; TradingView's GIF of typing in one, November 2024); a circle's and an ellipse's
-   * once it has text, or while it's typed in ('with-text'); a rectangle's never (its GIF of
-   * typing in one, November 2024: none before or after; D5a). TradingView's circle and ellipse
+   * ('always'; TradingView's GIF of typing in one, November 2024); a line's always too, with
+   * text or without, between Line color and the thickness (its images of a trend line, a ray, an
+   * extended line, a horizontal line, a horizontal ray, a vertical line and an Arrow selected, 8
+   * to 19 September 2025; its GIFs of November 2024 had none; no image shows an info line's:
+   * docs/SPEC.md §11, item 301); a circle's and an ellipse's once it has text, or while it's
+   * typed in ('with-text'); a rectangle's never (its GIF of typing in one, November 2024: none
+   * before or after; D5a). TradingView's circle and ellipse
    * show it while their Text tab's "Text" box is ticked: its GIFs of a circle with it ticked, T
    * there with or without text, and of a circle and an ellipse just drawn, no T (November 2024);
    * its blog's GIF of 2022, T once the box is ticked and text typed. We have no box: the text
@@ -408,6 +412,10 @@ export interface ToolOptions {
    * "+ Add text" while it has none, opens a field there ("you just need to click on the text
    * field, and you can type": TradingView's Help Center, Text, and Circle and ellipse; its GIFs
    * of a rectangle, a circle and an ellipse, November 2024; D5a). A new Text opens it at once.
+   * The lines with text too, their field along the line ("You can edit the text of a trendline
+   * directly on the chart": its Help Center, each line's article; its GIFs of a trend line, a
+   * ray, a horizontal line and a vertical line, November 2024; the Charting Library's v28.0.0,
+   * 14 August 2024, whose list has the Info Line too).
    */
   typing: boolean;
   /**
@@ -459,6 +467,16 @@ const NO_OPTIONS: ToolOptions = {
   anchor: false,
   styleTab: true,
 };
+/**
+ * A line's text, along the line, typed on the chart, its Text color on the floating toolbar
+ * with text or without (see `typing` and `toolbarText`): the trend line, ray, info line,
+ * extended line, horizontal line, horizontal ray, vertical line and Arrow.
+ */
+const LINE_TEXT: Pick<ToolOptions, 'text' | 'typing' | 'toolbarText'> = {
+  text: true,
+  typing: true,
+  toolbarText: 'always',
+};
 const TREND_OPTIONS: ToolOptions = {
   ...NO_OPTIONS,
   extend: true,
@@ -466,7 +484,7 @@ const TREND_OPTIONS: ToolOptions = {
   middlePoint: true,
   priceLabels: true,
   stats: true,
-  text: true,
+  ...LINE_TEXT,
 };
 /** Flat top/bottom and Disjoint channel: Line with its ends, Extend, Prices, Background, Text. */
 const ANGLED_CHANNEL_OPTIONS: ToolOptions = {
@@ -511,10 +529,12 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     middlePoint: false,
     priceLabels: false,
     text: false,
+    typing: false,
+    toolbarText: 'none',
   },
-  'horizontal-line': { ...NO_OPTIONS, showPrice: true, text: true },
-  'horizontal-ray': { ...NO_OPTIONS, showPrice: true, text: true },
-  'vertical-line': { ...NO_OPTIONS, showTime: true, text: true },
+  'horizontal-line': { ...NO_OPTIONS, showPrice: true, ...LINE_TEXT },
+  'horizontal-ray': { ...NO_OPTIONS, showPrice: true, ...LINE_TEXT },
+  'vertical-line': { ...NO_OPTIONS, showTime: true, ...LINE_TEXT },
   'cross-line': { ...NO_OPTIONS, showPrice: true, showTime: true },
   // Help Center, Parallel channel: its levels, Extend left and right line, Background; Text.
   'parallel-channel': { ...NO_OPTIONS, extend: true, text: true, levels: true, fill: 'color' },
@@ -638,6 +658,10 @@ export const V_ALIGNS = ['top', 'middle', 'bottom'] as const;
 export type HAlign = (typeof H_ALIGNS)[number];
 export type VAlign = (typeof V_ALIGNS)[number];
 
+/** A vertical line's "Text orientation", in its drop-down's order (see `DrawingText`). */
+export const TEXT_ORIENTATIONS = ['horizontal', 'vertical'] as const;
+export type TextOrientation = (typeof TEXT_ORIENTATIONS)[number];
+
 /** The stats a line can show beside it (TradingView's Stats: Price range … Angle). */
 export interface DrawingStats {
   priceRange: boolean;
@@ -668,6 +692,14 @@ export interface DrawingText {
   /** Text wrap: its lines broken at spaces to fit `wrapWidth` CSS px, its box that wide. */
   wrap: boolean;
   wrapWidth: number;
+  /**
+   * A vertical line's text: along the line, read from its foot upwards ('vertical', TradingView's
+   * default), or level, beside the line or on it ('horizontal'). Its Text tab's "Text
+   * orientation" under "Text alignment" (TradingView's image of 19 September 2025; the Charting
+   * Library's linetoolvertline.textOrientation, "vertical"; its blog's GIF of 16 April 2020;
+   * protocol 24). Every other tool's is 'vertical', and unused.
+   */
+  orientation: TextOrientation;
 }
 
 /**
@@ -873,6 +905,7 @@ const BASE_STYLE: DrawingStyle = {
     border: { on: false, color: '#707070' },
     wrap: false,
     wrapWidth: 200,
+    orientation: 'vertical',
   },
   levels: [],
   fill: { on: false, color: '#2962FF33' },
@@ -1540,6 +1573,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
       wrapWidth: Math.round(
         number(text.wrapWidth, MIN_WRAP_WIDTH, MAX_WRAP_WIDTH, base.text.wrapWidth),
       ),
+      orientation: oneOf(TEXT_ORIENTATIONS, text.orientation, base.text.orientation),
     },
     levels: parseLevels(value.levels, base.levels),
     fill: parseSwitch(fill, base.fill),

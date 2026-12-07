@@ -30,6 +30,8 @@ import {
   parseDisplacement,
   type RegressionSettings,
   renameGroup,
+  TEXT_ORIENTATIONS,
+  type TextOrientation,
   TOOL_OPTIONS,
   V_ALIGNS,
   type VAlign,
@@ -66,6 +68,14 @@ type Tab = 'inputs' | 'style' | 'text' | 'coordinates' | 'visibility';
 
 const ALIGN_H_NAMES: Record<HAlign, string> = { left: 'Left', center: 'Center', right: 'Right' };
 const ALIGN_V_NAMES: Record<VAlign, string> = { top: 'Top', middle: 'Middle', bottom: 'Bottom' };
+/**
+ * A vertical line's Text orientation, as TradingView names it: Horizontal, then Vertical (its
+ * blog's GIF of 16 April 2020; its image of 19 September 2025 shows Vertical chosen).
+ */
+const ORIENTATION_NAMES: Record<TextOrientation, string> = {
+  horizontal: 'Horizontal',
+  vertical: 'Vertical',
+};
 /** A channel's text sits over it, inside it or under it (TradingView's blog, 21 August 2023). */
 const CHANNEL_V_NAMES: Record<VAlign, string> = { top: 'Top', middle: 'Inside', bottom: 'Bottom' };
 /**
@@ -235,6 +245,7 @@ export function DrawingSettingsDialog({
               text={drawing.style.text}
               names={verticalNamesOf(drawing)}
               box={options.textBox}
+              orientation={drawing.tool === 'vertical-line'}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
             />
           )}
@@ -1349,12 +1360,15 @@ function verticalNamesOf(
  * and an Arrow mark's, September 2025; D4c): the text's color, size, Bold and Italic on one row,
  * the text under them, then one "Text alignment" row, vertical then horizontal, where the
  * drawing has one. A Text's has its box's rows instead: Background and Border, each on or off
- * with its color, and Text wrap (TradingView's image of its dialog, 2025; D5a).
+ * with its color, and Text wrap (TradingView's image of its dialog, 2025; D5a). A vertical line's
+ * has a "Text orientation" row under its alignment's, one drop-down as wide as the alignment's
+ * first, under it (TradingView's image of 19 September 2025; typing on lines).
  */
 function TextTab({
   text,
   names,
   box,
+  orientation = false,
   onText,
 }: {
   text: DrawingText;
@@ -1362,6 +1376,8 @@ function TextTab({
   names: { names: Record<VAlign, string>; order: readonly VAlign[] } | null;
   /** The rows of the box round the text (a Text's). */
   box: boolean;
+  /** The Text orientation row (a vertical line's). */
+  orientation?: boolean;
   onText(change: Partial<DrawingText>): void;
 }) {
   return (
@@ -1453,6 +1469,22 @@ function TextTab({
               value={text.alignH}
               options={H_ALIGNS.map((align) => ({ value: align, label: ALIGN_H_NAMES[align] }))}
               onChange={(value) => onText({ alignH: value as HAlign })}
+            />
+          </div>
+        </div>
+      )}
+      {orientation && (
+        <div className={frame.row}>
+          <span className={frame.label}>Text orientation</span>
+          <div className={styles.alignControls} data-single="">
+            <Dropdown
+              label="Text orientation"
+              value={text.orientation}
+              options={TEXT_ORIENTATIONS.map((value) => ({
+                value,
+                label: ORIENTATION_NAMES[value],
+              }))}
+              onChange={(value) => onText({ orientation: value as TextOrientation })}
             />
           </div>
         </div>

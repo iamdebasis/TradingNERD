@@ -67,15 +67,19 @@ import {
 } from './shapes';
 import {
   ADD_TEXT,
+  H_TEXT_INSET,
   isBlank,
+  lineTextField,
   type Measure,
   moveField,
   onField,
   PLUS_ADD_TEXT,
+  SIDE_OF,
   shapeTextField,
   sizeOfFont,
   type TextField,
   textBoxField,
+  verticalLineTextField,
 } from './textBox';
 import { TimeMap } from './timeMap';
 
@@ -234,8 +238,9 @@ export interface PlacedShape {
   frame: TextFrame | null;
   /**
    * Its text's field (D5a): a Text's box and lines (an empty one's "Add text"), a rectangle's,
-   * circle's or ellipse's lines; null for none, and for the drawings whose text the layer lays
-   * out along their lines.
+   * circle's or ellipse's lines, a line's along it (typing on lines; while an empty one's typed
+   * in, the "Add text" its field shows, which the line is left out round); null for none, and for
+   * the drawings whose text the layer lays out itself (a channel's, an Arrow marker's or mark's).
    */
   field: TextField | null;
   /** A text it writes beside itself (a regression's Pearson's R). */
@@ -649,9 +654,11 @@ export class DrawingEngine {
   }
 
   /**
-   * Where a rectangle's, circle's or ellipse's "+ Add text" goes: where its text would be, while
-   * it's selected alone with none and isn't typed in. The place takes a click, to type, whether
-   * it shows or not (it shows once the pointer is there: `addTextShown`). Null for any other.
+   * Where a rectangle's, circle's, ellipse's or line's "+ Add text" goes: where its text would be,
+   * while it's selected alone with none and isn't typed in (on a ray, halfway between its points,
+   * as its text: TradingView's GIF of typing on one, November 2024). The place takes a click, to
+   * type, whether it shows or not (it shows once the pointer is there: `addTextShown`). Null for
+   * any other.
    */
   addTextField(shape: PlacedShape): TextField | null {
     const { drawing } = shape;
@@ -661,10 +668,11 @@ export class DrawingEngine {
   }
 
   /**
-   * The "+ Add text" shown, at half its text's color: while the pointer is on the shape selected
-   * alone ("the +Add text placeholder that appears on hover": the Charting Library's release
-   * notes, v28.0.0, 14 August 2024; TradingView's GIFs of November 2024 show it with the pointer
-   * on the shape, its image of a selected circle of September 2025 none with the pointer away).
+   * The "+ Add text" shown, at half its text's color: while the pointer is on the shape or line
+   * selected alone ("the +Add text placeholder that appears on hover": the Charting Library's
+   * release notes, v28.0.0, 14 August 2024; TradingView's GIFs of November 2024 show it with the
+   * pointer on the shape or line, its image of a selected circle of September 2025 none with the
+   * pointer away).
    */
   addTextShown(shape: PlacedShape): TextField | null {
     return this.hover === shape.drawing.id ? this.addTextField(shape) : null;
@@ -1242,23 +1250,100 @@ export class DrawingEngine {
   }
 
   /**
-   * A rectangle's, circle's or ellipse's field for a text (D5a): its own, or a placeholder's,
-   * laid out as its text would be. Null for a blank text, or for a shape that has no such text.
+   * A rectangle's, circle's, ellipse's or line's field for a text (D5a, typing on lines): its
+   * own, or a placeholder's, laid out as its text would be. Null for a blank text, or for a
+   * drawing that has no such text (a channel's is the layer's to lay out).
    */
   private shapeField(shape: PlacedShape, value: string, placeholder: boolean): TextField | null {
     const { drawing, frame } = shape;
-    const place = TOOL_OPTIONS[drawing.tool].textPlace;
-    if (!frame || (place !== 'box' && place !== 'centre')) return null;
-    const field = shapeTextField(
-      frame,
-      drawing.style.text,
-      place,
-      this.family(),
-      this.measure,
-      value,
-      this.typing === drawing.id,
-    );
+    const options = TOOL_OPTIONS[drawing.tool];
+    const place = options.textPlace;
+    const exact = this.typing === drawing.id;
+    let field: TextField | null = null;
+    if (place === 'line' && options.typing) field = this.lineField(shape, value, exact);
+    else if (frame && (place === 'box' || place === 'centre')) {
+      field = shapeTextField(
+        frame,
+        drawing.style.text,
+        place,
+        this.family(),
+        this.measure,
+        value,
+        exact,
+      );
+    }
     return field && placeholder ? { ...field, placeholder: true } : field;
+  }
+
+  /**
+   * A line's text field on its own pane (typing on lines), as the layer laid its text out before
+   * (the capture's layouts): a horizontal line's along the pane, a horizontal ray's from its
+   * point, each 3 px in from its ends; a vertical line's along it or level (its Text orientation);
+   * a two-point line's between its points, whatever it's extended by.
+   */
+  private lineField(shape: PlacedShape, value: string, exact: boolean): TextField | null {
+    const { drawing, segment, size } = shape;
+    if (!shape.own) return null;
+    const { text } = drawing.style;
+    const [point] = shape.points;
+    const family = this.family();
+    switch (drawing.tool) {
+      case 'horizontal-line':
+      case 'horizontal-ray': {
+        if (!point) return null;
+        const from = drawing.tool === 'horizontal-ray' ? point.x : 0;
+        return lineTextField(
+          { x: from, y: point.y },
+          { x: size.width, y: point.y },
+          text,
+          text.alignH,
+          SIDE_OF[text.alignV],
+          family,
+          this.measure,
+          H_TEXT_INSET,
+          value,
+          exact,
+        );
+      }
+      case 'vertical-line':
+        if (!point) return null;
+        return verticalLineTextField(
+          point.x,
+          size.height,
+          text,
+          family,
+          this.measure,
+          value,
+          exact,
+        );
+      default:
+        if (!segment) return null;
+        return lineTextField(
+          segment[0],
+          segment[1],
+          text,
+          text.alignH,
+          SIDE_OF[text.alignV],
+          family,
+          this.measure,
+          text.size / 3,
+          value,
+          exact,
+        );
+    }
+  }
+
+  /**
+   * A line's field as it's drawn (typing on lines): its text's, or while an empty one is typed
+   * in, the "Add text" the field shows, which the line is left out round as TradingView's is
+   * (its GIFs of typing on a horizontal and a vertical line, November 2024).
+   */
+  private lineTextOf(shape: PlacedShape): TextField | null {
+    const { drawing } = shape;
+    if (!TOOL_OPTIONS[drawing.tool].text) return null;
+    const { value } = drawing.style.text;
+    if (this.typing === drawing.id && value === '') return this.shapeField(shape, ADD_TEXT, true);
+    return this.shapeField(shape, value, false);
   }
 
   /** True when the hovered drawing or handle changed. */
@@ -1379,19 +1464,23 @@ export class DrawingEngine {
         if (y0 === null) return null;
         along(-EDGE, y0);
         shape.handles.push({ x: size.width * SIDE_HANDLE, y: y0, point: 0, square: true });
+        shape.field = this.lineTextOf(shape);
         return shape;
       }
       case 'horizontal-ray': {
         if (y0 === null || x0 === null) return null;
         along(x0, y0);
         shape.handles.push({ x: x0, y: y0, point: 0, square: false });
+        shape.field = this.lineTextOf(shape);
         return shape;
       }
       case 'vertical-line': {
         if (x0 === null) return null;
         across(x0);
-        if (own)
+        if (own) {
           shape.handles.push({ x: x0, y: size.height * SIDE_HANDLE, point: 0, square: true });
+          shape.field = this.lineTextOf(shape);
+        }
         return shape;
       }
       case 'cross-line': {
@@ -1415,6 +1504,7 @@ export class DrawingEngine {
         const ends = drawing.tool !== 'trend-angle';
         if (ends && style.leftEnd === 'arrow') shape.arrows.push([a, b]);
         if (ends && style.rightEnd === 'arrow') shape.arrows.push([b, a]);
+        shape.field = this.lineTextOf(shape);
         return shape;
       }
     }

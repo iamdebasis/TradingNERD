@@ -21,9 +21,12 @@ import { hasWidth, type SeveralStyle, type Shared, severalStyle, shared } from '
  * blog of 5 February 2025, and its GIFs of November 2024 had neither the T nor the style); a
  * curve's and a double curve's, Templates, Line color, the thickness, Line style, no Background
  * (the user's screenshots of TradingView's, 30 November 2026); a trend line's and a horizontal
- * line's, Templates, Line color, the thickness, Line style; a Text's, Templates, Text color, its
- * size (GIFs of November 2024). A rectangle's T and every drawing's Add alert aren't ours yet
- * (docs/SPEC.md §11, items 294 and 296).
+ * line's, Templates, Line color, the thickness, Line style, in its GIFs of November 2024, and
+ * since its images of 8 to 19 September 2025 Text color between Line color and the thickness,
+ * with text or without (the trend line, ray, extended line, horizontal line, horizontal ray,
+ * vertical line and Arrow; the info line's isn't seen, §11 item 301; typing on lines); a Text's,
+ * Templates, Text color, its size (GIFs of November 2024). A rectangle's T and every drawing's
+ * Add alert aren't ours yet (docs/SPEC.md §11, items 294 and 296).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */
@@ -36,8 +39,9 @@ export interface ToolbarButtons {
    */
   fill: SeveralStyle['fill'];
   /**
-   * Text color (T): one tool's as its toolbarText says (a Text's always; a circle's and an
-   * ellipse's once one has text or is typed in); drawings of different tools, when any has text.
+   * Text color (T): one tool's as its toolbarText says (a Text's and a line's always; a circle's
+   * and an ellipse's once one has text or is typed in); drawings of different tools, when any has
+   * text.
    */
   text: Shared<string> | null;
   /** A Text's size, the first's (D5a). */
