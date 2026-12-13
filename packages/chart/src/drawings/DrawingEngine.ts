@@ -10,10 +10,12 @@ import {
   isClickTool,
   isGeometricTool,
   isLineTool,
+  isNoteTool,
   isPitchforkTool,
   MAX_DRAWING_POINTS,
   MAX_WRAP_WIDTH,
   MIN_WRAP_WIDTH,
+  type NoteTool,
   newDrawing,
   newDrawingId,
   type Resolution,
@@ -45,6 +47,7 @@ import {
   snap45,
 } from './geometry';
 import { type MagnetMode, magnetPrice } from './magnet';
+import { type NoteBody, type NoteParts, noteParts, noteTouches, onBody, onNote } from './notes';
 import type {
   FillArea,
   LookLine,
@@ -156,6 +159,11 @@ export interface DrawingHost {
    * leave it out (about 0.6 of the font's size a character, then).
    */
   measureText?(text: string, font: string): number;
+  /**
+   * A price on a pane as its scale writes it: a Price note's and a Price label's text (D5b); a
+   * fake host may leave it out (the price as JavaScript writes it, then).
+   */
+  formatPrice?(pane: number, price: number): string;
 }
 
 export interface DrawingEvents {
@@ -245,6 +253,11 @@ export interface PlacedShape {
   field: TextField | null;
   /** A text it writes beside itself (a regression's Pearson's R). */
   label: PartLabel | null;
+  /**
+   * A note's parts (D5b): its line and dot, its box, balloon, label, marker or flag, its prices,
+   * a Pin's text box; null for any other drawing.
+   */
+  note: NoteParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -336,6 +349,11 @@ interface Drag {
   moved: boolean;
   /** It was pressed on its text, selected alone: let go unmoved, its text is typed in (D5a). */
   type: boolean;
+  /**
+   * A Callout pressed on its body, alone: its box moves, its pointer staying on its first point
+   * (TradingView's GIF of placing one, November 2024; D5b).
+   */
+  boxOnly: boolean;
 }
 
 /** Ctrl/⌘ + drag over no drawing: a box, on the pane it started on, selecting what it touches. */
@@ -679,6 +697,18 @@ export class DrawingEngine {
   }
 
   /**
+   * A Pin's text box, while it shows: the Pin hovered or selected (the capture's; TradingView's
+   * Help Center has it "hidden until the pin is clicked", and shows it while the Pin is selected;
+   * on hover too is ours, provisional §11; D5b). Null for any other drawing.
+   */
+  pinTip(shape: PlacedShape): { body: NoteBody; field: TextField } | null {
+    const tip = shape.note?.tip;
+    if (!tip) return null;
+    const { id } = shape.drawing;
+    return this.isSelected(id) || this.hover === id ? tip : null;
+  }
+
+  /**
    * A drawing's handles: as shown, with the pointer where it is, or as taken (`hovered`: a press
    * is where the pointer is). A selected circle's lose its centre's while its middle holds its
    * text, its "+ Add text" or the field typed in (TradingView's GIFs of November 2024: selected,
@@ -753,8 +783,10 @@ export class DrawingEngine {
     }
     const drawing = this.find(hit.id);
     if (!drawing) return false;
-    // A stroke's ends move it whole, as its line does (ours: TradingView doesn't say, §11).
-    const handle = hit.handle !== null && isBrushTool(drawing.tool) ? null : hit.handle;
+    // A stroke's ends move it whole, as its line does (ours: TradingView doesn't say, §11); an
+    // anchored Pin's point moves it as its body does, on its pane (D5b).
+    const whole = isBrushTool(drawing.tool) || (drawing.anchored !== null && hit.handle === 0);
+    const handle = hit.handle !== null && whole ? null : hit.handle;
     const fixed = drawing.locked || this.settings.lockAll;
     if (cursor === 'eraser') {
       if (!fixed) {
@@ -776,6 +808,8 @@ export class DrawingEngine {
     const adding = input.mod && body;
     // A plain press on one of several selected moves them all; let go unmoved, it's selected alone.
     const group = body && among && this.selected.length > 1;
+    // A Callout's body moves its box alone, unless it goes with others or as a copy (D5b).
+    const boxOnly = body && !adding && !group && drawing.tool === 'callout';
     if (!adding && !group) this.setSelection([drawing.id]);
     this.suspend();
     const movable = (item: Drawing) => !item.locked && !this.settings.lockAll;
@@ -797,6 +831,7 @@ export class DrawingEngine {
       click: adding ? 'toggle' : group ? 'only' : null,
       moved: false,
       type,
+      boxOnly,
     };
     this.update();
     return true;
@@ -1079,10 +1114,11 @@ export class DrawingEngine {
     // comes before every background, so a line under a filled shape can still be taken
     // (TradingView's background hits rank below every drawing's lines: the capture's
     // MOVEPOINT_BACKGROUND, D4a; provisional, §11). A drawing's text ranks with its lines: a
-    // Text's box is its body, a shape's text (or its "+ Add text") is clicked to type (D5a).
+    // Text's box is its body, a shape's text (or its "+ Add text") is clicked to type (D5a). A
+    // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
-      if (onLineOf(shape, at) || this.onTextOf(shape, at)) {
+      if (onLineOf(shape, at) || this.onTextOf(shape, at) || this.onNoteOf(shape, at)) {
         return { id: shape.drawing.id, handle: null };
       }
     }
@@ -1141,7 +1177,10 @@ export class DrawingEngine {
     return this.events.newId?.() ?? newDrawingId();
   }
 
-  /** A new drawing of a tool, in the style the app gives it (its last, D3b) or its defaults. */
+  /**
+   * A new drawing of a tool, in the style the app gives it (its last, D3b) or its defaults, with
+   * the text its tool starts with (a Comment's "Text", D5b): a style keeps none.
+   */
   private newOf(
     id: string,
     tool: DrawingTool,
@@ -1149,8 +1188,11 @@ export class DrawingEngine {
     key: string | null,
   ): Drawing {
     const drawing = newDrawing(id, tool, points, key);
-    const style = this.events.styleOf?.(tool);
-    return style ? { ...drawing, style: styleWithoutText(style) } : drawing;
+    const given = this.events.styleOf?.(tool);
+    if (!given) return drawing;
+    const style = styleWithoutText(given);
+    style.text.value = drawing.style.text.value;
+    return { ...drawing, style };
   }
 
   /** The drawings selected, in drawing order. */
@@ -1185,6 +1227,8 @@ export class DrawingEngine {
       shape.handles.some((handle) => insideRect(handle, rect)) ||
       // A Text's box is its body (D5a).
       (shape.field?.box ? rectsMeet(shape.field.box, rect) : false) ||
+      // A note's line, dot and solid parts (D5b).
+      (shape.note ? noteTouches(shape.note, rect) : false) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -1242,6 +1286,14 @@ export class DrawingEngine {
   private onTextOf(shape: PlacedShape, at: Pt): boolean {
     const field = shape.field ?? this.addTextField(shape);
     return field !== null && onField(field, at);
+  }
+
+  /** On a note (D5b): its line, its dot or a solid part; a Pin's text box too, while it shows. */
+  private onNoteOf(shape: PlacedShape, at: Pt): boolean {
+    if (!shape.note) return false;
+    if (onNote(shape.note, at)) return true;
+    const tip = this.pinTip(shape);
+    return tip !== null && onBody(tip.body, at);
   }
 
   /** The chart's font family, the drawings' text's. */
@@ -1425,6 +1477,7 @@ export class DrawingEngine {
       frame: null,
       field: null,
       label: null,
+      note: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -1439,6 +1492,7 @@ export class DrawingEngine {
     // The Arrow is the trend line in all but its menu (D4c): drawn as the line tools are, below.
     const { tool } = drawing;
     if (tool === 'text') return own ? this.textShape(shape) : null;
+    if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -1629,6 +1683,44 @@ export class DrawingEngine {
       shape.handles = [{ x: box.right, y: (box.top + box.bottom) / 2, point: 1, square: true }];
     }
     return shape;
+  }
+
+  /**
+   * A note on its own pane (D5b), from notes.ts: a Pin where it's anchored on its pane (its
+   * point's shares of the pane's width and height, as the Text's, D5a), the others at their
+   * points; a Price note's and a Price label's price as the pane's scale writes it. Its handles
+   * and its text's field are the layout's, for the painting, the pointer and the field typed in
+   * alike. An anchored Pin marks nothing on the axes, as an anchored Text doesn't.
+   */
+  private noteShape(shape: PlacedShape, tool: NoteTool): PlacedShape | null {
+    const { drawing, size, pane } = shape;
+    const { anchored } = drawing;
+    const points = anchored
+      ? [{ x: anchored.x * size.width, y: anchored.y * size.height }]
+      : shape.points;
+    if (points.length === 0 || points.some((point) => point === null)) return null;
+    const first = drawing.points[0];
+    const parts = noteParts(tool, {
+      points: points as Pt[],
+      style: drawing.style,
+      size,
+      family: this.family(),
+      measure: this.measure,
+      price: first ? this.priceText(pane, first.price) : '',
+      exact: this.typing === drawing.id,
+    });
+    if (!parts) return null;
+    shape.note = parts;
+    shape.points = points;
+    shape.handles = parts.handles;
+    shape.field = parts.field;
+    if (anchored) shape.axis = [];
+    return shape;
+  }
+
+  /** A price on a pane as its scale writes it (D5b). */
+  private priceText(pane: number, price: number): string {
+    return this.host.formatPrice?.(pane, price) ?? String(price);
   }
 
   /**
@@ -1928,10 +2020,12 @@ export class DrawingEngine {
       const made = this.newOf(this.newId(), placing.tool, points, placing.key);
       // A polyline closed on its first point, with three corners or more (D4b).
       const drawing = placing.closed && points.length >= 3 ? { ...made, closed: true } : made;
-      if (drawing.tool === 'text') {
-        // A new Text is typed in at once ("Add text" and a caret: TradingView's GIF of placing
-        // one, November 2024), and kept only once it has some text (the Charting Library's
-        // v29.3.0: an empty text box isn't saved): the app adds it as it's typed (D5a).
+      if (typedAtOnce(drawing.tool)) {
+        // A new Text, Note or Callout is typed in at once ("Add text" and a caret: TradingView's
+        // GIF of placing a Text, November 2024; its blog's image of a Note, 3 October 2024; its
+        // GIF of a Callout, November 2024), and kept only once it has some text (the Charting
+        // Library's v29.3.0: an empty text box isn't saved): the app adds it as it's typed (D5a,
+        // D5b; a Note's and a Callout's rule is ours, provisional §11).
         this.drawings = [...this.drawings, drawing];
         this.setSelection([drawing.id]);
         this.setTyping(drawing.id);
@@ -2140,10 +2234,12 @@ export class DrawingEngine {
       const priceOnly = base.tool === 'horizontal-line';
       const timeOnly = base.tool === 'vertical-line';
       if (input.pane !== drag.pane) return;
-      // The Text's handle sets its wrap width, by as far as the pointer has gone across (D5a).
-      if (base.tool === 'text') {
+      // The Text's handle sets its wrap width, by as far as the pointer has gone across (D5a); a
+      // Callout's too, its box centred on its point, so twice as far (D5b).
+      if (base.tool === 'text' || (base.tool === 'callout' && drag.handle === 2)) {
         const { text } = base.style;
-        const width = text.wrapWidth + input.x - drag.start.x;
+        const grow = base.tool === 'callout' ? 2 : 1;
+        const width = text.wrapWidth + grow * (input.x - drag.start.x);
         const wrapWidth = Math.round(Math.min(MAX_WRAP_WIDTH, Math.max(MIN_WRAP_WIDTH, width)));
         drag.current = [{ ...base, style: { ...base.style, text: { ...text, wrapWidth } } }];
         this.update();
@@ -2195,8 +2291,12 @@ export class DrawingEngine {
         // The one pressed from another pane than its own (a vertical line crossing it) moves
         // only in time; the others selected with it by the same pixels on their own panes.
         const own = base.id !== drag.id || this.host.paneIndex(base.pane) === drag.pane;
-        const moved = this.movedBy(base, bars, own ? dy : 0, dx);
+        let moved = this.movedBy(base, bars, own ? dy : 0, dx);
         if (!moved) return;
+        const [target] = base.points;
+        if (drag.boxOnly && target && moved !== base) {
+          moved = { ...moved, points: [target, ...moved.points.slice(1)] };
+        }
         const id = drag.cloneIds?.get(base.id) ?? base.id;
         next.push(id === moved.id ? moved : { ...moved, id });
       }
@@ -2363,15 +2463,23 @@ function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
 /**
  * Points that make nothing to see or take, so nothing is drawn: a line's two, or a channel's
  * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
- * fewer than two of a drawing of any number of points, or all of them in one place (D4b).
+ * fewer than two of a drawing of any number of points, or all of them in one place (D4b). Never
+ * a note's.
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
+  // A note shows its box, label or balloon wherever its points are, in one place too (D5b).
+  if (isNoteTool(tool)) return false;
   if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
   if (points.length < 2) return false;
   if (tool === 'regression-trend') return a?.time === b?.time;
   if (isPitchforkTool(tool) || tool === 'triangle') return samePoint(a, b) && samePoint(b, c);
   return samePoint(a, b);
+}
+
+/** The tools typed in at once when placed: the Text (D5a), the Note and the Callout (D5b). */
+function typedAtOnce(tool: DrawingTool): boolean {
+  return tool === 'text' || tool === 'note' || tool === 'callout';
 }
 
 /**
@@ -2381,9 +2489,11 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
  * Circle, Rectangle, Rotated Rectangle and Ellipse), and an Arrow marker's tip (the same list's
  * Arrow Marker, D4c). A rectangle's Shift makes a square instead; a triangle, an arc and the
  * curves have none ("Removed Shift rules TV does not have: … triangle", the capture's changelog),
- * nor the Path, Polyline, Brush and Highlighter, which that list leaves out too (D4b).
+ * nor the Path, Polyline, Brush and Highlighter, which that list leaves out too (D4b), nor the
+ * notes, which TradingView's sources give none (ours, provisional §11; D5b).
  */
 function shift45(tool: DrawingTool): boolean {
+  if (isNoteTool(tool)) return false;
   if (!isGeometricTool(tool) || isLineTool(tool)) return true;
   return (
     tool === 'circle' ||

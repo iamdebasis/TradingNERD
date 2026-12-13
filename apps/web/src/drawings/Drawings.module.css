@@ -263,6 +263,21 @@
   margin-bottom: 12px;
 }
 
+/* A text's color, size, Bold and Italic side by side (a Text tab's, a Price note's label's). */
+.textLook {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/*
+ * "Text" before them on a Note's and a Comment's Text tab: the swatch 48 px in, as in TradingView's
+ * image of a Note's dialog (2025, 47.5 px at 2.5 device px a CSS px; D5b).
+ */
+.textStyleName {
+  min-width: 40px;
+}
+
 .textSize {
   width: 96px;
 }

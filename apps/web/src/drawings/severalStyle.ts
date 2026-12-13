@@ -3,10 +3,12 @@ import {
   type Displacement,
   type DisplacementAxis,
   type Drawing,
+  type DrawingFill,
   type DrawingLineStyle,
   type DrawingTool,
   displace,
   isGeometricTool,
+  isNoteTool,
   recolorDrawing,
   TOOL_OPTIONS,
 } from '@tradingnerd/core';
@@ -33,11 +35,12 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
 }
 
 /**
- * A drawing has a line to style unless it's only text (later milestones): every line tool, and
- * every geometric shape, its outline (TradingView's floating toolbar for a rectangle, a circle
- * and an ellipse, its GIFs of November 2024: the line's color and thickness; the thickness in px
- * on every shape, the arc's too, the user's word of 30 November 2026; D4b). Which have a Line
- * style on the toolbar: TOOL_OPTIONS' toolbarLineStyle.
+ * A drawing has a line to style unless it's only text (a Text, a Comment, a Price label): every
+ * line tool, and every geometric shape, its outline (TradingView's floating toolbar for a
+ * rectangle, a circle and an ellipse, its GIFs of November 2024: the line's color and thickness;
+ * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
+ * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b).
+ * Which have a Line style on the toolbar: TOOL_OPTIONS' toolbarLineStyle.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -48,21 +51,41 @@ export function hasLine(tool: DrawingTool): boolean {
     options.extendLines ||
     options.showPrice ||
     options.showTime ||
-    options.stats
+    options.stats ||
+    options.toolbarLine
   );
 }
 
 /**
  * Its line has a thickness and a style to choose: every line's but the Highlighter's, the Arrow
- * marker's and the Arrow marks', a color alone (D4b, D4c).
+ * marker's and the Arrow marks', a color alone (D4b, D4c), and the notes': a Callout's border has
+ * a thickness only in its settings, no toolbar of TradingView's showing one (its GIF of November
+ * 2024; D5b, provisional §11).
  */
-export const hasWidth = (tool: DrawingTool) => hasLine(tool) && !TOOL_OPTIONS[tool].colorOnly;
+export const hasWidth = (tool: DrawingTool) =>
+  hasLine(tool) && !TOOL_OPTIONS[tool].colorOnly && !isNoteTool(tool);
 
-/** A drawing with a background: the channels' color, the pitchforks' opacity. */
-export const hasFill = (tool: DrawingTool) => TOOL_OPTIONS[tool].fill !== 'none';
+/**
+ * Its background is its text box's (`style.text.background`): a note's whose toolbar has
+ * Background, a Note's, a Callout's, a Comment's and a Price label's (D5b). A Text's and a Pin's
+ * text box have none on their toolbars (TradingView's GIF of a Text, 2024, its image of a Pin,
+ * 2026).
+ */
+const boxFilled = (tool: DrawingTool) =>
+  TOOL_OPTIONS[tool].textBox && TOOL_OPTIONS[tool].toolbarFill;
 
-/** A drawing with text of its own. */
-export const hasText = (tool: DrawingTool) => TOOL_OPTIONS[tool].text;
+/** A drawing with a background: the channels' color, the pitchforks' opacity, the notes' box's. */
+export const hasFill = (tool: DrawingTool) => TOOL_OPTIONS[tool].fill !== 'none' || boxFilled(tool);
+
+/** A drawing's background: its text box's for the notes (see `boxFilled`), else its own. */
+export const fillOf = (drawing: Drawing): DrawingFill =>
+  boxFilled(drawing.tool) ? drawing.style.text.background : drawing.style.fill;
+
+/**
+ * A drawing with text of its own, or whose toolbar has Text color: a Price label's price (D5b).
+ */
+export const hasText = (tool: DrawingTool) =>
+  TOOL_OPTIONS[tool].text || TOOL_OPTIONS[tool].toolbarText !== 'none';
 
 export interface SeveralStyle {
   /** Their lines' color; their thickness and style, unless they're all highlighters (null). */
@@ -83,8 +106,8 @@ export function severalStyle(drawings: readonly Drawing[]): SeveralStyle {
   const color = shared(lined.map((drawing) => drawing.style.color));
   const width = shared(sized.map((drawing) => drawing.style.width));
   const lineStyle = shared(sized.map((drawing) => drawing.style.lineStyle));
-  const on = shared(filled.map((drawing) => drawing.style.fill.on));
-  const fillColor = shared(filled.map((drawing) => drawing.style.fill.color));
+  const on = shared(filled.map((drawing) => fillOf(drawing).on));
+  const fillColor = shared(filled.map((drawing) => fillOf(drawing).color));
   return {
     line: color ? { color, width, lineStyle } : null,
     fill: on && fillColor ? { on, color: fillColor } : null,
@@ -112,16 +135,25 @@ export function withLine(
   );
 }
 
-/** The background, on or off or its color, on each drawing with one. */
+/**
+ * The background, on or off or its color, on each drawing with one: a note's its text box's, on
+ * or off only a Note's, whose dialog has the checkbox (its Label background); a Callout's, a
+ * Comment's and a Price label's is always shown (their dialogs: a swatch alone; D5b).
+ */
 export function withFill(
   drawings: readonly Drawing[],
   change: { on?: boolean; color?: string },
 ): Drawing[] {
-  return drawings.map((drawing) =>
-    hasFill(drawing.tool)
-      ? { ...drawing, style: { ...drawing.style, fill: { ...drawing.style.fill, ...change } } }
-      : drawing,
-  );
+  return drawings.map((drawing) => {
+    if (!hasFill(drawing.tool)) return drawing;
+    const { style } = drawing;
+    if (!boxFilled(drawing.tool)) {
+      return { ...drawing, style: { ...style, fill: { ...style.fill, ...change } } };
+    }
+    const kept = change.color === undefined ? {} : { color: change.color };
+    const background = { ...style.text.background, ...(drawing.tool === 'note' ? change : kept) };
+    return { ...drawing, style: { ...style, text: { ...style.text, background } } };
+  });
 }
 
 /** The text's color on each drawing with text. */

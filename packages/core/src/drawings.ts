@@ -91,11 +91,30 @@ export const GEOMETRIC_TOOLS = [...BRUSH_TOOLS, ...ARROW_TOOLS, ...SHAPE_TOOLS] 
 export const CLICK_TOOLS = ['path', 'polyline'] as const;
 
 /**
+ * The notes of TradingView's Text and notes section, after its Text, in its menu's order (its
+ * image of spring 2026, which has an Anchored text, a Table and a Signpost between them too, a
+ * later milestone's; docs/SPEC.md §4.35, D5b): the Note, a box of text with a line to the point
+ * it's about; the Price note, a label of its first point's price with a line to it; the Pin, a
+ * marker whose text shows in a box over it; the Callout, a box of text with a pointer to a
+ * point; the Comment, a balloon of text whose corner is its point; the Price label, its point's
+ * price in a label pointing at it; the Flag mark, a small flag.
+ */
+export const NOTE_TOOLS = [
+  'note',
+  'price-note',
+  'pin',
+  'callout',
+  'comment',
+  'price-label',
+  'flag-mark',
+] as const;
+
+/**
  * The Text and notes section of TradingView's Annotation group, the toolbar's group after its
  * Geometric shapes ("TEXT AND NOTES", its menu's first section in its image of spring 2026, the
- * last seen; docs/SPEC.md §4.31): the Text (D5a); the notes, a later milestone's (D5b).
+ * last seen; docs/SPEC.md §4.31): the Text (D5a), then the notes (D5b).
  */
-export const ANNOTATION_TOOLS = ['text'] as const;
+export const ANNOTATION_TOOLS = ['text', ...NOTE_TOOLS] as const;
 
 /** Every tool a drawing can be made with (a later milestone adds measuring). */
 export const DRAWING_TOOLS = [
@@ -105,6 +124,7 @@ export const DRAWING_TOOLS = [
 ] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 export type AnnotationTool = (typeof ANNOTATION_TOOLS)[number];
+export type NoteTool = (typeof NOTE_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
 export type ShapeTool = (typeof SHAPE_TOOLS)[number];
 export type BrushTool = (typeof BRUSH_TOOLS)[number];
@@ -167,6 +187,11 @@ export function isAnnotationTool(value: unknown): value is AnnotationTool {
   return typeof value === 'string' && (ANNOTATION_TOOLS as readonly string[]).includes(value);
 }
 
+/** One of the notes: the Note, Price note, Pin, Callout, Comment, Price label, Flag mark (D5b). */
+export function isNoteTool(value: unknown): value is NoteTool {
+  return typeof value === 'string' && (NOTE_TOOLS as readonly string[]).includes(value);
+}
+
 /** Drawn click by click, its points as many as clicked (Path, Polyline). */
 export function isClickTool(value: unknown): value is ClickTool {
   return typeof value === 'string' && (CLICK_TOOLS as readonly string[]).includes(value);
@@ -223,6 +248,15 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   curve: 'Curve',
   'double-curve': 'Double curve',
   text: 'Text',
+  // Sentence case as its menu of spring 2026 writes them (its image); its dialogs' titles of
+  // 2025 wrote "Price Label" and "Flag Mark".
+  note: 'Note',
+  'price-note': 'Price note',
+  pin: 'Pin',
+  callout: 'Callout',
+  comment: 'Comment',
+  'price-label': 'Price label',
+  'flag-mark': 'Flag mark',
 };
 
 /**
@@ -251,7 +285,11 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * An Arrow marker's tail then its tip, the second click setting its direction (TradingView's
  * blog, Arrow marker, 22 May 2020); an Arrow mark's tip, its one handle (its Help Center images,
  * September 2025; D4c). A Text's one point, its box's top left (TradingView's image of a selected
- * Text, 2025: its price mark level with the box's top; D5a).
+ * Text, 2025: its price mark level with the box's top; D5a). A Note's and a Price note's point
+ * then where their box is put, the line between them (their Coordinates tabs, "#1" the price
+ * and "#2" the label: TradingView's image of a Price note's, 2026); a Callout's the point it
+ * points at, then its box's middle (its GIF of November 2024); a Pin's tip, a Comment's corner,
+ * a Price label's tip and a Flag mark's pole's foot, their one point (D5b).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -288,6 +326,13 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   curve: 3,
   'double-curve': 4,
   text: 1,
+  note: 2,
+  'price-note': 2,
+  pin: 1,
+  callout: 2,
+  comment: 1,
+  'price-label': 1,
+  'flag-mark': 1,
 };
 
 /** Whether a drawing of this tool may keep this many points. */
@@ -359,8 +404,10 @@ export interface ToolOptions {
    * alignment either: at an Arrow marker's tail, on the side away from its tip ('marker'); under
    * an Arrow mark up, over an Arrow mark down ('mark'; their images, 2025 and 2026; D4c). In a
    * box whose top left is its one point ('point', the Text's: TradingView's image of 2025; D5a).
+   * In the box its tool lays out round it, with no alignment to choose: a Note's, a Pin's, a
+   * Callout's, a Comment's, a Price label's ('note'; D5b).
    */
-  textPlace: 'line' | 'box' | 'centre' | 'marker' | 'mark' | 'point';
+  textPlace: 'line' | 'box' | 'centre' | 'marker' | 'mark' | 'point' | 'note';
   /**
    * Its line, or its body, is a color alone, with its opacity: no thickness or line style to
    * choose (the Highlighter: "You can change the color and transparency": TradingView's blog, 11
@@ -419,9 +466,11 @@ export interface ToolOptions {
    */
   typing: boolean;
   /**
-   * The box round its text: the Text tab's Background, Border and Text wrap rows (TradingView's
-   * Help Center, Text: "Background", "Border", "Text Wrap"; its image of the Text's dialog, 2025;
-   * D5a).
+   * The box round its text, its background and border `style.text`'s: a Text's, its Text tab's
+   * Background, Border and Text wrap rows (TradingView's Help Center, Text: "Background",
+   * "Border", "Text Wrap"; its image of the Text's dialog, 2025; D5a); a note's, the rows its own
+   * dialog has, on its Style tab or its Text tab (D5b). A note whose toolbar has Background
+   * (`toolbarFill`) colors this box's background with it.
    */
   textBox: boolean;
   /**
@@ -433,9 +482,17 @@ export interface ToolOptions {
   anchor: boolean;
   /**
    * The Style tab: the Text's dialog has none, its whole look on its Text tab (TradingView's
-   * image of it, 2025: "Text" and "Visibility"; D5a).
+   * image of it, 2025: "Text" and "Visibility"; D5a); nor do a Callout's and a Comment's (their
+   * images, 2024 and 2025: "Text", "Coordinates", "Visibility"; D5b).
    */
   styleTab: boolean;
+  /**
+   * The floating toolbar's Line color, `style.color`, for a tool that's neither a line nor a
+   * shape: a Note's and a Price note's line, a Pin's marker, a Callout's border and a Flag
+   * mark's flag (TradingView's images of a Note's and a Pin's toolbars, 2025 and 2026: the
+   * pencil after Templates; the others' aren't seen, provisional §11; D5b).
+   */
+  toolbarLine: boolean;
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -466,6 +523,7 @@ const NO_OPTIONS: ToolOptions = {
   textBox: false,
   anchor: false,
   styleTab: true,
+  toolbarLine: false,
 };
 /**
  * A line's text, along the line, typed on the chart, its Text color on the floating toolbar
@@ -636,6 +694,96 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarText: 'always',
     toolbarSize: true,
   },
+  // D5b. The notes, each with the tabs TradingView's dialogs show (its images of 2024 to 2026).
+  // Their text box's background and border are the Text's (`textBox`). The floating toolbars
+  // of the Price note, Callout, Comment, Price label and Flag mark aren't seen, nor the Price
+  // note's Text tab: provisional §11.
+  // The Note: Style (Label background, Label border, Line color), Text (its color, size, Bold,
+  // Italic, the text), Coordinates, Visibility (its images of 2024 and 2025); typed in at once;
+  // its toolbar Templates, Line color, Background, Text color (its image of 2025).
+  note: {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'note',
+    typing: true,
+    textBox: true,
+    colorOnly: true,
+    toolbarLine: true,
+    toolbarFill: true,
+    toolbarText: 'always',
+    toolbarLineStyle: false,
+  },
+  // The Price note: Style (Label text, Label background, Label border, Line color: its image of
+  // 2026), its text along its line as a trend line's ("you can add text to appear along the
+  // line": TradingView's idea of 12 February 2021), Coordinates, Visibility.
+  'price-note': {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'line',
+    colorOnly: true,
+    toolbarLine: true,
+    toolbarText: 'always',
+    toolbarLineStyle: false,
+  },
+  // The Pin: Style (its marker's color), Text (its color, size, Bold, Italic, the text,
+  // Background, Border), Coordinates, Visibility; anchored or not; its toolbar Templates, Line
+  // color, Text color, Font size, then the anchor (its image of 2026). Its text is set in its
+  // settings ("double-click the pin or open its settings": its Help Center).
+  pin: {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'note',
+    textBox: true,
+    anchor: true,
+    colorOnly: true,
+    toolbarLine: true,
+    toolbarText: 'always',
+    toolbarSize: true,
+    toolbarLineStyle: false,
+  },
+  // The Callout: Text (its color, size, Bold, Italic, the text, Background, Border with its
+  // thickness, Text wrap), Coordinates, Visibility, no Style (its image of September 2025); typed
+  // in at once (its GIF of November 2024).
+  callout: {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'note',
+    typing: true,
+    textBox: true,
+    styleTab: false,
+    toolbarLine: true,
+    toolbarFill: true,
+    toolbarText: 'always',
+    toolbarSize: true,
+    toolbarLineStyle: false,
+  },
+  // The Comment: Text (its color and size, the text, Background, Border), Coordinates,
+  // Visibility, no Style (its image of 2024); typed on the chart.
+  comment: {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'note',
+    typing: true,
+    textBox: true,
+    styleTab: false,
+    toolbarFill: true,
+    toolbarText: 'always',
+    toolbarSize: true,
+    toolbarLineStyle: false,
+  },
+  // The Price label: Style (Text, its color and size; Background; Border), Coordinates,
+  // Visibility (its image of 2025); its text is its price, no Text tab.
+  'price-label': {
+    ...NO_OPTIONS,
+    textPlace: 'note',
+    textBox: true,
+    toolbarFill: true,
+    toolbarText: 'always',
+    toolbarSize: true,
+    toolbarLineStyle: false,
+  },
+  // The Flag mark: Style ("Flag", a color), Coordinates, Visibility (its image of January 2025).
+  'flag-mark': { ...NO_OPTIONS, colorOnly: true, toolbarLine: true, toolbarLineStyle: false },
 };
 
 /** A drawing's anchor: a bar's time (UTC seconds) and a price, on its pane's scale. */
@@ -700,6 +848,23 @@ export interface DrawingText {
    * protocol 24). Every other tool's is 'vertical', and unused.
    */
   orientation: TextOrientation;
+}
+
+/**
+ * A Price note's label of its price (D5b; protocol 25): its text's color, size, Bold and Italic,
+ * and its background and border, each always shown ("Label text", "Label background", "Label
+ * border": TradingView's image of its dialog, 2026, without checkboxes). Every other tool's is
+ * unused.
+ */
+export interface DrawingLabel {
+  color: string;
+  /** Font size in px. */
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  /** "#RRGGBB" or "#RRGGBBAA". */
+  background: string;
+  border: string;
 }
 
 /**
@@ -798,6 +963,8 @@ export interface DrawingStyle {
    * 2023). Protocol 20; every other tool's is off and unused.
    */
   middleLine: DrawingLine;
+  /** A Price note's label (D5b; protocol 25). */
+  label: DrawingLabel;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -809,6 +976,10 @@ export const ARROW_MARKER_BLUE = '#1E53E5';
 /** An Arrow mark up's green and an Arrow mark down's red (Charting Library docs; their images). */
 export const ARROW_UP_GREEN = '#089981';
 export const ARROW_DOWN_RED = '#CC2F3C';
+/** A Note's line and text, and a Pin's text, in the dark theme (the third-party capture; D5b). */
+const NOTE_GREY = '#DBDBDB';
+/** A Callout's border and background (TradingView's Charting Library; its GIF of 2024; D5b). */
+const CALLOUT_TEAL = '#0097A7';
 
 const NO_STATS: DrawingStats = {
   priceRange: false,
@@ -911,6 +1082,16 @@ const BASE_STYLE: DrawingStyle = {
   fill: { on: false, color: '#2962FF33' },
   regression: DEFAULT_REGRESSION,
   middleLine: { visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed' },
+  // A Price note's label: white 12 px on blue, its border blue (TradingView's image of one, 2026:
+  // its dialog's swatches and "12"; the third-party capture's priceLabel defaults agree).
+  label: {
+    color: '#FFFFFF',
+    size: 12,
+    bold: false,
+    italic: false,
+    background: DRAWING_BLUE,
+    border: DRAWING_BLUE,
+  },
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -931,6 +1112,7 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
       down: { ...style.regression.down },
     },
     middleLine: { ...style.middleLine },
+    label: { ...style.label },
   };
 }
 
@@ -1127,10 +1309,75 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.text.alignH = 'left';
       style.text.alignV = 'top';
       break;
+    // D5b: the notes, in the dark theme our chart has. A Note's colors "depend on the chart
+    // theme" (TradingView's Charting Library, v28.0.0): its dark ones, and a Pin's, are the
+    // third-party capture's (provisional §11); the rest TradingView's images'. Their lines of
+    // text start at their box's left (ours: no alignment to set; provisional §11).
+    case 'note':
+      // Its line and text #DBDBDB, the line 1 px; its box #2E2E2E, its border off (#4A4A4A).
+      style.color = NOTE_GREY;
+      style.width = 1;
+      darkBox(style);
+      break;
+    case 'price-note':
+      // Its line blue, 1 px; its text the trend line's, blue 14 px centred over the line; its
+      // label BASE_STYLE's.
+      style.width = 1;
+      break;
+    case 'pin':
+      // Its marker blue; its text #DBDBDB in a #2E2E2E box, its border off (#4A4A4A).
+      darkBox(style);
+      break;
+    case 'callout':
+      // Its border #0097A7, 2 px; its background the same at 70% (its GIF of November 2024: over
+      // white, #4CB5C2); its text white, 14 px; Text wrap off, 200 px.
+      style.color = CALLOUT_TEAL;
+      colorBox(style, `${CALLOUT_TEAL}B3`);
+      break;
+    case 'comment':
+      // Blue with a blue border, 2 px; its text white, 16 px (its images of 2024 and 2025).
+      colorBox(style, DRAWING_BLUE);
+      style.text.size = 16;
+      break;
+    case 'price-label':
+      // Blue with a blue border, 2 px; its price white, 14 px, bold (its image of 2025).
+      colorBox(style, DRAWING_BLUE);
+      style.text.bold = true;
+      break;
     default:
+      // The Flag mark: blue (its image of January 2025), BASE_STYLE's.
       break;
   }
   return style;
+}
+
+/** A Note's and a Pin's box in the dark theme: #DBDBDB on #2E2E2E, its border off (#4A4A4A). */
+function darkBox(style: DrawingStyle): void {
+  style.text.color = NOTE_GREY;
+  style.text.alignH = 'left';
+  style.text.alignV = 'top';
+  style.text.background = { on: true, color: '#2E2E2E' };
+  style.text.border = { on: false, color: '#4A4A4A' };
+}
+
+/**
+ * A Callout's, a Comment's and a Price label's box: white text on a background always shown, its
+ * border the drawing's line (`style.color`), always shown too.
+ */
+function colorBox(style: DrawingStyle, background: string): void {
+  style.text.color = '#FFFFFF';
+  style.text.alignH = 'left';
+  style.text.alignV = 'top';
+  style.text.background = { on: true, color: background };
+}
+
+/**
+ * The text a new drawing starts with: a Comment's "Text" (TradingView's image of a new one,
+ * 2024; D5b); every other's none. A style keeps no text (a template, a tool's last style), so
+ * a new drawing is given it.
+ */
+export function newDrawingText(tool: DrawingTool): string {
+  return tool === 'comment' ? 'Text' : '';
 }
 
 /** The Highlighter's stroke, in CSS px (TradingView's width 20; its image, measured 2026-11-30). */
@@ -1366,7 +1613,7 @@ export interface Drawing {
    * width and height from its top left, 0 to 1 ("The drawing points are measured as percentage
    * from the top-left corner of the chart": the Charting Library docs, createAnchoredShape); its
    * points kept as they were, unused while it is. Null when it isn't; only tools that can be
-   * (`anchor`: the Text's, D5a). Protocol 23.
+   * (`anchor`: the Text's, D5a; the Pin's, D5b). Protocol 23.
    */
   anchored: DrawingPlace | null;
 }
@@ -1395,12 +1642,14 @@ export function newDrawing(
   points: DrawingPoint[],
   pane: string | null = null,
 ): Drawing {
+  const style = defaultDrawingStyle(tool);
+  style.text.value = newDrawingText(tool);
   return {
     id,
     tool,
     points: points.map((point) => ({ ...point })),
     pane,
-    style: defaultDrawingStyle(tool),
+    style,
     visibility: defaultVisibility(),
     locked: false,
     hidden: false,
@@ -1579,6 +1828,20 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     fill: parseSwitch(fill, base.fill),
     regression: parseRegression(value.regression, base.regression),
     middleLine: parseLine(value.middleLine, base.middleLine),
+    label: parseLabel(value.label, base.label),
+  };
+}
+
+/** A Price note's label as stored (protocol 25: an older file's takes the defaults). */
+function parseLabel(value: unknown, base: DrawingLabel): DrawingLabel {
+  if (!isRecord(value)) return { ...base };
+  return {
+    color: color(value.color, base.color),
+    size: Math.round(number(value.size, 6, 100, base.size)),
+    bold: bool(value.bold, base.bold),
+    italic: bool(value.italic, base.italic),
+    background: color(value.background, base.background),
+    border: color(value.border, base.border),
   };
 }
 

@@ -31,6 +31,7 @@ import {
   isClickTool,
   isGeometricTool,
   isLineTool,
+  isNoteTool,
   isShapeTool,
   layoutDrawingOf,
   MAX_DRAWING_NAME,
@@ -39,8 +40,10 @@ import {
   MAX_DRAWINGS_PER_SYMBOL,
   MAX_WRAP_WIDTH,
   MIN_WRAP_WIDTH,
+  NOTE_TOOLS,
   newDrawing,
   newDrawingId,
+  newDrawingText,
   PITCHFORK_TOOLS,
   parseDrawing,
   parseDrawingsFile,
@@ -1046,8 +1049,11 @@ describe('the Text (D5a)', () => {
   const at = (time: number, price: number) => ({ time, price });
 
   it('is the Annotation group’s first tool, after the Geometric shapes, as TradingView’s menu', () => {
-    expect(ANNOTATION_TOOLS).toEqual(['text']);
-    expect(DRAWING_TOOLS.slice(-2)).toEqual(['double-curve', 'text']);
+    expect(ANNOTATION_TOOLS[0]).toBe('text');
+    expect(DRAWING_TOOLS.slice(-ANNOTATION_TOOLS.length - 1)).toEqual([
+      'double-curve',
+      ...ANNOTATION_TOOLS,
+    ]);
     expect([TOOL_NAMES.text, TOOL_POINTS.text]).toEqual(['Text', 1]);
     expect([
       isAnnotationTool('text'),
@@ -1080,16 +1086,31 @@ describe('the Text (D5a)', () => {
   });
 
   it('takes typing on the chart in the lines with text, a rectangle, a circle and an ellipse too, and nowhere else', () => {
+    // And D5b's Note, Callout and Comment.
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].typing)).toEqual([
       ...LINES_TYPED_ON,
       'rectangle',
       'circle',
       'ellipse',
       'text',
+      'note',
+      'callout',
+      'comment',
     ]);
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].textBox)).toEqual(['text']);
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].anchor)).toEqual(['text']);
-    expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual(['text']);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].textBox)).toEqual([
+      'text',
+      'note',
+      'pin',
+      'callout',
+      'comment',
+      'price-label',
+    ]);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].anchor)).toEqual(['text', 'pin']);
+    expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual([
+      'text',
+      'callout',
+      'comment',
+    ]);
   });
 
   it('puts a Text color button on a Text’s and a line’s toolbar always, on a circle’s and an ellipse’s with text, a size on a Text’s', () => {
@@ -1098,10 +1119,21 @@ describe('the Text (D5a)', () => {
     // Its images of September 2025: every line's has one, with text or without.
     const rule = (kind: string) =>
       DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarText === kind);
-    expect(rule('always')).toEqual([...LINES_TYPED_ON, 'text']);
+    // D5b's notes with text: always (a Note's and a Pin's toolbars in TradingView's images of 2025
+    // and 2026; the others' provisional §11), a size on a Pin's ("14", its image of 2026).
+    const noted = ['note', 'price-note', 'pin', 'callout', 'comment', 'price-label'];
+    expect(rule('always')).toEqual([...LINES_TYPED_ON, 'text', ...noted]);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
-    expect(rule('none')).toHaveLength(DRAWING_TOOLS.length - LINES_TYPED_ON.length - 3);
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual(['text']);
+    expect(rule('none')).toHaveLength(
+      DRAWING_TOOLS.length - LINES_TYPED_ON.length - 1 - noted.length - 2,
+    );
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual([
+      'text',
+      'pin',
+      'callout',
+      'comment',
+      'price-label',
+    ]);
   });
 
   it('puts a Line style button on every line’s toolbar but a circle’s, ellipse’s, triangle’s, arc’s and brush’s, as TradingView', () => {
@@ -1109,12 +1141,14 @@ describe('the Text (D5a)', () => {
     // circle's, ellipse's, arc's and brush's lines; a style for the rectangle's border (its
     // blog, 5 February 2025) and the rotated rectangle's. No article for the triangle; the
     // Charting Library's properties have no style for the five.
+    // Nor any of D5b's notes: a line, marker, border or flag of one look.
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].toolbarLineStyle)).toEqual([
       'brush',
       'circle',
       'ellipse',
       'triangle',
       'arc',
+      ...NOTE_TOOLS,
     ]);
   });
 
@@ -1177,6 +1211,225 @@ describe('the Text (D5a)', () => {
     copy.text.background.on = true;
     copy.text.border.color = '#000000';
     expect([style.text.background.on, style.text.border.color]).toEqual([false, '#707070']);
+  });
+});
+
+describe('the notes (D5b)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+  const two = [at(1_700_000_000, 2.5), at(1_700_086_400, 2.7)];
+  const one = [at(1_700_000_000, 2.5)];
+
+  it('follow the Text in TradingView’s menu order, as its menu of spring 2026 names them', () => {
+    expect(ANNOTATION_TOOLS).toEqual(['text', ...NOTE_TOOLS]);
+    expect(NOTE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Note',
+      'Price note',
+      'Pin',
+      'Callout',
+      'Comment',
+      'Price label',
+      'Flag mark',
+    ]);
+    expect(NOTE_TOOLS.every((tool) => isNoteTool(tool) && isAnnotationTool(tool))).toBe(true);
+    expect([isNoteTool('text'), isGeometricTool('note'), isLineTool('price-note')]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('keep a point and where their box is (Note, Price note, Callout), else one point', () => {
+    expect(NOTE_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 1, 2, 1, 1, 1]);
+    expect(NOTE_TOOLS.map((tool) => toolClicks(tool))).toEqual([2, 2, 1, 2, 1, 1, 1]);
+    expect([1, 2, 3].map((n) => pointsFit('note', n))).toEqual([false, true, false]);
+    expect([0, 1, 2].map((n) => pointsFit('pin', n))).toEqual([false, true, false]);
+    expect(NOTE_TOOLS.some((tool) => hasAnyPoints(tool))).toBe(false);
+  });
+
+  it('start a Note and a Pin in the dark theme’s grey box, the third-party capture’s (§11)', () => {
+    const note = defaultDrawingStyle('note');
+    expect([note.color, note.width]).toEqual(['#DBDBDB', 1]);
+    expect([note.text.color, note.text.size, note.text.bold, note.text.italic]).toEqual([
+      '#DBDBDB',
+      14,
+      false,
+      false,
+    ]);
+    expect(note.text.background).toEqual({ on: true, color: '#2E2E2E' });
+    expect(note.text.border).toEqual({ on: false, color: '#4A4A4A' });
+    const pin = defaultDrawingStyle('pin');
+    expect(pin.color).toBe(DRAWING_BLUE);
+    expect([pin.text.color, pin.text.size]).toEqual(['#DBDBDB', 14]);
+    expect([pin.text.background, pin.text.border]).toEqual([
+      note.text.background,
+      note.text.border,
+    ]);
+  });
+
+  it('start a Price note blue, 1 px, its label white 12 px on blue and its text a trend line’s', () => {
+    const style = defaultDrawingStyle('price-note');
+    expect([style.color, style.width]).toEqual([DRAWING_BLUE, 1]);
+    expect(style.label).toEqual({
+      color: '#FFFFFF',
+      size: 12,
+      bold: false,
+      italic: false,
+      background: DRAWING_BLUE,
+      border: DRAWING_BLUE,
+    });
+    // Blue, 14 px, centred over the line (the trend line's; the third-party capture's).
+    const { text } = style;
+    expect([text.color, text.size, text.alignH, text.alignV]).toEqual([
+      DRAWING_BLUE,
+      14,
+      'center',
+      'bottom',
+    ]);
+  });
+
+  it('start a Callout, a Comment and a Price label in TradingView’s colors, white text', () => {
+    const callout = defaultDrawingStyle('callout');
+    // #0097A7 at 70% (its GIF of November 2024 over white: #4CB5C2), its border 2 px.
+    expect([callout.color, callout.width, callout.text.background]).toEqual([
+      '#0097A7',
+      2,
+      { on: true, color: '#0097A7B3' },
+    ]);
+    expect([callout.text.color, callout.text.size, callout.text.wrap]).toEqual([
+      '#FFFFFF',
+      14,
+      false,
+    ]);
+    expect(callout.text.wrapWidth).toBe(200);
+    const comment = defaultDrawingStyle('comment');
+    expect([comment.color, comment.width, comment.text.background]).toEqual([
+      DRAWING_BLUE,
+      2,
+      { on: true, color: DRAWING_BLUE },
+    ]);
+    expect([comment.text.color, comment.text.size]).toEqual(['#FFFFFF', 16]);
+    const label = defaultDrawingStyle('price-label');
+    expect([label.color, label.text.background]).toEqual([
+      DRAWING_BLUE,
+      { on: true, color: DRAWING_BLUE },
+    ]);
+    expect([label.text.color, label.text.size, label.text.bold]).toEqual(['#FFFFFF', 14, true]);
+    expect(defaultDrawingStyle('flag-mark').color).toBe(DRAWING_BLUE);
+  });
+
+  it('start a new Comment saying “Text”, every other drawing empty; a style keeps no text', () => {
+    expect(newDrawing('c', 'comment', one).style.text.value).toBe('Text');
+    expect(newDrawingText('comment')).toBe('Text');
+    expect(NOTE_TOOLS.filter((tool) => newDrawingText(tool) !== '')).toEqual(['comment']);
+    expect(newDrawing('n', 'note', two).style.text.value).toBe('');
+    expect(defaultDrawingStyle('comment').text.value).toBe('');
+  });
+
+  it('offer each one’s tabs as TradingView’s dialogs show them', () => {
+    const tabs = (tool: (typeof NOTE_TOOLS)[number]) => {
+      const o = TOOL_OPTIONS[tool];
+      return [o.styleTab, o.text, o.coordinates];
+    };
+    expect(NOTE_TOOLS.map(tabs)).toEqual([
+      [true, true, true],
+      [true, true, true],
+      [true, true, true],
+      [false, true, true],
+      [false, true, true],
+      [true, false, true],
+      [true, false, true],
+    ]);
+    // A Price note's text runs along its line, its alignment a trend line's; the rest in a box.
+    expect(NOTE_TOOLS.map((tool) => TOOL_OPTIONS[tool].textPlace)).toEqual([
+      'note',
+      'line',
+      'note',
+      'note',
+      'note',
+      'note',
+      'line',
+    ]);
+  });
+
+  it('put Line color on a Note’s, Price note’s, Pin’s, Callout’s and Flag mark’s toolbars, a Background on the boxes’', () => {
+    const which = (key: 'toolbarLine' | 'toolbarFill') =>
+      NOTE_TOOLS.filter((tool) => TOOL_OPTIONS[tool][key]);
+    expect(which('toolbarLine')).toEqual(['note', 'price-note', 'pin', 'callout', 'flag-mark']);
+    expect(which('toolbarFill')).toEqual(['note', 'callout', 'comment', 'price-label']);
+    // Their lines a color alone, but a Callout's border, which has a thickness.
+    expect(NOTE_TOOLS.filter((tool) => TOOL_OPTIONS[tool].colorOnly)).toEqual([
+      'note',
+      'price-note',
+      'pin',
+      'flag-mark',
+    ]);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual(
+      which('toolbarLine'),
+    );
+  });
+
+  it('read back as written, a Price note with its label', () => {
+    const note = newDrawing('p1', 'price-note', two);
+    note.style.text.value = 'Target';
+    note.style.label = {
+      color: '#000000',
+      size: 16,
+      bold: true,
+      italic: true,
+      background: '#FFEB3B',
+      border: '#F23645',
+    };
+    expect(parseDrawing(JSON.parse(JSON.stringify(note)))).toEqual(note);
+    for (const tool of NOTE_TOOLS) {
+      const drawing = newDrawing('n1', tool, TOOL_POINTS[tool] === 2 ? two : one);
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+    }
+  });
+
+  it('read a protocol 24 file’s drawing, written without a label, with the label’s defaults', () => {
+    const old = JSON.parse(JSON.stringify(line()));
+    delete old.style.label;
+    expect(parseDrawing(old)?.style.label).toEqual(defaultDrawingStyle('trend-line').label);
+  });
+
+  it('keep a label’s size whole and in range, each bad part of it its default', () => {
+    const stored = JSON.parse(JSON.stringify(newDrawing('p', 'price-note', two)));
+    const read = (label: unknown) =>
+      parseDrawing({ ...stored, style: { ...stored.style, label } })?.style.label;
+    const base = defaultDrawingStyle('price-note').label;
+    expect(read({ ...base, size: 13.6 })?.size).toBe(14);
+    expect(read({ ...base, size: 1 })?.size).toBe(6);
+    expect(read({ ...base, size: 500 })?.size).toBe(100);
+    expect(read({ color: 'white', background: '#12345', border: 3, bold: 'yes' })).toEqual(base);
+    expect(read('blue')).toEqual(base);
+    expect(read({ ...base, background: '#00ff0080' })?.background).toBe('#00FF0080');
+  });
+
+  it('give each style its own label, not a shared one', () => {
+    const style = defaultDrawingStyle('price-note');
+    const copy = copyStyle(style);
+    copy.label.background = '#000000';
+    expect(style.label.background).toBe(DRAWING_BLUE);
+  });
+
+  it('anchor a Pin, as a Text; no other note', () => {
+    const pin = JSON.parse(JSON.stringify(newDrawing('p', 'pin', one)));
+    expect(parseDrawing({ ...pin, anchored: { x: 0.5, y: 0.25 } })?.anchored).toEqual({
+      x: 0.5,
+      y: 0.25,
+    });
+    const note = JSON.parse(JSON.stringify(newDrawing('n', 'note', two)));
+    expect(parseDrawing({ ...note, anchored: { x: 0.5, y: 0.25 } })?.anchored).toBeNull();
+  });
+
+  it('give a Note’s line, a Pin’s marker and a Callout’s border the line color alone', () => {
+    for (const tool of ['note', 'pin', 'callout', 'flag-mark'] as const) {
+      const drawing = newDrawing('n', tool, TOOL_POINTS[tool] === 2 ? two : one);
+      const colored = recolorDrawing(drawing, '#F23645');
+      expect(colored.style.color).toBe('#F23645');
+      expect(colored.style.text).toEqual(drawing.style.text);
+      expect(colored.style.fill).toEqual(drawing.style.fill);
+    }
   });
 });
 

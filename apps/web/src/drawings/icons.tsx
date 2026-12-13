@@ -459,6 +459,90 @@ export function TextIcon() {
   );
 }
 
+/*
+ * The Text and notes section's other icons (D5b), traced on the 28-unit grid from TradingView's
+ * Annotation menu of spring 2026 at 2× (where its icons sit 2 px further right than in its
+ * September 2025 image at 2.5×, which shows the same shapes): each drawn at 2× and compared
+ * pixel by pixel, the mean difference at most 1.2% (the Pin's curves) (docs/SPEC.md §7.8).
+ */
+
+/** A Note: a T in a box, on a stem to its point's ring. */
+export function NoteIcon() {
+  return (
+    <Icon>
+      <rect x="5.5" y="2.5" width="18" height="14" rx="0.75" />
+      <path d="M10.5 7.5v-2h8v2M14.5 5.5v8M12.5 13.5h4M14.5 16.5v5" />
+      <circle cx="14.5" cy="23.5" r="2" />
+    </Icon>
+  );
+}
+
+/** A Price note: the Note's box and stem with a dollar sign in the box. */
+export function PriceNoteIcon() {
+  return (
+    <Icon>
+      <rect x="5.5" y="2.5" width="18" height="14" rx="0.75" />
+      <path d="M14.5 16.5v5" />
+      <circle cx="14.5" cy="23.5" r="2" />
+      <path
+        d="M17.5 8V7.38C17.5 6.17 16.16 5.2 14.5 5.2S11.5 6.17 11.5 7.38C11.5 8.58 12 9.8 14.5 9.55S17.5 10.5 17.5 11.68S16.16 13.8 14.5 13.8S11.5 12.85 11.5 11.68V11M14.5 3.95v11"
+        strokeLinecap="butt"
+      />
+    </Icon>
+  );
+}
+
+/** A Pin: a map pin's outline, a ring in its head. */
+export function PinIcon() {
+  return (
+    <Icon>
+      <path d="M15 24.2C13 21.5 7.5 16.5 7.5 11a7.5 7.5 0 0 1 15 0c0 5.5-5.5 10.5-7.5 13.2z" />
+      <circle cx="15" cy="11" r="3.5" />
+    </Icon>
+  );
+}
+
+/** A Callout: a square balloon, its tail down from its bottom left corner. */
+export function CalloutIcon() {
+  return (
+    <Icon>
+      <path d="M6.5 22.5V5.5h18v13h-14z" strokeLinejoin="miter" />
+    </Icon>
+  );
+}
+
+/** A Comment: a balloon round but at its bottom left corner, where its point is. */
+export function CommentIcon() {
+  return (
+    <Icon>
+      <path d="M6.5 20.5v-6.5a6.5 6.5 0 0 1 6.5-6.5h6a6.5 6.5 0 0 1 0 13z" />
+    </Icon>
+  );
+}
+
+/** A Price label: a box whose left side and slanted tail run down to its point's ring. */
+export function PriceLabelIcon() {
+  return (
+    <Icon>
+      <path d="M7.5 20.5V4.5h18v13h-14l-3.2 3.2" strokeLinejoin="miter" />
+      <circle cx="7.5" cy="22.5" r="2" />
+    </Icon>
+  );
+}
+
+/** A Flag mark: a pennant notched at its fly, its hoist running down to a point. */
+export function FlagMarkIcon() {
+  return (
+    <Icon>
+      <path
+        d="M6.5 20.4V5.5H24l-4.5 5.5 4.5 5.5H8.45z"
+        strokeLinejoin="miter"
+        strokeMiterlimit={10}
+      />
+    </Icon>
+  );
+}
+
 export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'trend-line': TrendLineIcon,
   ray: RayIcon,
@@ -494,6 +578,13 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   curve: CurveIcon,
   'double-curve': DoubleCurveIcon,
   text: TextIcon,
+  note: NoteIcon,
+  'price-note': PriceNoteIcon,
+  pin: PinIcon,
+  callout: CalloutIcon,
+  comment: CommentIcon,
+  'price-label': PriceLabelIcon,
+  'flag-mark': FlagMarkIcon,
 };
 
 /** The magnet: a horseshoe, its poles banded; the strong one's poles filled. */
