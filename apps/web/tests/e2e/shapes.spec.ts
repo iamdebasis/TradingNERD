@@ -729,9 +729,9 @@ test('lays the floating toolbar out as TradingView’s: 38 px apart, no separato
     });
   const two = await glyph();
   expect(two).toMatchObject({ inset: 8, width: 18, height: 2, middle: 0, font: '14px' });
-  // About 64 px wide, as TradingView's measures 64 to 66 (the text's width is the font's).
-  expect(two.buttonWidth).toBeGreaterThan(58);
-  expect(two.buttonWidth).toBeLessThan(72);
+  // 65.5 px wide whatever the font, as TradingView's (its text in a 23.5 px box, the user's
+  // screenshots of 30 November 2026), so the buttons after it start on whole device pixels.
+  expect(two.buttonWidth).toBe(65.5);
   for (const width of [1, 3, 4]) {
     await thickness.click();
     await page
@@ -740,6 +740,7 @@ test('lays the floating toolbar out as TradingView’s: 38 px apart, no separato
       .click();
     await expect(thickness).toHaveText(`${width}px`);
     expect((await glyph()).height, `${width}px`).toBe(width);
+    expect((await glyph()).buttonWidth, `${width}px`).toBe(65.5);
   }
   await expect.poll(() => market.drawings.get(SYMBOL)?.[0]?.style.width).toBe(4);
 });

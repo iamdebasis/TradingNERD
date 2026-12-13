@@ -1,0 +1,577 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import type { Locator, Page } from '@playwright/test';
+import { type Bar, type Drawing, type DrawingTool, newDrawing } from '@tradingnerd/core';
+import { PNG } from 'pngjs';
+import { chartBars, chartState, expect, openChart, test } from './fixtures';
+
+/**
+ * The icons' calibration (docs/SPEC.md §7.8; §11 items 216 and 293): the floating toolbar, the
+ * drawings' menu, the menus' › and the interval menu's +, carets and stars, compared with the
+ * user's screenshots of TradingView at 2× (docs/reference/03, 07, 09 and 10). Where only
+ * TradingView's own Help Center images show an icon, it's held to the sizes measured on them:
+ * those images aren't ours to keep in this repository.
+ *
+ * TradingView's screenshots were drawn by the Mac's GPU, which smooths an edge with four samples
+ * per device pixel (its icons' pixels take only five levels: 19, 60, 102, 143 and 184 on the
+ * floating toolbar), and our test browser draws in software, with exact coverage. A slanted edge
+ * can so differ by a level or two per device pixel while the ink in each CSS pixel is the same:
+ * where icons have slanted edges, they're compared CSS pixel by CSS pixel, each the mean of its
+ * four device pixels (measured 2026-12-12: the same icons differ by 0.18 to 0.87 drawn the GPU's
+ * way, 0.34 to 1.33 per CSS pixel drawn in software, 6.41 or more for the icons they replace).
+ */
+
+const SYMBOL = 'BINANCE:XRPUSDT';
+
+type DebugWindow = {
+  __tradingNerd?: {
+    chart: { debugDrawings(): { drawings: Drawing[] }; selectDrawings(ids: string[]): void } | null;
+  };
+};
+
+type Box = { x: number; y: number; width: number; height: number };
+
+const reference = (name: string) =>
+  PNG.sync.read(
+    readFileSync(fileURLToPath(new URL(`../../../../docs/reference/${name}`, import.meta.url))),
+  );
+
+const green = (png: PNG, x: number, y: number) => png.data[(y * png.width + x) * 4 + 1] ?? 0;
+
+/** Mean green-channel difference over a box of device px, ours at (ox, oy), theirs at (rx, ry). */
+function grayDiff(
+  ours: PNG,
+  ox: number,
+  oy: number,
+  theirs: PNG,
+  rx: number,
+  ry: number,
+  w: number,
+  h: number,
+) {
+  let total = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++)
+      total += Math.abs(green(ours, ox + x, oy + y) - green(theirs, rx + x, ry + y));
+  }
+  return total / (w * h);
+}
+
+/**
+ * The same, CSS pixel by CSS pixel: each the mean of its four device pixels, over a box of w × h
+ * CSS px (the file's comment says why).
+ */
+function cssDiff(
+  ours: PNG,
+  ox: number,
+  oy: number,
+  theirs: PNG,
+  rx: number,
+  ry: number,
+  w: number,
+  h: number,
+) {
+  const block = (png: PNG, x: number, y: number) =>
+    (green(png, x, y) + green(png, x + 1, y) + green(png, x, y + 1) + green(png, x + 1, y + 1)) / 4;
+  let total = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      total += Math.abs(
+        block(ours, ox + 2 * x, oy + 2 * y) - block(theirs, rx + 2 * x, ry + 2 * y),
+      );
+    }
+  }
+  return total / (w * h);
+}
+
+async function boxOf(locator: Locator): Promise<Box> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('not visible');
+  return box;
+}
+
+/** On whole device pixels at 2×. */
+const onDevicePixels = (box: Box) =>
+  [box.x, box.y, box.width, box.height].every((value) => Number.isInteger(value * 2));
+
+/**
+ * A screenshot of the page around a box, from whole CSS px, and where the box starts in it in
+ * device px (Playwright crops at whole CSS px).
+ */
+async function around(page: Page, box: Box, margin: number) {
+  const clip = {
+    x: Math.floor(box.x) - margin,
+    y: Math.floor(box.y) - margin,
+    width: Math.ceil(box.width) + 2 * margin + 1,
+    height: Math.ceil(box.height) + 2 * margin + 1,
+  };
+  const png = PNG.sync.read(await page.screenshot({ clip }));
+  return { png, x: Math.round((box.x - clip.x) * 2), y: Math.round((box.y - clip.y) * 2) };
+}
+
+/** Drawings stored for the chart's symbol, at shares of its view, then the chart reloaded. */
+async function openWith(
+  page: Page,
+  market: { drawings: Map<string, Drawing[]> },
+  drawings: [id: string, tool: DrawingTool, points: [bar: number, price: number][]][],
+) {
+  await openChart(page);
+  const state = await chartState(page);
+  const range = state.logicalRange;
+  const prices = state.priceRange;
+  if (!range || !prices) throw new Error('The chart has no range yet');
+  const bars = await chartBars(page);
+  const at = (share: number) =>
+    (bars[Math.round(range.from + (range.to - range.from) * share)] as Bar).time;
+  const price = (share: number) => prices.from + (prices.to - prices.from) * share;
+  market.drawings.set(
+    SYMBOL,
+    drawings.map(([id, tool, points]) =>
+      newDrawing(
+        id,
+        tool,
+        points.map(([bar, share]) => ({ time: at(bar), price: price(share) })),
+      ),
+    ),
+  );
+  await page.reload();
+  await openChart(page);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as DebugWindow).__tradingNerd?.chart?.debugDrawings().drawings
+            .length ?? 0,
+      ),
+    )
+    .toBe(drawings.length);
+}
+
+/** One drawing selected, its floating toolbar showing, nothing under the mouse. */
+async function selected(page: Page, id: string): Promise<Locator> {
+  await page.evaluate(
+    (chosen) => (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings([chosen]),
+    id,
+  );
+  const bar = page.getByRole('toolbar', { name: 'Drawing toolbar' });
+  await expect(bar).toBeVisible();
+  await page.mouse.move(5, 995);
+  return bar;
+}
+
+/** A curve or a double curve, as in the user's screenshots, selected. */
+async function selectedCurve(
+  page: Page,
+  market: { drawings: Map<string, Drawing[]> },
+  tool: 'curve' | 'double-curve',
+): Promise<Locator> {
+  await openWith(page, market, [
+    [
+      'curve',
+      tool,
+      tool === 'curve'
+        ? [
+            [0.3, 0.4],
+            [0.5, 0.4],
+            [0.4, 0.5],
+          ]
+        : [
+            [0.3, 0.4],
+            [0.4, 0.4],
+            [0.5, 0.4],
+            [0.6, 0.4],
+          ],
+    ],
+  ]);
+  return selected(page, 'curve');
+}
+
+/**
+ * The floating toolbar's parts, in CSS px from its top-left corner (TradingView's, measured in the
+ * user's screenshots of 30 November 2026): the grip's six dots, 1 px round them (the grip's box is
+ * mostly the bar's own color, which would hide a change in theirs); each icon's 28 px box, the line
+ * color's pencil apart from its color bar; the thickness's line sample, not its text (the fonts
+ * differ).
+ */
+const TOOLBAR_PARTS: [name: string, x: number, y: number, w: number, h: number][] = [
+  ['the grip’s dots', 7, 12, 10, 14],
+  ['Templates', 29, 5, 28, 28],
+  ['the line color’s pencil', 67, 5, 28, 22],
+  ['the thickness’s line', 106, 14, 26, 10],
+  ['Line style', 174.5, 5, 28, 28],
+  ['Settings', 212.5, 5, 28, 28],
+  ['Lock', 250.5, 5, 28, 28],
+  ['Remove', 288.5, 5, 28, 28],
+  ['More', 326.5, 5, 28, 28],
+];
+
+/** Where each button's icon starts, in CSS px from the bar's left (TradingView's, measured). */
+const ICON_LEFTS: [name: string, left: number][] = [
+  ['Templates', 29],
+  ['Line color', 67],
+  ['Line style', 174.5],
+  ['Settings', 212.5],
+  ['Lock', 250.5],
+  ['Remove', 288.5],
+  ['More', 326.5],
+];
+
+/** The drawings' colors, sRGB. */
+const COLORS = { curve: [41, 98, 255], 'double-curve': [103, 58, 183] };
+
+/** The user's screenshots: the bar's top-left corner in device px. */
+const SCREENSHOTS = [
+  ['curve', '09-floating-toolbar-curve.png', 118, 28],
+  ['double-curve', '10-floating-toolbar-double-curve.png', 116, 58],
+] as const;
+
+for (const [tool, file, left, top] of SCREENSHOTS) {
+  test(`a ${tool}'s floating toolbar is TradingView's, part by part (docs/reference/${file.slice(0, 2)})`, async ({
+    page,
+    market,
+  }) => {
+    const bar = await selectedCurve(page, market, tool);
+    const box = await boxOf(bar);
+    // TradingView's, 359.5 × 38 px, on whole device pixels.
+    expect([box.width, box.height]).toEqual([359.5, 38]);
+    expect(onDevicePixels(box)).toBe(true);
+    // Every icon on whole device pixels where TradingView's is: after the "— 2px" button too,
+    // which is 65.5 px wide.
+    expect((await boxOf(bar.getByRole('button', { name: 'Line thickness' }))).width).toBe(65.5);
+    for (const [name, x] of ICON_LEFTS) {
+      const icon = await boxOf(
+        bar.getByRole('button', { name, exact: true }).locator('svg').first(),
+      );
+      expect(onDevicePixels(icon), name).toBe(true);
+      expect(icon.x - box.x, name).toBe(x);
+    }
+
+    const shot = await around(page, box, 0);
+    const theirs = reference(file);
+    for (const [name, x, y, w, h] of TOOLBAR_PARTS) {
+      const diff = cssDiff(
+        shot.png,
+        shot.x + x * 2,
+        shot.y + y * 2,
+        theirs,
+        left + x * 2,
+        top + y * 2,
+        w,
+        h,
+      );
+      expect(diff, name).toBeLessThan(1.5);
+    }
+
+    // The grip's dots, 2 px across, #555 (85) where they're whole: each one's middle four device
+    // px, the same in both (their edges differ by the rasterizer, 74 here for TradingView's 83).
+    const dots = (png: PNG, x0: number, y0: number) =>
+      [16, 28].flatMap((x) =>
+        [26, 36, 46].flatMap((y) =>
+          [0, 1, 2, 3].map((i) => green(png, x0 + x + 1 + (i % 2), y0 + y + 1 + (i >> 1))),
+        ),
+      );
+    expect(new Set(dots(theirs, left, top)), 'TradingView’s dots').toEqual(new Set([85]));
+    expect(dots(shot.png, shot.x, shot.y), 'the grip’s dots').toEqual(dots(theirs, left, top));
+
+    // The line color's bar: the drawing's own color (TradingView's, its screenshots' Display P3
+    // 56, 97, 246 and 97, 60, 176, are #2962FF and #673AB7 in sRGB, the drawings' defaults), in
+    // the same pixels at half its strength or more (its channel farthest from the toolbar's).
+    const middle = (png: PNG, x: number, y: number) => {
+      const i = ((y + 58) * png.width + x + 162) * 4;
+      return [...png.data.subarray(i, i + 3)];
+    };
+    expect(middle(shot.png, shot.x, shot.y), 'its color').toEqual(COLORS[tool]);
+    const strength = (png: PNG, x0: number, y0: number) => {
+      const full = middle(png, x0, y0);
+      const c = [0, 1, 2].reduce((best, k) =>
+        Math.abs((full[k] ?? 0) - 19) > Math.abs((full[best] ?? 0) - 19) ? k : best,
+      );
+      return (x: number, y: number) =>
+        ((png.data[((y0 + y) * png.width + x0 + x) * 4 + c] ?? 0) - 19) / ((full[c] ?? 0) - 19);
+    };
+    const ourStrength = strength(shot.png, shot.x, shot.y);
+    const theirStrength = strength(theirs, left, top);
+    let mismatched = 0;
+    for (let y = 26 * 2; y < 33 * 2; y++) {
+      for (let x = 68 * 2; x < 94 * 2; x++) {
+        if (ourStrength(x, y) >= 0.5 !== theirStrength(x, y) >= 0.5) mismatched++;
+      }
+    }
+    expect(mismatched, 'color bar pixels that differ').toBe(0);
+  });
+}
+
+/**
+ * How much the toolbar's shadow darkens what's under it, d device px from its edge, as a share of
+ * the background (0 none, 1 black): below the bar, above it and left of it, along its straight
+ * edges. A column (or row) is left out where anything brighter than the background shows (the
+ * chart's grid lines and drawing, in TradingView's screenshots).
+ */
+function darkening(png: PNG, bar: Box, side: 'below' | 'above' | 'left', reach: number) {
+  const { x, y, width: w, height: h } = bar;
+  // Along the edge (its corners left out), then out from it.
+  const along =
+    side === 'left'
+      ? Array.from({ length: h - 24 }, (_, i) => y + 12 + i)
+      : Array.from({ length: w - 48 }, (_, i) => x + 24 + i);
+  const at = (d: number, k: number) =>
+    side === 'below'
+      ? green(png, k, y + h + d)
+      : side === 'above'
+        ? green(png, k, y - 1 - d)
+        : green(png, x - 1 - d, k);
+  // The background past the shadow's reach (below, past a grid line under TradingView's bar).
+  const far: [number, number] = side === 'below' ? [32, 40] : [18, 26];
+  const band = along.flatMap((k) =>
+    Array.from({ length: far[1] - far[0] }, (_, i) => at(far[0] + i, k)),
+  );
+  const typical = band.sort((a, b) => a - b)[Math.floor(band.length / 2)] ?? 0;
+  const clean = along.filter((k) => {
+    for (let d = 0; d < far[1]; d++) {
+      if ((d < reach || d >= far[0]) && at(d, k) > typical + 3) return false;
+    }
+    return true;
+  });
+  const mean = (d: number) => clean.reduce((sum, k) => sum + at(d, k), 0) / clean.length;
+  let background = 0;
+  for (let d = far[0]; d < far[1]; d++) background += mean(d) / (far[1] - far[0]);
+  return {
+    clean: clean.length,
+    profile: Array.from({ length: reach }, (_, d) => 1 - mean(d) / background),
+  };
+}
+
+/** Out from each edge, in device px, as far as TradingView's shadow reaches. */
+const SHADOW_REACH = { below: 28, above: 16, left: 22 } as const;
+
+test("the floating toolbar's shadow darkens as TradingView's, within 3%", async ({
+  page,
+  market,
+}) => {
+  const bar = await selectedCurve(page, market, 'curve');
+  // Ours, cloned onto a plain gray sheet: its darkening read without the chart behind it.
+  await bar.evaluate((element) => {
+    const sheet = document.createElement('div');
+    sheet.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgb(200,200,200)';
+    const clone = element.cloneNode(true) as HTMLElement;
+    clone.style.left = '100px';
+    clone.style.top = '100px';
+    sheet.append(clone);
+    document.body.append(sheet);
+  });
+  const ours = PNG.sync.read(
+    await page.screenshot({ clip: { x: 60, y: 60, width: 440, height: 120 } }),
+  );
+  const ourBar = { x: 80, y: 80, width: 719, height: 76 };
+  for (const [, file, left, top] of SCREENSHOTS) {
+    const theirs = reference(file);
+    const theirBar = { x: left, y: top, width: 719, height: 76 };
+    for (const side of ['below', 'above', 'left'] as const) {
+      const a = darkening(theirs, theirBar, side, SHADOW_REACH[side]);
+      const b = darkening(ours, ourBar, side, SHADOW_REACH[side]);
+      // Most of the edge is read in TradingView's screenshot, all of it in ours.
+      expect(a.clean, `${file} ${side}`).toBeGreaterThan(side === 'left' ? 30 : 300);
+      const gaps = a.profile.map((value, d) => Math.abs(value - (b.profile[d] ?? 0)));
+      const meanGap = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+      expect(meanGap, `${file} ${side}: mean gap`).toBeLessThan(0.03);
+      expect(Math.max(...gaps), `${file} ${side}: largest gap`).toBeLessThan(0.06);
+    }
+  }
+});
+
+/**
+ * TradingView's drawings' menu icons, measured in its Help Center's image of a drawing's menu
+ * (43000629998, 7 October 2025, 2×): each one's ink at half coverage or more, in CSS px from its
+ * 28 px box's top-left (left, top, right, bottom), and its ink in CSS px².
+ */
+const MENU_ICONS: [item: string, box: [number, number, number, number], ink: number][] = [
+  ['Visual order', [3, 5, 25, 24], 73.9],
+  ['Clone', [5, 5, 23, 23], 79.1],
+  ['Original', [6, 8, 22, 20], 31.2],
+  ['Lock', [6, 3, 22, 24], 72.8],
+  ['Hide', [3.5, 6, 24.5, 22], 76.8],
+  ['Remove', [5, 4, 23, 24], 69.2],
+  ['Settings…', [3.5, 5, 24.5, 23], 81.5],
+];
+
+/** Ink per device px, 0 to 1, between the background's and the ink's grays. */
+function coverage(png: PNG, x: number, y: number, bg: number, fg: number) {
+  return Math.min(1, Math.max(0, (green(png, x, y) - bg) / (fg - bg)));
+}
+
+test("the drawings' menu's icons are TradingView's sizes, and its › is TradingView's (docs/reference/07)", async ({
+  page,
+  market,
+}) => {
+  await openWith(page, market, [
+    [
+      'fork',
+      'pitchfork',
+      [
+        [0.3, 0.4],
+        [0.45, 0.6],
+        [0.5, 0.3],
+      ],
+    ],
+    [
+      'line',
+      'trend-line',
+      [
+        [0.6, 0.5],
+        [0.7, 0.6],
+      ],
+    ],
+  ]);
+  const bar = await selected(page, 'fork');
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Drawing', exact: true });
+  await expect(menu).toBeVisible();
+  await page.mouse.move(5, 995);
+  const panel = await boxOf(menu);
+  // The menu's #1F1F1F and its text's #DBDBDB.
+  const [bg, fg] = [31, 219];
+  const item = (name: string) => menu.getByRole('menuitem', { name: new RegExp(`^${name}`) });
+
+  for (const [name, [left, top, right, bottom], ink] of MENU_ICONS) {
+    const icon = await boxOf(item(name).locator('svg').first());
+    expect([icon.width, icon.height], name).toEqual([28, 28]);
+    const shot = await around(page, icon, 1);
+    let total = 0;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let y = 0; y < 56; y++) {
+      for (let x = 0; x < 56; x++) {
+        const c = coverage(shot.png, shot.x + x, shot.y + y, bg, fg);
+        total += c;
+        if (c >= 0.5) {
+          xs.push(x);
+          ys.push(y);
+        }
+      }
+    }
+    const ours = [
+      Math.min(...xs) / 2,
+      Math.min(...ys) / 2,
+      (Math.max(...xs) + 1) / 2,
+      (Math.max(...ys) + 1) / 2,
+    ];
+    const theirs = [left, top, right, bottom];
+    ours.forEach((edge, i) => {
+      expect(Math.abs(edge - (theirs[i] ?? 0)), `${name}: edge ${i}`).toBeLessThanOrEqual(0.5);
+    });
+    expect(Math.abs(total / 4 / ink - 1), `${name}: ink`).toBeLessThan(0.08);
+  }
+
+  // The ›, as on TradingView's row menu: its 12 × 15 px box 20 px from the menu's right edge and
+  // 9 px below its row's top, compared with the user's screenshot (its box at 686, 308 device px).
+  const row = await boxOf(item('Visual order'));
+  const chevron = await boxOf(item('Visual order').locator('svg').last());
+  expect([chevron.width, chevron.height]).toEqual([12, 15]);
+  expect(panel.x + panel.width - (chevron.x + chevron.width)).toBeCloseTo(20, 5);
+  expect(chevron.y - row.y).toBeCloseTo(9, 5);
+  const shot = await around(page, chevron, 1);
+  const rowMenu = reference('07-watchlist-row-menu.png');
+  expect(cssDiff(shot.png, shot.x, shot.y, rowMenu, 686, 308, 12, 15), '›').toBeLessThan(1.5);
+});
+
+test("the interval menu's +, caret and star are TradingView's (docs/reference/03)", async ({
+  page,
+}) => {
+  await openChart(page);
+  await page
+    .getByRole('banner')
+    .getByRole('button', { name: 'Interval menu', exact: true })
+    .click();
+  const menu = page.getByRole('region', { name: 'Interval menu' });
+  await expect(menu).toBeVisible();
+  await page.mouse.move(5, 995);
+  const panel = await boxOf(menu);
+  const theirs = reference('03-interval-menu.png');
+
+  // The +: 17 px, 16 px in, its 1.25 px bars centered on device pixel edges, as TradingView's
+  // (78, 219, 219, 78 across each, its screenshot's box at 1202, 22 device px).
+  const plus = await boxOf(
+    menu.getByRole('button', { name: 'Add custom interval…' }).locator('svg'),
+  );
+  expect([plus.width, plus.height]).toEqual([17, 17]);
+  expect(plus.x - panel.x).toBeCloseTo(16, 5);
+  const add = await around(page, plus, 1);
+  const across = (png: PNG, x: number, y: number, dx: number, dy: number) =>
+    [0, 1, 2, 3].map((i) => green(png, x + i * dx, y + i * dy));
+  expect(across(add.png, add.x + 15, add.y + 6, 1, 0), 'its upright bar').toEqual(
+    across(theirs, 1217, 28, 1, 0),
+  );
+  expect(across(add.png, add.x + 6, add.y + 15, 0, 1), 'its crossbar').toEqual(
+    across(theirs, 1208, 37, 0, 1),
+  );
+  expect(grayDiff(add.png, add.x, add.y, theirs, 1202, 22, 34, 34), '+').toBeLessThan(1.5);
+
+  // A section's caret, up while it's open: 18 px from the menu's right edge and 9 px below the
+  // header's top, its apex 4.53 px in (its screenshot's box at 1506, 116 device px).
+  const header = menu.getByRole('button', { name: 'Ticks', exact: true });
+  const caret = await boxOf(header.locator('svg'));
+  const headerBox = await boxOf(header);
+  expect([caret.width, caret.height]).toEqual([9.5, 6]);
+  expect(panel.x + panel.width - (caret.x + caret.width)).toBeCloseTo(18, 5);
+  expect(caret.y - headerBox.y).toBeCloseTo(9, 5);
+  const up = await around(page, caret, 2);
+  expect(cssDiff(up.png, up.x - 4, up.y - 4, theirs, 1502, 112, 13, 10), '⌃').toBeLessThan(1.5);
+
+  // A favorite's star: its 16.5 × 16 px box 16 px from the menu's right edge, on its row's
+  // middle (its screenshot's box at 1496, 950 device px).
+  const favorite = menu.getByRole('button', { name: 'Favorite 1 minute', exact: true });
+  const star = await boxOf(favorite.locator('svg'));
+  const rowBox = await boxOf(menu.getByRole('button', { name: '1 minute', exact: true }));
+  expect([star.width, star.height]).toEqual([16.5, 16]);
+  expect(panel.x + panel.width - (star.x + star.width)).toBeCloseTo(16, 5);
+  expect(star.y - rowBox.y).toBeCloseTo(8, 5);
+  const filled = await around(page, star, 1);
+  expect(
+    cssDiff(filled.png, filled.x - 2, filled.y - 2, theirs, 1494, 948, 18, 18),
+    '★',
+  ).toBeLessThan(1.5);
+});
+
+/**
+ * The left toolbar's Lock all drawings, its shackle swung open while it's off, and its Remove
+ * objects' trash, against the user's screenshot of TradingView's left toolbar (docs/reference/08,
+ * 25 November 2026, 2×), where their 28 px boxes start at (24, 1060) and (24, 1316) device px.
+ * TradingView's column is black there and ours #0F0F0F, so they're compared by their ink: in each
+ * CSS px, how far it is from the column's color toward the icons' #B8B8B8, and the ink that
+ * differs as a share of TradingView's (measured 2026-12-12: 6.0% and 3.7%; a device px off, 46%
+ * and more).
+ */
+const LEFT_ICONS = [
+  ['Lock all drawings', 1060],
+  ['Remove objects', 1316],
+] as const;
+
+test("the left toolbar's padlock and trash are TradingView's (docs/reference/08)", async ({
+  page,
+}) => {
+  await openChart(page);
+  await page.mouse.move(5, 995);
+  const toolbar = page.getByRole('navigation', { name: 'Drawing tools' });
+  const theirs = reference('08-drawing-lines-menu.png');
+  // A CSS px's ink, the mean of its four device px, over a background of `bg`.
+  const ink = (png: PNG, x: number, y: number, bg: number) =>
+    [0, 1, 2, 3].reduce((sum, i) => sum + coverage(png, x + (i % 2), y + (i >> 1), bg, 184), 0) / 4;
+  for (const [name, top] of LEFT_ICONS) {
+    const icon = await boxOf(
+      toolbar.getByRole('button', { name, exact: true }).locator('svg').first(),
+    );
+    expect([icon.width, icon.height], name).toEqual([28, 28]);
+    expect(onDevicePixels(icon), name).toBe(true);
+    const shot = await around(page, icon, 0);
+    let differs = 0;
+    let total = 0;
+    for (let y = 0; y < 28; y++) {
+      for (let x = 0; x < 28; x++) {
+        const t = ink(theirs, 24 + 2 * x, top + 2 * y, 0);
+        differs += Math.abs(ink(shot.png, shot.x + 2 * x, shot.y + 2 * y, 15) - t);
+        total += t;
+      }
+    }
+    expect(differs / total, name).toBeLessThan(0.15);
+  }
+});

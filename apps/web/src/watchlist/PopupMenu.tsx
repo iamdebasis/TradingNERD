@@ -341,18 +341,23 @@ const firstItem = (level: HTMLElement | null) =>
   [...(level?.querySelectorAll<HTMLButtonElement>(ROWS) ?? [])].find((row) => !row.disabled) ??
   null;
 
-/** The › of an item with a submenu, as the row menu's "Add to watchlist" (traced, §11). */
+/**
+ * The › of an item with a submenu: a filled chevron in a 12 × 15 box, in the text's color, where
+ * a shortcut would end. Fitted to TradingView's at 2× in the user's screenshot of its row menu
+ * (docs/reference/07, "Add BTC to watchlist") and its Help Center image of a drawing's menu
+ * (43000629998, 7 October 2025), the same in both (docs/SPEC.md §7.8).
+ */
 function ChevronIcon() {
   return (
     <svg
       className={styles.chevron}
-      width="8"
-      height="14"
-      viewBox="0 0 8 14"
-      fill="none"
+      width="12"
+      height="15"
+      viewBox="0 0 12 15"
+      fill="currentColor"
       aria-hidden="true"
     >
-      <path d="M1.5 1.5 6.5 7l-5 5.5" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M5.045 2.518 10.027 7.5 5.045 12.482 4.205 11.643 8.285 7.563 4.205 3.357z" />
     </svg>
   );
 }

@@ -131,8 +131,8 @@ export function IntervalMenu(props: IntervalMenuProps) {
     >
       <div ref={scroller} className={styles.scroller} onScroll={updateThumb}>
         <button type="button" className={styles.add} data-nav onClick={props.onAddCustom}>
-          <PlusIcon />
-          <span>Add custom interval…</span>
+          <PlusIcon weight={1.25} />
+          <span className={styles.addLabel}>Add custom interval…</span>
         </button>
         {sections.map((section) => (
           <div key={section.section} className={styles.section}>

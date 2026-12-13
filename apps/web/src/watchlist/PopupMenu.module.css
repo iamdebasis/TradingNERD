@@ -80,11 +80,13 @@
   z-index: 151;
 }
 
-/* The › of an item with a submenu, where a shortcut would end. */
+/*
+ * The › of an item with a submenu, where a shortcut would end, in the item's own color: its box's
+ * right edge 20 px from the menu's and its top 9 px below the row's (TradingView's, measured).
+ */
 .chevron {
   flex: none;
   margin-left: auto;
-  color: var(--color-text-secondary);
 }
 
 .icon {

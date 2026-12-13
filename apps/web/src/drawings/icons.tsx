@@ -1,6 +1,6 @@
 import type { CursorMode } from '@tradingnerd/chart';
 import type { DrawingTool } from '@tradingnerd/core';
-import type { JSX, ReactNode } from 'react';
+import { type JSX, type ReactNode, useId } from 'react';
 
 /**
  * The drawing tools' icons: ours, traced to the size and 1 px stroke of TradingView's in the
@@ -518,27 +518,17 @@ export function KeepDrawingIcon({ on = false }: { on?: boolean }) {
   );
 }
 
-/** A padlock: open, or shut while everything is locked. */
-export function PadlockIcon({ locked = false }: { locked?: boolean }) {
-  return (
-    <Icon>
-      <rect x="6.5" y="13.5" width="15" height="11" rx="2.5" />
-      <path d={locked ? 'M10 13.5v-3a4 4 0 0 1 8 0v3' : 'M10 13.5v-4a4 4 0 0 1 8 0'} />
-      <path d="M14 18v2.5" />
-    </Icon>
-  );
-}
-
 /**
- * An anchor: the floating toolbar's Anchor button (D5a), traced from TradingView's image of a
- * table's toolbar (Help Center, Table, 2025): a ring on a shank, a stock across it, the arms'
- * curve below.
+ * An anchor: the floating toolbar's Anchor button (D5a), fitted to TradingView's in its image of a
+ * table's toolbar (Help Center 43000744162, Table drawing tool, 22 September 2025, at 2.5×): a
+ * ring on a shank to the foot, a stock across it, the arms' curve below (docs/SPEC.md §7.8).
  */
 export function AnchorIcon() {
   return (
     <Icon>
       <circle cx="14.5" cy="7" r="2.5" />
-      <path d="M14.5 9.5V23M9 14.5h11M8.18 18a6.5 6.5 0 0 0 12.64 0" />
+      <path d="M14.5 9.5V24M9 14.5H20" strokeLinecap="butt" />
+      <path d="M7.9 18.45A6.8 6.8 0 0 0 21.1 18.45" />
     </Icon>
   );
 }
@@ -569,14 +559,6 @@ export function HideButtonIcon({
   );
 }
 
-export function TrashIcon() {
-  return (
-    <Icon>
-      <path d="M5 7.5h18M11.5 7.5V5.5h5v2M7.5 7.5l1.5 16.5h10L20.5 7.5" />
-    </Icon>
-  );
-}
-
 /** A tool group's tab: open its menu (›), or close it (‹). */
 export function GroupArrowIcon({ open }: { open: boolean }) {
   return (
@@ -602,101 +584,201 @@ export function RedoIcon() {
   );
 }
 
-/** The floating toolbar's grip: two columns of dots. */
+/*
+ * The floating toolbar's icons, fitted to TradingView's at 2× in the user's screenshots of its
+ * curve's and double curve's toolbars (30 November 2026: docs/reference/09 and 10), and the
+ * background and text colors' to its image of a table's toolbar (Help Center 43000744162, Table
+ * drawing tool, 22 September 2025, at 2.5×), each scored by how much of its ink differs from
+ * TradingView's (docs/SPEC.md §7.8, §9).
+ */
+
+/**
+ * The floating toolbar's grip: two columns of three 2 px dots, 6 px apart across and 5 px down
+ * (TradingView's, its color set by the grip: docs/SPEC.md §7.8).
+ */
 export function GripIcon() {
   return (
-    <svg width="6" height="18" viewBox="0 0 6 18" aria-hidden fill="currentColor">
-      {[3, 9, 15].flatMap((y) => [
+    <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden fill="currentColor">
+      {[1, 6, 11].flatMap((y) => [
         <circle key={`l${y}`} cx="1" cy={y} r="1" />,
-        <circle key={`r${y}`} cx="5" cy={y} r="1" />,
+        <circle key={`r${y}`} cx="7" cy={y} r="1" />,
       ])}
     </svg>
   );
 }
 
-/** A color button's bar: the color, or a rainbow for several drawings' that differ (D3c2). */
-function ColorBar({ color, mixed }: { color: string; mixed: boolean }) {
-  if (!mixed) return <rect x="5" y="22" width="18" height="3" rx="1" fill={color} stroke="none" />;
-  const bands = ['#F23645', '#FF9800', '#FFEB3B', '#089981', '#2962FF'];
+/** Where the rainbow's bands start, each to the pill's right end, painted in order. */
+const BAND_STARTS = [7.4, 11.8, 16.2, 20.6];
+const BANDS = ['#F23645', '#FF9800', '#FFEB3B', '#089981', '#2962FF'];
+
+/**
+ * A color button's pill under its icon: 22 × 4 px, rounded, 3 px in from each side, in the color;
+ * a rainbow for several drawings' colors that differ (D3c2; the bands ours, provisional §11).
+ */
+function ColorPill({ color, mixed }: { color: string; mixed: boolean }) {
+  if (!mixed) return <rect x="3" y="22" width="22" height="4" rx="2" fill={color} stroke="none" />;
   return (
     <>
-      {bands.map((band, i) => (
-        <rect key={band} x={5 + i * 3.6} y="22" width="3.6" height="3" fill={band} stroke="none" />
+      <rect x="3" y="22" width="22" height="4" rx="2" fill={BANDS[0]} stroke="none" />
+      {BAND_STARTS.map((x, i) => (
+        <path key={x} d={`M${x} 22H23a2 2 0 0 1 0 4H${x}z`} fill={BANDS[i + 1]} stroke="none" />
       ))}
     </>
   );
 }
 
-/** The line's color: a pencil over a bar of the color. */
+/** The line's color: a pencil over a pill of the color. */
 export function LineColorIcon({ color, mixed = false }: { color: string; mixed?: boolean }) {
   return (
     <Icon>
-      <path d="M8.5 17.5 18 8l2.5 2.5L11 20H8.5zM16 10l2.5 2.5" />
-      <ColorBar color={color} mixed={mixed} />
+      <path
+        d="M6.5 17.5V13.5625L16.9036 3.1589A2.125 2.125 0 0 1 19.9089 3.1589L20.9036 4.1536A2.125 2.125 0 0 1 20.9036 7.1589L10.5625 17.5zM16.4062 3.6562L20.4062 7.6562M7.4688 12.5938L11.4688 16.5938"
+        strokeWidth="0.9375"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <ColorPill color={color} mixed={mixed} />
     </Icon>
   );
 }
 
-/** The background's color: a paint bucket over a bar of the color (TradingView's, 2021 GIF). */
+/** The background's color: a paint bucket on its handle, a drop beside it, over a pill. */
 export function FillColorIcon({ color, mixed = false }: { color: string; mixed?: boolean }) {
   return (
     <Icon>
-      <path d="m7 12.5 6-6 6.5 6.5-6 6zM13 6.5 11 4.5M21.5 15.5s1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z" />
-      <ColorBar color={color} mixed={mixed} />
+      <g strokeWidth="0.775">
+        <path
+          d="M10.05 7.35H18.875A1.375 1.375 0 0 1 20.25 8.725V13.775A1.375 1.375 0 0 1 18.875 15.15H11.425A1.375 1.375 0 0 1 10.05 13.775V7.35z"
+          transform="rotate(45 15.15 11.25)"
+        />
+        <path d="M13.6 9.6V4A1.575 1.575 0 0 1 16.75 4V6.55" />
+      </g>
+      <circle cx="13.6" cy="9.6" r="1.175" fill="currentColor" stroke="none" />
+      <path
+        d="M8 11.45 6.3082 14.1333A2 2 0 1 0 9.6918 14.1333z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <ColorPill color={color} mixed={mixed} />
     </Icon>
   );
 }
 
-/** The text's color: a T over a bar of the color (TradingView's, 2021 GIF). */
+/** The text's color: a T, its bar's ends turned down and its stem on a foot, over a pill. */
 export function TextColorIcon({ color, mixed = false }: { color: string; mixed?: boolean }) {
   return (
     <Icon>
-      <path d="M8 6.5h12M14 6.5v13" />
-      <ColorBar color={color} mixed={mixed} />
-    </Icon>
-  );
-}
-
-/** A line style's sample: solid, dashed or dotted. */
-export function LineStyleIcon({ style }: { style: 'solid' | 'dashed' | 'dotted' }) {
-  const dash = style === 'dashed' ? '4 3' : style === 'dotted' ? '1 2.5' : undefined;
-  return (
-    <Icon>
-      <path d="M5 14.5h18" strokeLinecap="butt" strokeWidth="2" strokeDasharray={dash} />
-    </Icon>
-  );
-}
-
-export function GearIcon() {
-  return (
-    <Icon>
-      <path d="M12.6 4.5h2.8l.6 2.6 1.8.8 2.3-1.4 2 2-1.4 2.3.8 1.8 2.6.6v2.8l-2.6.6-.8 1.8 1.4 2.3-2 2-2.3-1.4-1.8.8-.6 2.6h-2.8l-.6-2.6-1.8-.8-2.3 1.4-2-2 1.4-2.3-.8-1.8-2.6-.6v-2.8l2.6-.6.8-1.8-1.4-2.3 2-2 2.3 1.4 1.8-.8z" />
-      <circle cx="14" cy="14" r="3.5" />
+      <path
+        d="M8.125 6.375V3.875A1 1 0 0 1 9.125 2.875H19.125A1 1 0 0 1 20.125 3.875V6.375M14.125 2.875V16.875M11.625 16.875H16.625"
+        strokeLinecap="butt"
+      />
+      <ColorPill color={color} mixed={mixed} />
     </Icon>
   );
 }
 
 /**
- * Templates (D3b): three line samples in a frame, a thick one under two thin ones (ours:
- * TradingView's icon isn't traced yet, provisional §11).
+ * A line style's sample: a 20 px line, 1 px thick (TradingView's solid one, measured); dashed or
+ * dotted (ours, provisional §11).
  */
-export function TemplatesIcon() {
+export function LineStyleIcon({ style }: { style: 'solid' | 'dashed' | 'dotted' }) {
+  const dash = style === 'dashed' ? '4 3' : style === 'dotted' ? '1 2.5' : undefined;
   return (
     <Icon>
-      <rect x="5.5" y="5.5" width="17" height="17" rx="2" />
-      <path d="M9 10.5h10M9 14.5h10" />
-      <path d="M9 18.5h10" strokeWidth="2" strokeLinecap="butt" />
+      <path d="M4 13.5H24" strokeLinecap="butt" strokeDasharray={dash} />
     </Icon>
   );
 }
 
-/** The floating toolbar's More (⋯): three dots across, opening the drawing's menu (D3a). */
+/**
+ * Settings: a hexagon round a ring, the floating toolbar's and the menus' (TradingView's, the same
+ * in both; its gear is gone from them since 2025).
+ */
+export function SettingsIcon() {
+  return (
+    <Icon>
+      <path d="M8.875 5.5H19.125L24 14 19.125 22.5H8.875L4 14z" strokeLinejoin="miter" />
+      <path d="M14 10.5C15.82 10.5 17.5 12.18 17.5 14S15.82 17.5 14 17.5 10.5 15.82 10.5 14 12.18 10.5 14 10.5z" />
+    </Icon>
+  );
+}
+
+/** Templates (D3b): three rounded squares and a plus, TradingView's (fitted, §7.8). */
+export function TemplatesIcon() {
+  return (
+    <Icon>
+      <rect x="6.5" y="6.5" width="6" height="6" rx="1.5" />
+      <rect x="15.5" y="6.5" width="6" height="6" rx="1.5" />
+      <rect x="6.5" y="15.5" width="6" height="6" rx="1.5" />
+      <path d="M18.5 15.25V21.75M15.25 18.5H21.75" strokeLinecap="butt" />
+    </Icon>
+  );
+}
+
+/** The floating toolbar's More (⋯): three rings across, opening the drawing's menu (D3a). */
 export function MoreIcon() {
   return (
     <Icon>
-      {[8.5, 14, 19.5].map((x) => (
-        <circle key={x} cx={x} cy="14" r="1.5" fill="currentColor" stroke="none" />
+      {[7.5, 14.5, 21.5].map((x) => (
+        <circle key={x} cx={x} cy="14.5" r="2" />
       ))}
+    </Icon>
+  );
+}
+
+/** A shut padlock's shackle, down into the body on both sides (ours, provisional §11). */
+const SHUT_SHACKLE = 'M10.5 12.5V9a3.5 3.5 0 0 1 7 0V12.5';
+
+/** The toolbars' padlock's body and keyhole (TradingView's, fitted). */
+function PadlockBody() {
+  return (
+    <>
+      <rect x="6.5" y="12.5" width="15" height="11" rx="2" />
+      <rect x="13" y="16" width="2" height="4" rx="1" fill="currentColor" stroke="none" />
+    </>
+  );
+}
+
+/**
+ * The floating toolbar's Lock: open, its shackle's right leg gone (TradingView's, fitted), or shut
+ * on a locked drawing. The menus' is a little taller (MenuPadlockIcon).
+ */
+export function PadlockIcon({ locked = false }: { locked?: boolean }) {
+  return (
+    <Icon>
+      <PadlockBody />
+      <path d={locked ? SHUT_SHACKLE : 'M10.5 12.5V9a3.5 3.5 0 0 1 7 0'} strokeLinecap="butt" />
+    </Icon>
+  );
+}
+
+/**
+ * The left toolbar's Lock all drawings: the same padlock, its shackle swung open to the right
+ * while off (TradingView's in the user's screenshot 08, fitted; its Help Center GIF of November
+ * 2024 still had the floating toolbar's), shut while on.
+ */
+export function LockAllIcon({ locked = false }: { locked?: boolean }) {
+  return (
+    <Icon>
+      <PadlockBody />
+      <path
+        d={locked ? SHUT_SHACKLE : 'M10.7 11.58A3.725 3.725 0 1 1 15.29 6.01'}
+        strokeLinecap="butt"
+      />
+    </Icon>
+  );
+}
+
+/**
+ * Remove: a trash can, its lid's handle rounded, its body narrowing to a rounded foot; the left
+ * toolbar's, the floating toolbar's and the menus' (TradingView's, the same in all three).
+ */
+export function TrashIcon() {
+  return (
+    <Icon>
+      <path d="M5 7.5H23" strokeLinecap="butt" />
+      <path d="M10.5 7.5V6a1.5 1.5 0 0 1 1.5-1.5H16a1.5 1.5 0 0 1 1.5 1.5V7.5" />
+      <path d="M7.5 8 8.75 22a1.5 1.5 0 0 0 1.5 1.5H17.75a1.5 1.5 0 0 0 1.5-1.5L20.5 8" />
     </Icon>
   );
 }
@@ -714,12 +796,54 @@ export function ObjectTreeIcon() {
   );
 }
 
-/** Clone: two squares, the back one showing at the top right (TradingView's menu icon). */
+/*
+ * The menus' icons, fitted to TradingView's in its Help Center image of a drawing's menu
+ * (43000629998, My drawings do not get synchronized, 7 October 2025, image 4, at 2.5×) and checked
+ * on its GIF of an indicator's menu (43000474299, October 2025, at 2×) (docs/SPEC.md §7.8, §9).
+ */
+
+/**
+ * Visual order: a rhombus over a chevron, its layers (TradingView's menu icon). The right
+ * toolbar's Object tree button has a taller one of its own (ObjectTreeIcon).
+ */
+export function VisualOrderIcon() {
+  return (
+    <Icon>
+      <path d="M14.03 5.41 24.97 11.81 13.97 17.91 3.28 11.72z" />
+      <path d="M3.41 17.03 14.03 23.47 24.47 17" />
+    </Icon>
+  );
+}
+
+/**
+ * Clone: two rounded squares, the front one at the top right, the back one's corner showing at
+ * the bottom left: the menus' and the Object tree toolbar's (TradingView's, the same in both).
+ */
 export function CloneIcon() {
   return (
     <Icon>
-      <path d="M10.5 9.5v-3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" />
-      <rect x="5.5" y="9.5" width="13" height="13" rx="1" />
+      <rect x="9.5" y="5.5" width="13" height="13" rx="1.5" />
+      <path
+        d="M8 9.5H7a1.5 1.5 0 0 0-1.5 1.5V21a1.5 1.5 0 0 0 1.5 1.5H17a1.5 1.5 0 0 0 1.5-1.5V20"
+        strokeLinecap="butt"
+      />
+    </Icon>
+  );
+}
+
+/**
+ * The menus' padlock, a little taller than the toolbar's: open (TradingView's, fitted), or shut
+ * on locked drawings (ours, provisional §11).
+ */
+export function MenuPadlockIcon({ locked = false }: { locked?: boolean }) {
+  return (
+    <Icon>
+      <rect x="6.5" y="11.5" width="15" height="12" rx="2" />
+      <path
+        d={locked ? 'M10.5 11.5V7a3.5 3.5 0 0 1 7 0V11.5' : 'M10.5 11.5V7a3.5 3.5 0 0 1 7 0'}
+        strokeLinecap="butt"
+      />
+      <rect x="13" y="17" width="2" height="4" rx="1" fill="currentColor" stroke="none" />
     </Icon>
   );
 }
@@ -753,11 +877,11 @@ export function FoldIcon({ open }: { open: boolean }) {
   );
 }
 
-/** The kind a menu's item has now: a check mark in the icon column (TradingView's ✓). */
+/** The kind a menu's item has now: a check mark in the icon column (TradingView's ✓, fitted). */
 export function MenuCheckIcon() {
   return (
     <Icon>
-      <path d="m8 14.5 4 4 8-9" />
+      <path d="M7 14.5 11 19 21.25 8.75" strokeWidth="1.5" />
     </Icon>
   );
 }
@@ -771,23 +895,36 @@ export function RenameIcon() {
   );
 }
 
-/** Hide: an eye crossed out, the menus' item (TradingView's). */
+/** The menus' eye: its almond outline and its pupil (TradingView's, fitted). */
+const EYE =
+  'M4.15 14.125C8.95 4.075 19.075 4.075 23.875 14.125C19.075 23.925 8.95 23.925 4.15 14.125z';
+/** Hide's stroke across the eye, which is cut 2 px each side of it (TradingView's). */
+const SLASH = 'M21.94 6.12 6.94 21.16';
+
+/** Hide: the eye struck through, the menus' item (TradingView's, fitted). */
 export function HideIcon() {
+  const mask = `hide-${useId()}`;
   return (
     <Icon>
-      <path d="M5 14s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" />
-      <circle cx="14" cy="14" r="3" />
-      <path d="M6 21.5 22 6.5" />
+      <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="28" height="28">
+        <rect width="28" height="28" fill="#fff" stroke="none" />
+        <path d={SLASH} stroke="#000" strokeWidth="4" />
+      </mask>
+      <g mask={`url(#${mask})`}>
+        <path d={EYE} />
+        <circle cx="14" cy="14.05" r="3.47" />
+      </g>
+      <path d={SLASH} />
     </Icon>
   );
 }
 
-/** Show: an open eye, the menus' item for hidden drawings. */
+/** Show: the same eye open, the menus' item for hidden drawings (ours, provisional §11). */
 export function ShowIcon() {
   return (
     <Icon>
-      <path d="M5 14s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" />
-      <circle cx="14" cy="14" r="3" />
+      <path d={EYE} />
+      <circle cx="14" cy="14.05" r="3.47" />
     </Icon>
   );
 }

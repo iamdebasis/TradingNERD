@@ -370,7 +370,9 @@
  * The floating toolbar over the chart while a drawing is selected, and the favorites toolbar
  * (D3b). TradingView's, measured from its GIFs of November 2024 and the user's screenshots of 30
  * November 2026 (2×): 38 px tall, its 34 px buttons 4 px apart, 38 from one to the next, with no
- * separators; the first 26 px from its left edge, after the grip (docs/SPEC.md §7.8).
+ * separators; the first 26 px from its left edge, after the grip. #131313, as the left toolbar's
+ * menus, under two black shadows: 2 px all round and 9 px dropped 3 px, fitted to its edges in
+ * those screenshots (docs/SPEC.md §7.8).
  */
 .floating {
   position: absolute;
@@ -381,18 +383,22 @@
   height: 38px;
   padding: 0 2px;
   border-radius: 6px;
-  background: var(--color-popup);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 50%);
+  background: #131313;
+  box-shadow:
+    0 0 2px #000,
+    0 3px 9px #000;
   color: var(--color-axis-text);
 }
 
+/* The grip: 20 px wide, its dots #555555, centred 9 and 15 px from the bar's left edge and 14,
+   19 and 24 px from its top (TradingView's, measured). */
 .grip {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 20px;
   height: 34px;
-  color: var(--color-text-secondary);
+  color: #555;
   cursor: grab;
   touch-action: none;
 }
@@ -418,9 +424,9 @@
 }
 
 /*
- * The thickness, "— 2px": 8 px in, an 18 px line as thick as the drawing's, 8 px on, "2px"
- * (TradingView's, measured from the user's screenshots of 30 November 2026 at 2×: 64 to 66 px
- * wide; docs/SPEC.md §7.8).
+ * The thickness, "— 2px": 8 px in, an 18 px line as thick as the drawing's, 8 px on, "2px" in a
+ * 23.5 px box, 8 px on: 65.5 px wide (TradingView's, measured from the user's screenshots of 30
+ * November 2026 at 2×; docs/SPEC.md §7.8).
  */
 .widthTool {
   gap: 8px;
@@ -432,6 +438,17 @@
   width: 18px;
   border-radius: 0.5px;
   background: currentColor;
+}
+
+/*
+ * The text's box is TradingView's 23.5 px whatever the font, so the button is 65.5 px wide and
+ * every button after it starts on a whole device pixel at 2×, as TradingView's do (a font wider
+ * than the Mac's, as the cloud's, runs its text a pixel into the padding; measured 2026-12-12).
+ */
+.widthValue {
+  flex: none;
+  width: 23.5px;
+  white-space: nowrap;
 }
 
 .tool:hover,
