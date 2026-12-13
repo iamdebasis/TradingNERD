@@ -60,19 +60,48 @@ describe('InstrumentBook', () => {
   });
 });
 
+// On a fake clock, so each gap is the pacer's own. On the real one, anything that holds the thread
+// between a request let go and its reading the clock (other test workers, a garbage collection)
+// shortens the gap the test sees: 34 ms for 40 on the Mac's run of 13 December (docs/SPEC.md §9).
 describe('RequestPacer', () => {
-  it('spaces requests at least the given gap apart, in order', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('lets requests asked together go the given gap apart, in the order they asked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
     const pacer = new RequestPacer(40);
-    const started: number[] = [];
-    await Promise.all(
-      [0, 1, 2].map(async () => {
+    const start = Date.now();
+    const went: [number, number][] = [];
+    const all = Promise.all(
+      [0, 1, 2].map(async (request) => {
         await pacer.wait();
-        started.push(Date.now());
+        went.push([request, Date.now() - start]);
       }),
     );
-    expect(started).toHaveLength(3);
-    for (let i = 1; i < started.length; i++) {
-      expect((started[i] ?? 0) - (started[i - 1] ?? 0)).toBeGreaterThanOrEqual(35);
-    }
+    await vi.runAllTimersAsync();
+    await all;
+    expect(went).toEqual([
+      [0, 0],
+      [1, 40],
+      [2, 80],
+    ]);
+  });
+
+  it('lets a request go at once after a quiet spell, and one asked mid-gap waits out the rest of it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    const pacer = new RequestPacer(40);
+    const start = Date.now();
+    const goesAt = async () => {
+      const going = pacer.wait();
+      await vi.runAllTimersAsync();
+      await going;
+      return Date.now() - start;
+    };
+    expect(await goesAt()).toBe(0);
+    vi.advanceTimersByTime(100); // quiet for longer than the gap
+    expect(await goesAt()).toBe(100);
+    vi.advanceTimersByTime(15); // 15 ms into the next gap
+    expect(await goesAt()).toBe(140);
   });
 });
