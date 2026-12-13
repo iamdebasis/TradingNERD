@@ -821,10 +821,11 @@ export class DrawingStore {
   }
 
   /**
-   * A Text with no text is kept only while it's selected or typed in (D5a): once it's neither,
-   * it goes, with no undo step and nothing to save (none was ever saved: `kept`). A new Text
-   * clicked away from untyped leaves nothing, as TradingView's saves no empty text box (the
-   * Charting Library's v29.3.0), while its floating toolbar, menu and settings still work on it.
+   * A Text with no text is kept only while it's selected or typed in (D5a), and so are a Note, a
+   * Callout and a Comment with none (`isBlankText`, D5b): once it's neither, it goes, with no
+   * undo step and nothing to save (none was ever saved: `kept`). A new Text clicked away from
+   * untyped leaves nothing, as TradingView's saves no empty text box (the Charting Library's
+   * v29.3.0), while its floating toolbar, menu and settings still work on it.
    */
   private dropBlanks(): void {
     const { drawings, selection, typing } = this.value;
@@ -1102,11 +1103,26 @@ function untyped(session: TypingSession, drawings: readonly Drawing[]): readonly
   return was ? drawings.map((drawing) => (drawing.id === session.id ? was : drawing)) : drawings;
 }
 
-/** A Text with no text (nothing but spaces and line breaks), which is never saved (D5a). */
-const isBlankText = (drawing: Drawing) =>
-  drawing.tool === 'text' && isBlank(drawing.style.text.value);
+/**
+ * The tools whose text is what they're for, typed in a box on the chart: a Text (D5a), a Note, a
+ * Callout and a Comment (D5b; TradingView saves no empty text box, the Charting Library's
+ * v29.3.0; for its notes it isn't documented, so they're as the Text: provisional §11).
+ */
+const BOXED_TEXT: ReadonlySet<DrawingTool> = new Set<DrawingTool>([
+  'text',
+  'note',
+  'callout',
+  'comment',
+]);
 
-/** The drawings as saved: a Text with no text left out (D5a). */
+/**
+ * A Text, a Note, a Callout or a Comment with no text (nothing but spaces and line breaks), which
+ * is never saved (D5a, D5b).
+ */
+const isBlankText = (drawing: Drawing) =>
+  BOXED_TEXT.has(drawing.tool) && isBlank(drawing.style.text.value);
+
+/** The drawings as saved: a Text, a Note, a Callout or a Comment with no text left out (D5a). */
 function kept(drawings: readonly Drawing[]): readonly Drawing[] {
   return drawings.some(isBlankText)
     ? drawings.filter((drawing) => !isBlankText(drawing))

@@ -149,6 +149,56 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(toolbarButtons([anchored, text], null).anchor).toEqual({ pressed: false });
   });
 
+  it('gives the notes their toolbars: a Note’s and a Pin’s as TradingView’s', () => {
+    // A Note's: Templates, Line color, Background, Text color (its image of 2025, D5b).
+    expect(shown([make('n', 'note', 'Hi')])).toEqual([
+      'Templates',
+      'Line color',
+      'Background color',
+      'Text color',
+    ]);
+    // A Pin's: Templates, its marker's color, Text color, its size, then its anchor (2026).
+    expect(shown([make('p', 'pin', 'Hi')])).toEqual([
+      'Templates',
+      'Line color',
+      'Text color',
+      'Font size',
+      'Anchor',
+    ]);
+    // The others' aren't seen (provisional §11): from their dialogs, with no thickness.
+    expect(shown([make('q', 'price-note')])).toEqual(['Templates', 'Line color', 'Text color']);
+    expect(shown([make('c', 'callout', 'Hi')])).toEqual([
+      'Templates',
+      'Line color',
+      'Background color',
+      'Text color',
+      'Font size',
+    ]);
+    for (const tool of ['comment', 'price-label'] as const) {
+      expect(shown([make('m', tool, 'Hi')]), tool).toEqual([
+        'Templates',
+        'Background color',
+        'Text color',
+        'Font size',
+      ]);
+    }
+    expect(shown([make('f', 'flag-mark')])).toEqual(['Templates', 'Line color']);
+  });
+
+  it('shows a note’s text box’s background and its text’s size', () => {
+    const note = make('n', 'note', 'Hi');
+    const comment = make('m', 'comment', 'Hi');
+    expect(toolbarButtons([note], null).fill).toEqual({
+      on: { value: true, mixed: false },
+      color: { value: note.style.text.background.color, mixed: false },
+    });
+    expect(toolbarButtons([comment], null).size).toBe(16);
+    expect(toolbarButtons([make('l', 'price-label')], null).text).toEqual({
+      value: '#FFFFFF',
+      mixed: false,
+    });
+  });
+
   it('for drawings of different tools: no Templates, the style of those that have one', () => {
     const ellipse = make('e', 'ellipse');
     const line = make('l', 'trend-line');
@@ -187,5 +237,6 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(hasToolbarLineStyle('highlighter')).toBe(false);
     expect(hasToolbarLineStyle('arrow-mark-up')).toBe(false);
     expect(hasToolbarLineStyle('text')).toBe(false);
+    expect(hasToolbarLineStyle('callout')).toBe(false);
   });
 });

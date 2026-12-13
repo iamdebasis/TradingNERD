@@ -38,8 +38,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     in every drawing's text) and an anchored drawing's place on its pane.
  * 24: typing on lines: a vertical line's Text orientation (`orientation` in every drawing's
  *     text), its text level or along the line.
+ * 25: the notes (D5b): the Note, Price note, Pin, Callout, Comment, Price label and Flag mark,
+ *     and a Price note's label (`label` in every drawing's style).
  */
-export const PROTOCOL_VERSION = 24;
+export const PROTOCOL_VERSION = 25;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

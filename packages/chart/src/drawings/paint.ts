@@ -87,7 +87,7 @@ export function strokeSegments(
 }
 
 /** A coordinate on whole device pixels for a line this wide: an odd width centred on one. */
-function snapToDevice(value: number, scale: number, width: number): number {
+export function snapToDevice(value: number, scale: number, width: number): number {
   const device = Math.round(width * scale);
   const half = device % 2 === 1 ? 0.5 : 0;
   return (Math.round(value * scale - half) + half) / scale;

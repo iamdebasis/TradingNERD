@@ -1,9 +1,17 @@
-import { type Drawing, type DrawingTool, GEOMETRIC_TOOLS, newDrawing } from '@tradingnerd/core';
+import {
+  type Drawing,
+  type DrawingTool,
+  GEOMETRIC_TOOLS,
+  newDrawing,
+  TOOL_POINTS,
+} from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import {
   anchoredAs,
   displaceDrawings,
+  fillOf,
   hasLine,
+  hasText,
   hasWidth,
   severalStyle,
   sizedText,
@@ -138,5 +146,53 @@ describe('a Text’s floating toolbar and menu (D5a)', () => {
     expect(anchoredAs(line, true, chart)).toBe(line);
     expect(anchoredAs(text, true, null)).toBe(text);
     expect(anchoredAs(text, true, { drawingAnchored: () => null })).toBe(text);
+  });
+});
+
+describe('the notes on the floating toolbar and in Selected Drawings (D5b)', () => {
+  const note = (id: string, tool: DrawingTool) =>
+    newDrawing(
+      id,
+      tool,
+      Array.from({ length: TOOL_POINTS[tool] }, (_, i) => ({ time: 600 + i * 60, price: 10 + i })),
+    );
+
+  it('gives the notes whose toolbar has Line color their line, with no thickness', () => {
+    for (const tool of ['note', 'price-note', 'pin', 'callout', 'flag-mark'] as const) {
+      expect(hasLine(tool), tool).toBe(true);
+      expect(hasWidth(tool), tool).toBe(false);
+    }
+    for (const tool of ['comment', 'price-label', 'text'] as const) {
+      expect(hasLine(tool), tool).toBe(false);
+    }
+  });
+
+  it('colors a note’s text box, which only a Note’s turns off', () => {
+    const [a, b, c] = [note('n', 'note'), note('c', 'callout'), note('p', 'pin')];
+    const channel = make('d', 'parallel-channel', '#F23645');
+    const set = withFill([a, b, c, channel], { color: '#FF980080' });
+    expect(set[0]?.style.text.background).toEqual({ on: true, color: '#FF980080' });
+    expect(set[0]?.style.fill).toEqual(a.style.fill);
+    expect(set[1]?.style.text.background).toEqual({ on: true, color: '#FF980080' });
+    // A Pin's box has no Background on its toolbar (TradingView's image of 2026).
+    expect(set[2]).toBe(c);
+    expect(set[3]?.style.fill.color).toBe('#FF980080');
+    const off = withFill([a, b], { on: false });
+    expect(off[0]?.style.text.background.on).toBe(false);
+    // A Callout's is always shown: its dialog has a swatch alone (its image of 2025).
+    expect(off[1]?.style.text.background).toEqual(b.style.text.background);
+    expect(fillOf(b)).toBe(b.style.text.background);
+    expect(severalStyle([b, a]).fill?.color).toEqual({
+      value: b.style.text.background.color,
+      mixed: true,
+    });
+  });
+
+  it('gives a Price label’s price the Text color and the size', () => {
+    const label = note('l', 'price-label');
+    expect(hasText('price-label')).toBe(true);
+    expect(hasText('flag-mark')).toBe(false);
+    expect(withTextColor([label], '#FF9800')[0]?.style.text.color).toBe('#FF9800');
+    expect(sizedText(label, 20).style.text.size).toBe(20);
   });
 });

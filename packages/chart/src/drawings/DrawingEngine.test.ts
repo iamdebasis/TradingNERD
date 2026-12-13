@@ -2207,3 +2207,331 @@ describe('typing on lines', () => {
     }
   });
 });
+
+describe('the notes (D5b)', () => {
+  let typed: [string, Drawing | null][];
+  /** Each new drawing's style as the app gives it: its tool's last (D3b), its text left out. */
+  let styles: Partial<Record<DrawingTool, DrawingStyle>>;
+
+  /** The fake chart, its prices written with two decimals as a price scale writes them. */
+  class PriceHost extends FakeHost {
+    formatPrice(pane: number, price: number) {
+      return pane === 0 ? price.toFixed(2) : `${price}`;
+    }
+  }
+
+  beforeEach(() => {
+    typed = [];
+    styles = {};
+    host = new PriceHost();
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onToolDone: () => toolDone++,
+      onType: (id, added) => typed.push([id, added]),
+      newId: () => `n${++ids}`,
+      styleOf: (tool) => styles[tool],
+    });
+  });
+
+  /** A drawing's shape on the price pane, as the engine has it now. */
+  function shapeOn(id: string) {
+    const shape = engine.shapes(0).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on the price pane`);
+    return shape;
+  }
+
+  /** A drawing with its text's look changed. */
+  const withText = (drawing: Drawing, text: Partial<DrawingText>): Drawing => ({
+    ...drawing,
+    style: { ...drawing.style, text: { ...drawing.style.text, ...text } },
+  });
+
+  it('places a Note with two clicks and types in it at once, saving nothing until it has text', () => {
+    engine.setSettings({ tool: 'note' });
+    click(105, 300);
+    click(205, 250);
+    expect(edits).toHaveLength(0);
+    expect(typed.map(([id, added]) => [id, added?.tool, added?.points])).toEqual([
+      [
+        'n1',
+        'note',
+        [
+          { time: at(10), price: 200 },
+          { time: at(20), price: 250 },
+        ],
+      ],
+    ]);
+    expect(engine.typingId()).toBe('n1');
+    expect(engine.selection()).toEqual(['n1']);
+    expect(toolDone).toBe(1);
+    // Its line from its first point to its second, a dot at the first; "Add text" (67.2 px at
+    // 14 px here) in a box right of the second, as its line runs right, padded 8 and 6, its
+    // width a whole number of px (83).
+    const shape = shapeOn('n1');
+    expect(shape.note?.leader).toMatchObject({ from: { x: 105, y: 300 }, to: { x: 205, y: 250 } });
+    expect(shape.field?.lines).toEqual(['Add text']);
+    expect(shape.field?.placeholder).toBe(true);
+    expect(shape.field?.box?.left).toBe(205);
+    expect(shape.field?.box?.top).toBe(237);
+    expect(shape.field?.box?.right).toBe(288);
+    expect(shape.field?.box?.bottom).toBe(263);
+    expect(shape.field).toMatchObject({ left: 213, top: 243 });
+    expect(shape.handles.map((handle) => [handle.x, handle.y, handle.point])).toEqual([
+      [105, 300, 0],
+      [205, 250, 1],
+    ]);
+    expect(engine.textField('n1')?.field.box?.left).toBe(205);
+  });
+
+  it('places a Callout with two clicks, its box centred on the second, and types in it at once', () => {
+    engine.setSettings({ tool: 'callout' });
+    click(105, 300);
+    click(305, 200);
+    expect(edits).toHaveLength(0);
+    expect(typed.map(([id, added]) => [id, added?.tool])).toEqual([['n1', 'callout']]);
+    expect(engine.typingId()).toBe('n1');
+    // "Add text", 67.2 px, padded 10 all round, its width whole: 87 × 34 on (305, 200).
+    const box = shapeOn('n1').field?.box;
+    expect(box?.left).toBe(261.5);
+    expect(box?.right).toBe(348.5);
+    expect(box?.top).toBe(183);
+    expect(box?.bottom).toBe(217);
+    // A handle at its first point only.
+    expect(shapeOn('n1').handles.map((handle) => handle.point)).toEqual([0]);
+  });
+
+  it('keeps a Note whose two clicks fall in one place', () => {
+    engine.setSettings({ tool: 'note' });
+    click(105, 300);
+    click(105, 300);
+    expect(typed.map(([id, added]) => [id, added?.points])).toEqual([
+      [
+        'n1',
+        [
+          { time: at(10), price: 200 },
+          { time: at(10), price: 200 },
+        ],
+      ],
+    ]);
+    // A Price note isn't typed in: it's saved at once (after the Note the app hasn't taken yet).
+    engine.setSettings({ tool: 'price-note' });
+    click(105, 300);
+    click(105, 300);
+    expect(lastEdit().at(-1)?.tool).toBe('price-note');
+  });
+
+  it('places a Comment with one click, saved at once with "Text", its last style kept', () => {
+    styles.comment = { ...defaultDrawingStyle('comment'), color: '#FF0000' };
+    engine.setSettings({ tool: 'comment' });
+    click(105, 300);
+    expect(typed).toEqual([]);
+    expect(engine.typingId()).toBeNull();
+    const [comment] = lastEdit();
+    expect(comment?.style.text.value).toBe('Text');
+    expect(comment?.style.color).toBe('#FF0000');
+    expect(engine.selection()).toEqual(['n1']);
+    // "Text", 38.4 px at 16 px, padded 12 across and 12 down: 62 × 40, its bottom left at the
+    // point.
+    expect(shapeOn('n1').field?.box).toEqual({ left: 105, top: 260, right: 167, bottom: 300 });
+    expect(shapeOn('n1').field).toMatchObject({ left: 117, top: 272, lines: ['Text'] });
+    // Selected alone, a click on its text types in it.
+    engine.setSettings({ tool: null });
+    click(130, 280);
+    expect(typed).toEqual([['n1', null]]);
+    expect(engine.typingId()).toBe('n1');
+  });
+
+  it('types in a Note with a click on its box once it’s selected alone, and moves it with a drag', () => {
+    const note = withText(
+      given('n', 'note', [
+        [10, 200],
+        [20, 250],
+      ]),
+      { value: 'Hi' },
+    );
+    engine.setDrawings([note]);
+    // "Hi", 16.8 px: a box 32.8 × 26 right of the second point.
+    click(230, 255);
+    expect(engine.selection()).toEqual(['n']);
+    expect(typed).toEqual([]);
+    click(230, 255);
+    expect(typed).toEqual([['n', null]]);
+    engine.stopTyping();
+    drag([230, 255], [330, 205]);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(20), price: 250 },
+      { time: at(30), price: 300 },
+    ]);
+  });
+
+  it('shows a Note’s spaces as typed while it’s typed in, "Add text" once it isn’t', () => {
+    const note = withText(
+      given('n', 'note', [
+        [10, 200],
+        [20, 250],
+      ]),
+      { value: '  ' },
+    );
+    engine.setDrawings([note]);
+    expect(shapeOn('n').field).toMatchObject({ lines: ['Add text'], placeholder: true });
+    engine.select(['n']);
+    // "Add text", 67.2 px: its box from 205 to 288 across, 237 to 263 down.
+    click(250, 250);
+    expect(engine.typingId()).toBe('n');
+    expect(shapeOn('n').field).toMatchObject({ lines: ['  '], placeholder: false });
+    engine.stopTyping();
+    expect(shapeOn('n').field).toMatchObject({ lines: ['Add text'], placeholder: true });
+  });
+
+  it('takes a press on a Note’s line, its dot and its box, and a box over its line selects it', () => {
+    const note = withText(
+      given('n', 'note', [
+        [10, 200],
+        [20, 250],
+      ]),
+      { value: 'Hi' },
+    );
+    engine.setDrawings([note]);
+    expect(engine.hitTest(0, 155, 275)).toEqual({ id: 'n', handle: null });
+    expect(engine.hitTest(0, 103, 302)).toEqual({ id: 'n', handle: null });
+    expect(engine.hitTest(0, 236, 240)).toEqual({ id: 'n', handle: null });
+    expect(engine.hitTest(0, 155, 260)).toBeNull();
+    expect(engine.hitTest(0, 400, 400)).toBeNull();
+    // Ctrl/⌘ + drag from beside its line, a box across it.
+    drag([150, 260], [160, 290], { mod: true });
+    expect(engine.selection()).toEqual(['n']);
+  });
+
+  it('gives Shift no 45° rule for a note’s second point', () => {
+    engine.setSettings({ tool: 'note' });
+    click(105, 300);
+    engine.pointerMove(input(205, 240, { shift: true }), false);
+    expect(engine.debug().placing?.points[1]).toEqual({ time: at(20), price: 260 });
+  });
+
+  it('writes a Price note’s and a Price label’s price as the pane’s scale does', () => {
+    engine.setSettings({ tool: 'price-note' });
+    click(105, 300);
+    click(205, 250);
+    // Saved at once: no typing on the chart.
+    expect(typed).toEqual([]);
+    const note = shapeOn('n1').note;
+    expect(note?.price?.lines).toEqual(['200.00']);
+    // 43.2 px at 12 px, padded 8: 60 × 24 right of its second point, the price centred.
+    expect(note?.price).toMatchObject({ top: 244 });
+    expect(note?.price?.left).toBeCloseTo(213.4, 9);
+    expect(note?.leader?.dot.ring).toBe(1);
+    engine.setSettings({ tool: 'price-label' });
+    click(105, 300);
+    const label = shapeOn('n2').note;
+    expect(label?.price?.lines).toEqual(['200.00']);
+    // Bold 14: its label's path 9 right of the point and 15 over it, padded 10 and 5.
+    expect(label?.price).toMatchObject({ left: 124, top: 266 });
+    expect(label?.dot?.at).toEqual({ x: 105, y: 300 });
+    // Its dot takes a press (selected, its handle there does).
+    expect(engine.hitTest(0, 106, 301)).toEqual({ id: 'n2', handle: 0 });
+    engine.setSettings({ tool: null });
+    engine.select([]);
+    expect(engine.hitTest(0, 106, 301)).toEqual({ id: 'n2', handle: null });
+  });
+
+  it('writes the price as JavaScript does for a chart that gives no format', () => {
+    host = new FakeHost();
+    engine = new DrawingEngine(host, {});
+    engine.setDrawings([given('p', 'price-label', [[10, 200.5]])]);
+    expect(shapeOn('p').note?.price?.lines).toEqual(['200.5']);
+  });
+
+  it('shows a Pin’s text box while it’s selected or hovered, which then takes a press', () => {
+    engine.setSettings({ tool: 'pin' });
+    click(105, 300);
+    expect(typed).toEqual([]);
+    expect(lastEdit().map((drawing) => drawing.tool)).toEqual(['pin']);
+    engine.setSettings({ tool: null });
+    // Selected: its box 236 wide, 38 tall, 43 over the point, kept 10 px from the pane's side.
+    const tip = engine.pinTip(shapeOn('n1'));
+    expect(tip?.field.lines).toEqual(['Add text']);
+    expect(engine.hitTest(0, 200, 240)).toEqual({ id: 'n1', handle: null });
+    engine.select([]);
+    engine.pointerMove(input(600, 50), false);
+    expect(engine.pinTip(shapeOn('n1'))).toBeNull();
+    expect(engine.hitTest(0, 200, 240)).toBeNull();
+    // Hovered on its marker, then on its box: it stays hovered.
+    engine.pointerMove(input(105, 285), false);
+    expect(engine.pinTip(shapeOn('n1'))).not.toBeNull();
+    engine.pointerMove(input(200, 240), false);
+    expect(engine.isHovered('n1')).toBe(true);
+    // Its text isn't typed on the chart: a click on it, selected, doesn't type.
+    click(105, 285);
+    click(105, 285);
+    expect(typed).toEqual([]);
+  });
+
+  it('moves an anchored Pin on its pane by its handle, marking nothing on the axes', () => {
+    const pin = given('p', 'pin', [[10, 200]], { anchored: { x: 0.5, y: 0.5 } });
+    engine.setDrawings([pin]);
+    expect(shapeOn('p').handles.map((handle) => [handle.x, handle.y])).toEqual([[400, 250]]);
+    expect(shapeOn('p').axis).toEqual([]);
+    engine.select(['p']);
+    drag([400, 250], [440, 270]);
+    const [moved] = lastEdit();
+    expect(moved?.anchored?.x).toBeCloseTo(0.55, 12);
+    expect(moved?.anchored?.y).toBeCloseTo(0.54, 12);
+    expect(moved?.points).toEqual(pin.points);
+  });
+
+  describe('a Callout’s box and pointer', () => {
+    const callout = withText(
+      given('c', 'callout', [
+        [10, 200],
+        [30, 300],
+      ]),
+      { value: 'Hi' },
+    );
+
+    it('moves its box alone when dragged by it, its pointer staying on its first point', () => {
+      engine.setDrawings([callout]);
+      drag([305, 200], [405, 150]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(10), price: 200 },
+        { time: at(40), price: 350 },
+      ]);
+    });
+
+    it('moves its pointer by its handle, and moves whole with others selected', () => {
+      const line = given('l', 'trend-line', [
+        [50, 100],
+        [60, 120],
+      ]);
+      engine.setDrawings([callout, line]);
+      engine.select(['c']);
+      drag([105, 300], [155, 350]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(15), price: 150 },
+        { time: at(30), price: 300 },
+      ]);
+      engine.setDrawings([callout, line]);
+      engine.select(['c', 'l']);
+      drag([305, 200], [405, 150]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(20), price: 250 },
+        { time: at(40), price: 350 },
+      ]);
+    });
+
+    it('sets its wrap width by its handle, twice as far as the pointer goes, within bounds', () => {
+      const wrapped = withText(callout, { value: 'Hi', wrap: true, wrapWidth: 100 });
+      engine.setDrawings([wrapped]);
+      engine.select(['c']);
+      // 100 + 20 wide on (305, 200): its right edge at 365.
+      expect(shapeOn('c').handles).toContainEqual({ x: 365, y: 200, point: 2, square: true });
+      drag([365, 200], [385, 200]);
+      expect(lastEdit()[0]?.style.text.wrapWidth).toBe(140);
+      engine.setDrawings([wrapped]);
+      engine.select(['c']);
+      drag([365, 200], [200, 200]);
+      expect(lastEdit()[0]?.style.text.wrapWidth).toBe(20);
+    });
+  });
+});

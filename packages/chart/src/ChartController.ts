@@ -451,8 +451,7 @@ export class ChartController {
       background: theme.background,
       fontFamily: theme.fontFamily,
       fontSize: theme.fontSize,
-      formatPrice: (pane, price) =>
-        pane === 0 ? this.format(price) : (this.indicators.paneFormat(pane, price) ?? `${price}`),
+      formatPrice: (pane, price) => this.drawingPrice(pane, price),
       formatTime: (time) => this.timeLabel(time),
       tickSize: (pane) => (pane === 0 ? (this.instrument?.tickSize ?? 0.01) : 0.01),
       tickYs: (pane) => (pane === 0 ? this.tickYs() : this.indicators.paneTickYs(pane)),
@@ -1080,6 +1079,17 @@ export class ChartController {
         pivot: Pt;
         gap: Pt[] | null;
       } | null;
+      /**
+       * A note's parts as painted now (D5b): its line's ends, its bodies' frames (none for a
+       * Pin's marker), the price it writes, and a Pin's text box with its lines while it shows;
+       * null for any other drawing.
+       */
+      note: {
+        leader: { from: Pt; to: Pt } | null;
+        frames: ({ left: number; top: number; right: number; bottom: number } | null)[];
+        price: string | null;
+        tip: { left: number; top: number; right: number; bottom: number; lines: string[] } | null;
+      } | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1088,6 +1098,13 @@ export class ChartController {
         const top = tops[pane] ?? 0;
         const move = (point: Pt) => ({ x: point.x, y: point.y + top });
         const field = shape.field ?? this.drawings.addTextShown(shape);
+        const frame = (rect: { left: number; top: number; right: number; bottom: number }) => ({
+          ...rect,
+          top: rect.top + top,
+          bottom: rect.bottom + top,
+        });
+        const { note } = shape;
+        const tip = this.drawings.pinTip(shape);
         return {
           id: shape.drawing.id,
           pane,
@@ -1128,6 +1145,12 @@ export class ChartController {
                 gap: field.gap ? field.gap.map(move) : null,
               }
             : null,
+          note: note && {
+            leader: note.leader && { from: move(note.leader.from), to: move(note.leader.to) },
+            frames: note.bodies.map((body) => body.frame && frame(body.frame)),
+            price: note.price?.lines.join('\n') ?? null,
+            tip: tip?.body.frame ? { ...frame(tip.body.frame), lines: tip.field.lines } : null,
+          },
         };
       }),
     );
@@ -1259,7 +1282,18 @@ export class ChartController {
       },
       fontFamily: this.theme.fontFamily,
       measureText: (text, font) => this.measureText(text, font),
+      formatPrice: (pane, price) => this.drawingPrice(pane, price),
     };
+  }
+
+  /**
+   * A price on a pane as its scale writes it: the drawings' price labels on the axis, a Price
+   * note's and a Price label's text (D5b).
+   */
+  private drawingPrice(pane: number, price: number): string {
+    return pane === 0
+      ? this.format(price)
+      : (this.indicators.paneFormat(pane, price) ?? `${price}`);
   }
 
   /** A line of text's width in a CSS font, as the drawings' canvas measures it (D5a). */

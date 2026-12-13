@@ -1,0 +1,110 @@
+import type { Pt } from './geometry';
+import {
+  isArc,
+  NOTE_SHADOW,
+  type NoteBody,
+  type NoteDot,
+  type Outline,
+  type OutlineStep,
+} from './notes';
+import { snapToDevice, withAlpha } from './paint';
+
+/**
+ * Painting TradingView's notes (docs/SPEC.md §6.24, D5b): their outlines traced as canvas paths,
+ * a solid part's shadow, fill, holes and border, a dot ringed in the chart's background, and the
+ * shift that puts a note's box on whole device pixels. `DrawingLayer` paints each note with these,
+ * from what notes.ts lays out.
+ */
+
+/** Where an outline's step starts: a point, or an arc's start. */
+function startOf(step: OutlineStep): Pt {
+  if (!isArc(step)) return step;
+  return { x: step.cx + step.r * Math.cos(step.from), y: step.cy + step.r * Math.sin(step.from) };
+}
+
+/**
+ * An outline traced into the context's path, a closed piece of its own: its straight pieces and
+ * its arcs, each arc joined to the pen's place by a straight piece, as a canvas draws one.
+ */
+export function traceOutline(ctx: CanvasRenderingContext2D, outline: Outline): void {
+  const [first] = outline;
+  if (!first) return;
+  const start = startOf(first);
+  ctx.moveTo(start.x, start.y);
+  for (const step of outline) {
+    if (isArc(step)) ctx.arc(step.cx, step.cy, step.r, step.from, step.to, step.back);
+    else ctx.lineTo(step.x, step.y);
+  }
+  ctx.closePath();
+}
+
+/**
+ * A note's solid part: a soft shadow under it (a canvas doesn't scale a shadow with its transform,
+ * so it's scaled here), its fill with its holes left out, then its border on its outline, half
+ * inside it and half out.
+ */
+export function drawNoteBody(ctx: CanvasRenderingContext2D, body: NoteBody): void {
+  const { outline, holes, fill, border, shadow } = body;
+  if (fill === null && border === null) return;
+  ctx.save();
+  if (shadow) {
+    const { a: scale } = ctx.getTransform();
+    ctx.shadowColor = NOTE_SHADOW.color;
+    ctx.shadowBlur = NOTE_SHADOW.blur * scale;
+    ctx.shadowOffsetY = NOTE_SHADOW.y * scale;
+  }
+  if (fill !== null) {
+    ctx.beginPath();
+    traceOutline(ctx, outline);
+    for (const hole of holes) traceOutline(ctx, hole);
+    ctx.fillStyle = withAlpha(fill, 1);
+    ctx.fill('evenodd');
+    // Its border casts no shadow of its own over the fill's.
+    ctx.shadowColor = 'transparent';
+  }
+  if (border !== null) {
+    ctx.beginPath();
+    traceOutline(ctx, outline);
+    ctx.strokeStyle = withAlpha(border.color, 1);
+    ctx.lineWidth = border.width;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * A dot at a point in its color, ringed in the chart's background when it has a ring, which cuts
+ * the line or tail it's on (a Price note's, a Price label's).
+ */
+export function drawNoteDot(ctx: CanvasRenderingContext2D, dot: NoteDot, background: string): void {
+  const { at, radius, ring } = dot;
+  ctx.save();
+  if (ring > 0) {
+    ctx.fillStyle = background;
+    ctx.beginPath();
+    ctx.arc(at.x, at.y, radius + ring, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.fillStyle = withAlpha(dot.color, 1);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, radius, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * How far a note's solid parts and text move so the box of the first that has one lies on whole
+ * device pixels (its border, an odd number of them wide, centred on one), as sharp as the chart's
+ * lines: at most half a device pixel each way, none without a box (ours).
+ */
+export function noteShift(ctx: CanvasRenderingContext2D, bodies: readonly NoteBody[]): Pt {
+  const body = bodies.find((item) => item.frame !== null);
+  const frame = body?.frame;
+  if (!body || !frame) return { x: 0, y: 0 };
+  const { a: sx, d: sy } = ctx.getTransform();
+  const width = body.border?.width ?? 0;
+  return {
+    x: snapToDevice(frame.left, sx, width) - frame.left,
+    y: snapToDevice(frame.top, sy, width) - frame.top,
+  };
+}

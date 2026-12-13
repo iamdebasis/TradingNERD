@@ -108,7 +108,7 @@ export function wrapLines(
 }
 
 /** The widest of some lines, CSS px. */
-function widest(lines: readonly string[], font: string, measure: Measure): number {
+export function widest(lines: readonly string[], font: string, measure: Measure): number {
   let width = 0;
   for (const line of lines) width = Math.max(width, measure(line, font));
   return width;

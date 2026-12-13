@@ -9,6 +9,7 @@ import {
   type DrawingPoint,
   type DrawingStyle,
   type DrawingText,
+  type DrawingTool,
   defaultDrawingStyle,
   displayName,
   drawingName,
@@ -17,6 +18,7 @@ import {
   type HAlign,
   isGeometricTool,
   isLineTool,
+  isNoteTool,
   isPitchforkTool,
   type LineEnd,
   MAX_DEVIATION,
@@ -97,6 +99,25 @@ const EXTEND_NAMES: Record<(typeof EXTENDS)[number], string> = {
 };
 /** The pitchforks' Style drop-down, switching one into another (Help Center, each pitchfork). */
 const PITCHFORK_NAMES = PITCHFORK_KIND_NAMES;
+
+/**
+ * The Text tabs with "Text" before the text's look: a Note's and a Comment's (TradingView's
+ * images of them, 2025 and 2024; D5b).
+ */
+const TEXT_NAMED: ReadonlySet<DrawingTool> = new Set<DrawingTool>(['note', 'comment']);
+/**
+ * The Text tabs whose text area is the tall one, the dialog's main field: a Text's (172 px in
+ * TradingView's image of it, 2025, measured at 2.5 device px a CSS px; D5a), a Note's and a
+ * Callout's (170 px in theirs, 2025, at 2.5 and 1.25), a Pin's (its dialog isn't seen: as the
+ * Text's, provisional §11); 8 rows of 20 px here, 174 px. The others' are 4 rows, 94 px (a
+ * Comment's 99 px in its image of 2024, at 1.25).
+ */
+const TALL_TEXT: ReadonlySet<DrawingTool> = new Set<DrawingTool>([
+  'text',
+  'note',
+  'pin',
+  'callout',
+]);
 
 const UNIT_NAMES: Record<VisibilityUnit, string> = {
   ticks: 'Ticks',
@@ -244,10 +265,14 @@ export function DrawingSettingsDialog({
             <TextTab
               text={drawing.style.text}
               names={verticalNamesOf(drawing)}
-              box={options.textBox}
+              label={TEXT_NAMED.has(drawing.tool) ? 'Text' : undefined}
+              emphasis={drawing.tool !== 'comment'}
+              rows={TALL_TEXT.has(drawing.tool) ? 8 : 4}
               orientation={drawing.tool === 'vertical-line'}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
-            />
+            >
+              <TextBoxRows drawing={drawing} onStyle={setStyle} />
+            </TextTab>
           )}
           {tab === 'coordinates' && <CoordinatesTab drawing={drawing} chart={chart} onSet={set} />}
           {tab === 'visibility' && (
@@ -756,6 +781,7 @@ function StyleTab({
 }) {
   const { style } = drawing;
   const options = TOOL_OPTIONS[drawing.tool];
+  if (isNoteTool(drawing.tool)) return <NoteStyle drawing={drawing} onStyle={onStyle} />;
   if (options.regression) return <RegressionStyle style={style} onStyle={onStyle} />;
   if (isPitchforkTool(drawing.tool)) {
     return <PitchforkStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
@@ -1360,100 +1386,53 @@ function verticalNamesOf(
  * and an Arrow mark's, September 2025; D4c): the text's color, size, Bold and Italic on one row,
  * the text under them, then one "Text alignment" row, vertical then horizontal, where the
  * drawing has one. A Text's has its box's rows instead: Background and Border, each on or off
- * with its color, and Text wrap (TradingView's image of its dialog, 2025; D5a). A vertical line's
- * has a "Text orientation" row under its alignment's, one drop-down as wide as the alignment's
- * first, under it (TradingView's image of 19 September 2025; typing on lines).
+ * with its color, and Text wrap (TradingView's image of its dialog, 2025; D5a); a Pin's, a
+ * Callout's and a Comment's their own (`TextBoxRows`; D5b). A Note's and a Comment's look has
+ * "Text" before it, a Comment's no Bold or Italic (their images, 2025 and 2024; D5b). A vertical
+ * line's has a "Text orientation" row under its alignment's, one drop-down as wide as the
+ * alignment's first, under it (TradingView's image of 19 September 2025; typing on lines).
  */
 function TextTab({
   text,
   names,
-  box,
+  label,
+  emphasis = true,
+  rows = 4,
   orientation = false,
   onText,
+  children,
 }: {
   text: DrawingText;
   /** The vertical alignments' names and order, or none to choose. */
   names: { names: Record<VAlign, string>; order: readonly VAlign[] } | null;
-  /** The rows of the box round the text (a Text's). */
-  box: boolean;
+  /** A name before the text's look ("Text": a Note's, a Comment's). */
+  label?: string | undefined;
+  /** Bold and Italic (not a Comment's). */
+  emphasis?: boolean;
+  /** The text area's rows: 8 where it's the dialog's main field (`TALL_TEXT`), else 4. */
+  rows?: number;
   /** The Text orientation row (a vertical line's). */
   orientation?: boolean;
   onText(change: Partial<DrawingText>): void;
+  /** The rows of the box round the text, under the text (`TextBoxRows`). */
+  children?: ReactNode;
 }) {
   return (
     <>
       <div className={styles.textStyleRow}>
-        <ColorField label="Text color" color={text.color} onChange={(color) => onText({ color })} />
-        <div className={styles.textSize}>
-          <Dropdown
-            label="Font size"
-            value={String(text.size)}
-            options={textSizeChoices(text.size).map((size) => ({
-              value: String(size),
-              label: String(size),
-            }))}
-            onChange={(value) => onText({ size: Number(value) })}
-          />
-        </div>
-        <button
-          type="button"
-          className={styles.toggle}
-          aria-label="Bold"
-          aria-pressed={text.bold}
-          title="Bold"
-          onClick={() => onText({ bold: !text.bold })}
-        >
-          <strong>B</strong>
-        </button>
-        <button
-          type="button"
-          className={styles.toggle}
-          aria-label="Italic"
-          aria-pressed={text.italic}
-          title="Italic"
-          onClick={() => onText({ italic: !text.italic })}
-        >
-          <em>I</em>
-        </button>
+        {label && <span className={styles.textStyleName}>{label}</span>}
+        <TextLook look={text} emphasis={emphasis} onLook={onText} />
       </div>
       <textarea
         className={frame.textArea}
         aria-label="Text"
         placeholder="Add text"
-        // A Text's is taller, its text the dialog's main field: 172 px in TradingView's image of
-        // it (2025, measured at 2.5 device px a CSS px); 8 rows of 20 px here, 174 px (D5a).
-        rows={box ? 8 : 4}
+        rows={rows}
         maxLength={MAX_DRAWING_TEXT}
         value={text.value}
         onChange={(event) => onText({ value: event.target.value })}
       />
-      {box && (
-        <>
-          <CheckRow
-            label="Background"
-            checked={text.background.on}
-            onChecked={(on) => onText({ background: { ...text.background, on } })}
-          >
-            <ColorField
-              label="Background"
-              color={text.background.color}
-              onChange={(color) => onText({ background: { ...text.background, color } })}
-            />
-          </CheckRow>
-          <CheckRow
-            label="Border"
-            checked={text.border.on}
-            onChecked={(on) => onText({ border: { ...text.border, on } })}
-          >
-            <ColorField
-              label="Border"
-              color={text.border.color}
-              onChange={(color) => onText({ border: { ...text.border, color } })}
-            />
-          </CheckRow>
-          <Check label="Text wrap" checked={text.wrap} onChange={(wrap) => onText({ wrap })} />
-        </>
-      )}
+      {children}
       {names && (
         <div className={frame.row}>
           <span className={frame.label}>Text alignment</span>
@@ -1491,6 +1470,281 @@ function TextTab({
       )}
     </>
   );
+}
+
+/** A text's look: a drawing's text's, a Price note's label's (`DrawingLabel`). */
+interface TextLookValue {
+  color: string;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+}
+
+/**
+ * A text's color, its size, and Bold and Italic where it has them, side by side: a Text tab's
+ * first row, a Price note's "Label text" and a Price label's "Text" on their Style tabs
+ * (TradingView's images of them, 2026 and 2025; D5b). `label` names their controls: "Label text
+ * color", "Label font size", "Label bold", "Label italic" for a Price note's label.
+ */
+function TextLook({
+  look,
+  label = '',
+  emphasis = true,
+  onLook,
+}: {
+  look: TextLookValue;
+  label?: string;
+  emphasis?: boolean;
+  onLook(change: Partial<TextLookValue>): void;
+}) {
+  const named = (name: string) => (label ? `${label} ${name.toLowerCase()}` : name);
+  return (
+    <div className={styles.textLook}>
+      <ColorField
+        label={named('Text color')}
+        color={look.color}
+        onChange={(color) => onLook({ color })}
+      />
+      <div className={styles.textSize}>
+        <Dropdown
+          label={named('Font size')}
+          value={String(look.size)}
+          options={textSizeChoices(look.size).map((size) => ({
+            value: String(size),
+            label: String(size),
+          }))}
+          onChange={(value) => onLook({ size: Number(value) })}
+        />
+      </div>
+      {emphasis && (
+        <>
+          <button
+            type="button"
+            className={styles.toggle}
+            aria-label={named('Bold')}
+            aria-pressed={look.bold}
+            title="Bold"
+            onClick={() => onLook({ bold: !look.bold })}
+          >
+            <strong>B</strong>
+          </button>
+          <button
+            type="button"
+            className={styles.toggle}
+            aria-label={named('Italic')}
+            aria-pressed={look.italic}
+            title="Italic"
+            onClick={() => onLook({ italic: !look.italic })}
+          >
+            <em>I</em>
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A row with its name and a swatch (or a swatch and its line) on the right. */
+function SwatchRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className={frame.row}>
+      <span className={frame.label}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The box round a drawing's text, on its Text tab under the text, as TradingView's dialogs show
+ * it: a Text's Background and Border, each on or off with its color, and Text wrap (its image of
+ * 2025; D5a); a Pin's Background and Border the same, without Text wrap (its Help Center: its
+ * dialog isn't seen, provisional §11); a Callout's Background, its Border's color and thickness
+ * (the drawing's line), and Text wrap; a Comment's Background and Border, colors alone (their
+ * images, 2025 and 2024: no checkboxes, both always shown; D5b). A Note's are on its Style tab.
+ */
+function TextBoxRows({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { style } = drawing;
+  const { text } = style;
+  const setText = (change: Partial<DrawingText>) => onStyle({ text: { ...text, ...change } });
+  const background = (
+    <ColorField
+      label="Background"
+      color={text.background.color}
+      onChange={(color) => setText({ background: { ...text.background, color } })}
+    />
+  );
+  switch (drawing.tool) {
+    case 'text':
+    case 'pin':
+      return (
+        <>
+          <CheckRow
+            label="Background"
+            checked={text.background.on}
+            onChecked={(on) => setText({ background: { ...text.background, on } })}
+          >
+            {background}
+          </CheckRow>
+          <CheckRow
+            label="Border"
+            checked={text.border.on}
+            onChecked={(on) => setText({ border: { ...text.border, on } })}
+          >
+            <ColorField
+              label="Border"
+              color={text.border.color}
+              onChange={(color) => setText({ border: { ...text.border, color } })}
+            />
+          </CheckRow>
+          {drawing.tool === 'text' && (
+            <Check label="Text wrap" checked={text.wrap} onChange={(wrap) => setText({ wrap })} />
+          )}
+        </>
+      );
+    case 'callout':
+      return (
+        <>
+          <SwatchRow label="Background">{background}</SwatchRow>
+          <SwatchRow label="Border">
+            <ColorField
+              label="Border"
+              color={style.color}
+              onChange={(color) => onStyle({ color })}
+              line={{
+                width: style.width,
+                lineStyle: 'solid',
+                onWidth: (width) => onStyle({ width }),
+              }}
+            />
+          </SwatchRow>
+          <Check label="Text wrap" checked={text.wrap} onChange={(wrap) => setText({ wrap })} />
+        </>
+      );
+    case 'comment':
+      return (
+        <>
+          <SwatchRow label="Background">{background}</SwatchRow>
+          <SwatchRow label="Border">
+            <ColorField
+              label="Border"
+              color={style.color}
+              onChange={(color) => onStyle({ color })}
+            />
+          </SwatchRow>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+/**
+ * A note's Style tab, as TradingView's dialogs show it (D5b): a Note's Label background and Label
+ * border, each on or off with its color, then its Line color (its image of 2025); a Price note's
+ * Label text (its color, size, Bold, Italic), Label background, Label border and Line color, with
+ * no checkboxes (its image of 2026); a Price label's Text (its color and size), Background and
+ * Border (its image of 2025); a Flag mark's "Flag" (its image of January 2025); a Pin's marker,
+ * "Marker" (the Charting Library's markerColor: its dialog isn't seen, provisional §11). A
+ * Callout and a Comment have no Style tab.
+ */
+function NoteStyle({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { style } = drawing;
+  const { text, label } = style;
+  const setText = (change: Partial<DrawingText>) => onStyle({ text: { ...text, ...change } });
+  const color = (name: string) => (
+    <SwatchRow label={name}>
+      <ColorField label={name} color={style.color} onChange={(next) => onStyle({ color: next })} />
+    </SwatchRow>
+  );
+  switch (drawing.tool) {
+    case 'note':
+      return (
+        <>
+          <CheckRow
+            label="Label background"
+            checked={text.background.on}
+            onChecked={(on) => setText({ background: { ...text.background, on } })}
+          >
+            <ColorField
+              label="Label background"
+              color={text.background.color}
+              onChange={(next) => setText({ background: { ...text.background, color: next } })}
+            />
+          </CheckRow>
+          <CheckRow
+            label="Label border"
+            checked={text.border.on}
+            onChecked={(on) => setText({ border: { ...text.border, on } })}
+          >
+            <ColorField
+              label="Label border"
+              color={text.border.color}
+              onChange={(next) => setText({ border: { ...text.border, color: next } })}
+            />
+          </CheckRow>
+          {color('Line color')}
+        </>
+      );
+    case 'price-note':
+      return (
+        <>
+          <SwatchRow label="Label text">
+            <TextLook
+              look={label}
+              label="Label"
+              onLook={(change) => onStyle({ label: { ...label, ...change } })}
+            />
+          </SwatchRow>
+          <SwatchRow label="Label background">
+            <ColorField
+              label="Label background"
+              color={label.background}
+              onChange={(background) => onStyle({ label: { ...label, background } })}
+            />
+          </SwatchRow>
+          <SwatchRow label="Label border">
+            <ColorField
+              label="Label border"
+              color={label.border}
+              onChange={(border) => onStyle({ label: { ...label, border } })}
+            />
+          </SwatchRow>
+          {color('Line color')}
+        </>
+      );
+    case 'price-label':
+      return (
+        <>
+          <SwatchRow label="Text">
+            <TextLook look={text} emphasis={false} onLook={setText} />
+          </SwatchRow>
+          <SwatchRow label="Background">
+            <ColorField
+              label="Background"
+              color={text.background.color}
+              onChange={(next) => setText({ background: { ...text.background, color: next } })}
+            />
+          </SwatchRow>
+          {color('Border')}
+        </>
+      );
+    case 'pin':
+      return color('Marker');
+    default:
+      return color('Flag');
+  }
 }
 
 /**

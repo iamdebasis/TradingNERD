@@ -1,6 +1,7 @@
 import {
   type Drawing,
   type DrawingsRemoved,
+  type DrawingTool,
   defaultDrawingStyle,
   type LayoutDrawings,
   layoutDrawingOf,
@@ -8,6 +9,7 @@ import {
   newDrawing,
   recolorDrawing,
   type SymbolDrawings,
+  TOOL_POINTS,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { indicatorStore } from '../indicators/indicatorStore';
@@ -1313,5 +1315,62 @@ describe('typing on the chart (D5a)', () => {
     store.setTool('text');
     expect(new DrawingStore(new FakeGateway()).get().prefs.annotationTool).toBe('text');
     expect(sanitizeToolbar({ annotationTool: 'ray' }).annotationTool).toBe('text');
+  });
+});
+
+describe('the notes typed on the chart (D5b)', () => {
+  const SYMBOL = 'BINANCE:XRPUSDT';
+  const make = (id: string, tool: DrawingTool, value: string | null = null): Drawing => {
+    const points = Array.from({ length: TOOL_POINTS[tool] }, (_, i) => ({
+      time: 1_700_000_000 + i * 3600,
+      price: 1 + i,
+    }));
+    const drawing = newDrawing(id, tool, points);
+    if (value === null) return drawing;
+    return { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, value } } };
+  };
+
+  it('leaves nothing of a new Note, Callout or Comment left with no text, as of a Text', async () => {
+    for (const tool of ['note', 'callout', 'comment'] as const) {
+      const gateway = new FakeGateway();
+      const store = storeOf(gateway);
+      await ready(store);
+      store.beginTyping('n', make('n', tool, ''));
+      store.typed('n', ' ');
+      store.endTyping();
+      expect(store.get().drawings, tool).toEqual([]);
+      expect(store.get().canUndo, tool).toBe(false);
+      await store.whenSaved();
+      expect(gateway.saves, tool).toEqual([]);
+    }
+  });
+
+  it('keeps a new Comment with its “Text”, and a Note typed in', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.beginTyping('c', make('c', 'comment'));
+    store.endTyping();
+    store.beginTyping('n', make('n', 'note', ''));
+    store.typed('n', 'Hello there!');
+    store.endTyping();
+    await store.whenSaved();
+    const held = gateway.held.get(SYMBOL);
+    expect(held?.map((drawing) => [drawing.id, drawing.style.text.value])).toEqual([
+      ['c', 'Text'],
+      ['n', 'Hello there!'],
+    ]);
+  });
+
+  it('keeps a Pin, a Price note, a Price label and a Flag mark with no text', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    const tools = ['pin', 'price-note', 'price-label', 'flag-mark'] as const;
+    store.edit(tools.map((tool) => make(tool, tool)));
+    store.setSelection([]);
+    expect(store.get().drawings.map((drawing) => drawing.id)).toEqual([...tools]);
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.map((drawing) => drawing.id)).toEqual([...tools]);
   });
 });

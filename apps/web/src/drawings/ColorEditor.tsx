@@ -13,7 +13,11 @@ export interface LineChoice {
   width: number;
   lineStyle: DrawingLineStyle;
   onWidth(width: number): void;
-  onStyle(style: DrawingLineStyle): void;
+  /**
+   * Its style, where it has one to choose: a Callout's border has a thickness alone (the Charting
+   * Library's Callout properties, linewidth and no line style; D5b, provisional §11).
+   */
+  onStyle?(style: DrawingLineStyle): void;
 }
 
 /**
@@ -107,10 +111,12 @@ export function ColorEditor({
             <span>Thickness</span>
             <LineWidths width={line.width} onWidth={line.onWidth} />
           </div>
-          <div className={styles.editorRow}>
-            <span>Style</span>
-            <LineStyles lineStyle={line.lineStyle} onStyle={line.onStyle} />
-          </div>
+          {line.onStyle && (
+            <div className={styles.editorRow}>
+              <span>Style</span>
+              <LineStyles lineStyle={line.lineStyle} onStyle={line.onStyle} />
+            </div>
+          )}
         </>
       )}
     </fieldset>

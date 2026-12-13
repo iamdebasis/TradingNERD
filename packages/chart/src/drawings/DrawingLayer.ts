@@ -10,6 +10,8 @@ import type {
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
 import type { AxisPoint, DrawingEngine, PlacedShape } from './DrawingEngine';
 import { along, type Pt, type Rect } from './geometry';
+import { drawNoteBody, drawNoteDot, noteShift } from './notePaint';
+import type { NoteBody, NoteParts } from './notes';
 import {
   cutSegment,
   drawArrowHead,
@@ -193,14 +195,18 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
 
   /**
    * The pane's drawings under the bars (`under`) or over them; the upper layer also paints every
-   * handle, over every drawing, and the box Ctrl/⌘ + drag is drawing.
+   * handle, over every drawing, and the box Ctrl/⌘ + drag is drawing. A Note's and a Price note's
+   * line and dot are under the bars, as TradingView's images show them, the rest of them over
+   * (D5b; see `drawNote`).
    */
   private drawPane(target: DrawTarget, under: boolean): void {
     const pane = this.paneIndex();
     if (pane === null) return;
     const { engine } = this.host;
     const all = engine.shapes(pane);
-    const shapes = all.filter((shape) => shape.drawing.below === under);
+    const shapes = all.filter((shape) =>
+      under ? shape.drawing.below || Boolean(shape.note?.leader) : !shape.drawing.below,
+    );
     const box = under ? null : engine.selectionBox(pane);
     const prefix = under ? 'bottom' : 'top';
     const active = engine.activeIds();
@@ -219,7 +225,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       this.still.delete(`${prefix}-over`);
       if (shapes.length === 0 && (under || (all.length === 0 && !box))) return;
       target.useMediaCoordinateSpace(({ context: ctx }) => {
-        for (const shape of shapes) this.drawShape(ctx, shape);
+        for (const shape of shapes) this.drawShape(ctx, shape, under);
         if (!under) this.drawOverlay(ctx, all, box);
       });
       return;
@@ -233,7 +239,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         if (below) ctx.drawImage(below, 0, 0);
         ctx.save();
         ctx.scale(h, v);
-        for (const shape of shapes.slice(first, last + 1)) this.drawShape(ctx, shape);
+        for (const shape of shapes.slice(first, last + 1)) this.drawShape(ctx, shape, under);
         ctx.restore();
         if (above) ctx.drawImage(above, 0, 0);
         if (under) return;
@@ -245,12 +251,16 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     );
   }
 
-  /** Over every drawing: the handles, then the selecting box. */
+  /** Over every drawing: a Pin's text box while it shows (D5b), the handles, then the selecting box. */
   private drawOverlay(
     ctx: CanvasRenderingContext2D,
     shapes: readonly PlacedShape[],
     box: Rect | null,
   ): void {
+    for (const shape of shapes) {
+      const tip = this.host.engine.pinTip(shape);
+      if (tip) this.drawPinTip(ctx, tip);
+    }
     this.drawHandles(ctx, shapes);
     if (!box) return;
     const width = box.right - box.left;
@@ -319,7 +329,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     ctx.setTransform(h, 0, 0, v, 0, 0);
-    for (const shape of shapes) this.drawShape(ctx, shape);
+    const under = which.startsWith('bottom');
+    for (const shape of shapes) this.drawShape(ctx, shape, under);
     this.still.set(which, { canvas, key });
     return canvas;
   }
@@ -333,7 +344,12 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     return serial;
   }
 
-  private drawShape(ctx: CanvasRenderingContext2D, shape: PlacedShape): void {
+  /** A drawing, in the layer under the bars (`under`) or over them. */
+  private drawShape(ctx: CanvasRenderingContext2D, shape: PlacedShape, under: boolean): void {
+    if (shape.note) {
+      this.drawNote(ctx, shape, shape.note, under);
+      return;
+    }
     const { drawing, segment } = shape;
     const { style } = drawing;
     const options = TOOL_OPTIONS[drawing.tool];
@@ -412,6 +428,55 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       drawLabel(ctx, at, value, color, fontOf(size, this.host.fontFamily));
     }
     if (options.stats && segment) this.drawStats(ctx, shape, segment);
+  }
+
+  /**
+   * A note (D5b): under the bars (`under`), its line and its dot, as TradingView's images show a
+   * Note's and a Price note's, unless the whole note is (Visual order, D3a); over them, its solid
+   * parts, its price and its text (but while it's typed in, which the app's field shows), moved
+   * so its box lies on whole device pixels (`noteShift`), then a Price label's dot.
+   */
+  private drawNote(
+    ctx: CanvasRenderingContext2D,
+    shape: PlacedShape,
+    note: NoteParts,
+    under: boolean,
+  ): void {
+    const { drawing, field } = shape;
+    const whole = drawing.below;
+    const { leader } = note;
+    if (leader && (under || whole)) {
+      // A Price note's text on its line leaves room in it, as a line's does.
+      const line: [Pt, Pt] = [leader.from, leader.to];
+      const gap = field?.gap ?? null;
+      const look = { color: leader.color, width: 1, lineStyle: 'solid' as const };
+      strokeSegments(ctx, gap ? cutSegment(line, gap) : [line], look);
+      drawNoteDot(ctx, leader.dot, this.host.background);
+    }
+    if (under && !whole) return;
+    const typed = this.host.engine.typingId() === drawing.id;
+    const text = field && !typed ? field : null;
+    const shift = noteShift(ctx, note.bodies);
+    ctx.save();
+    ctx.translate(shift.x, shift.y);
+    for (const body of note.bodies) drawNoteBody(ctx, body);
+    if (note.price) drawField(ctx, note.price, 1);
+    // A Note's, a Callout's and a Comment's text in its box, moved with it.
+    if (text?.box) drawField(ctx, text, text.placeholder ? PLACEHOLDER_ALPHA : 1);
+    ctx.restore();
+    // A Price note's along its line.
+    if (text && !text.box) drawField(ctx, text, text.placeholder ? PLACEHOLDER_ALPHA : 1);
+    if (note.dot) drawNoteDot(ctx, note.dot, this.host.background);
+  }
+
+  /** A Pin's text box (D5b): its shadow, background and border, its text, on whole device pixels. */
+  private drawPinTip(ctx: CanvasRenderingContext2D, tip: { body: NoteBody; field: TextField }) {
+    const shift = noteShift(ctx, [tip.body]);
+    ctx.save();
+    ctx.translate(shift.x, shift.y);
+    drawNoteBody(ctx, tip.body);
+    drawField(ctx, tip.field, tip.field.placeholder ? PLACEHOLDER_ALPHA : 1);
+    ctx.restore();
   }
 
   /**
