@@ -52,6 +52,22 @@
   padding: 0 14px 0 16px;
 }
 
+/*
+ * The + keeps its 17 px whatever the label's width, so its 1.25 px bars stay on whole device
+ * pixels (TradingView's 78, 219, 219, 78 across each); a label wider than the 139.5 px left, in a
+ * font wider than the Mac's, ends in an ellipsis rather than squeezing it (measured 2026-12-12).
+ */
+.add svg {
+  flex: none;
+}
+
+.addLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .divider {
   height: 1px;
   margin: 6px;
@@ -105,10 +121,13 @@
   cursor: pointer;
 }
 
-/* The star's right edge sits 16 px from the menu's edge (measured). */
+/*
+ * The star's 16.5 px box ends 16 px from the menu's edge, putting its center 23.97 px in and on
+ * the row's middle (TradingView's, measured: docs/SPEC.md §7.8).
+ */
 .star {
   right: 16px;
-  width: 15.5px;
+  width: 16.5px;
   visibility: hidden;
 }
 
@@ -149,9 +168,4 @@
 .remove:focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: -1px;
-}
-
-/* Half a pixel up, to sit exactly where the reference star does. */
-.star svg {
-  transform: translateY(-0.5px);
 }

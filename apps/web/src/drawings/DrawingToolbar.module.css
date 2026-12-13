@@ -203,8 +203,8 @@
 /*
  * A drawing tool's favorite star (D3b), at its row's right: shown on hover, gray, lighter under
  * the mouse; a favorite's always shown, in TradingView's orange (its staff Masterclass: "the gray
- * star ... turns orange"). Its size and place are the interval menu's measured star's, 15.5 px
- * with its right edge 16 px in (provisional here, docs/SPEC.md §11).
+ * star ... turns orange"). Its size and place are the interval menu's measured star's, a 16.5 px
+ * box with its right edge 16 px in (provisional here, docs/SPEC.md §11).
  */
 .row {
   position: relative;
@@ -217,7 +217,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 15.5px;
+  width: 16.5px;
   height: 40px;
   padding: 0;
   border: 0;

@@ -33,48 +33,86 @@ export function ChevronDownIcon() {
   );
 }
 
-/** A section header's caret: up while the section is open. */
+/**
+ * A section header's caret, up while the section is open: TradingView's, fitted at 2× in the
+ * user's screenshot of its interval menu (docs/reference/03): its apex 4.53 px into a 9.5 × 6 px
+ * box, its arms 3.69 px out and 3.19 px down, 1.03 px wide with round ends. While the section is
+ * shut it turns over about its own middle (ours, provisional §11: no screenshot of a shut one).
+ */
 export function CaretIcon({ open }: { open: boolean }) {
   return (
     <svg
-      width="9"
-      height="5"
-      viewBox="0 0 9 5"
+      width="9.5"
+      height="6"
+      viewBox="0 0 9.5 6"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.25"
+      strokeWidth="1.03125"
       strokeLinecap="round"
       strokeLinejoin="round"
-      style={open ? undefined : { transform: 'rotate(180deg)' }}
+      style={
+        open ? undefined : { transform: 'rotate(180deg)', transformOrigin: '4.53125px 3.15625px' }
+      }
       aria-hidden
     >
-      <path d="M0.75 4.25 4.5 0.75l3.75 3.5" />
+      <path d="M0.84375 4.75 4.53125 1.5625 8.21875 4.75" />
     </svg>
   );
 }
 
-export function PlusIcon() {
+/**
+ * A plus, 17 px across. The interval menu's "Add custom interval…" draws it 1.25 px wide
+ * (TradingView's, measured at 2× in docs/reference/03: 78, 219, 219, 78 across each bar);
+ * Symbol Search's and the alerts panel's keep 1 px (not measured yet).
+ */
+export function PlusIcon({ weight = 1 }: { weight?: number }) {
   return (
-    <svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" aria-hidden>
+    <svg
+      width="17"
+      height="17"
+      viewBox="0 0 17 17"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={weight}
+      aria-hidden
+    >
       <path d="M8.5 0v17M0 8.5h17" />
     </svg>
   );
 }
 
-/** A regular five-point star, 15 px wide (outer radius 7.9): filled for favorites. */
-const FILLED_STAR =
-  'M7.5 0 9.28 5.46H15l-4.63 3.37 1.77 5.46L7.5 10.92l-4.64 3.37 1.77-5.46L0 5.46h5.72z';
-/** The same star half a pixel smaller, so a 1 px outline stays inside the same box. */
-const OUTLINED_STAR =
-  'M7.5.5 9.16 5.61h5.38l-4.35 3.16 1.66 5.12L7.5 10.73l-4.35 3.16 1.66-5.12L.46 5.61h5.38z';
+/** The favorite star's center in its 16.5 × 16 px box. */
+const STAR_X = 8.53125;
+const STAR_Y = 8.03125;
 
-/** Drawn at 15.5 px: the reference star measures 3% larger than a 15 px one. */
+/** A five-point star, one point up, its inner corners half as far from the center as its points. */
+function starPath(radius: number): string {
+  const corners = Array.from({ length: 10 }, (_, i) => {
+    const angle = ((36 * i - 90) * Math.PI) / 180;
+    const r = i % 2 === 0 ? radius : radius / 2;
+    const x = Math.round((STAR_X + r * Math.cos(angle)) * 1e4) / 1e4;
+    const y = Math.round((STAR_Y + r * Math.sin(angle)) * 1e4) / 1e4;
+    return `${x} ${y}`;
+  });
+  return `M${corners.join(' ')}z`;
+}
+
+/** A favorite's star: points 8 px out (TradingView's, fitted). */
+const FILLED_STAR = starPath(8);
+/** The same star 7.25 px out, so a 1 px outline keeps about its size (ours, provisional §11). */
+const OUTLINED_STAR = starPath(7.25);
+
+/**
+ * The favorite star, filled on a favorite, outlined otherwise: TradingView's, fitted at 2× in the
+ * user's screenshot of its interval menu (docs/reference/03), fuller than a regular star, its
+ * center 8.53 px in and 8.03 px down a 16.5 × 16 px box (docs/SPEC.md §7.8).
+ */
 export function StarIcon({ filled }: { filled: boolean }) {
   return (
     <svg
-      width="15.5"
-      height="15.5"
-      viewBox="0 0 15 15"
+      width="16.5"
+      height="16"
+      viewBox="0 0 16.5 16"
       fill={filled ? 'currentColor' : 'none'}
       stroke={filled ? 'none' : 'currentColor'}
       strokeLinejoin="round"

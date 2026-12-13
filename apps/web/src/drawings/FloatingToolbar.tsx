@@ -17,12 +17,12 @@ import { drawingStore } from './drawingStore';
 import {
   AnchorIcon,
   FillColorIcon,
-  GearIcon,
   GripIcon,
   LineColorIcon,
   LineStyleIcon,
   MoreIcon,
   PadlockIcon,
+  SettingsIcon,
   TemplatesIcon,
   TextColorIcon,
   TrashIcon,
@@ -69,7 +69,8 @@ function readPlace(): Place | null {
  * (TradingView's blog, Change the color of multiple tools at once), showing the first's; Remove
  * leaves the locked ones, as the Delete key does. Drawings of different tools get the
  * background's and the text's colors too, a rainbow where they differ, as TradingView's blog GIF
- * of December 2021 shows (D3c2). Its icons are provisional (§11, items 156 and 293).
+ * of December 2021 shows (D3c2). Its bar, grip and icons are TradingView's, fitted to the user's
+ * screenshots of 30 November 2026 and TradingView's image of a table's toolbar (§7.8, item 293).
  */
 export function FloatingToolbar({
   drawings,
@@ -301,7 +302,7 @@ export function FloatingToolbar({
         >
           {/* "— 2px": the line as thick as the drawing's (TradingView's, §7.8). */}
           <span className={styles.widthLine} style={{ height: width.value }} />
-          {width.value}px
+          <span className={styles.widthValue}>{width.value}px</span>
         </button>
       )}
       {lineStyle && (
@@ -323,7 +324,7 @@ export function FloatingToolbar({
         title="Settings"
         onClick={onSettings}
       >
-        <GearIcon />
+        <SettingsIcon />
       </button>
       <button
         type="button"

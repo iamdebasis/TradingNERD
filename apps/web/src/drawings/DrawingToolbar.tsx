@@ -39,8 +39,8 @@ import {
   GroupArrowIcon,
   HideButtonIcon,
   KeepDrawingIcon,
+  LockAllIcon,
   MagnetIcon,
-  PadlockIcon,
   TOOL_ICONS,
   TrashIcon,
 } from './icons';
@@ -286,7 +286,7 @@ export function DrawingToolbar() {
         pressed={prefs.lockAll}
         onClick={() => drawingStore.setPrefs({ lockAll: !prefs.lockAll })}
       >
-        <PadlockIcon locked={prefs.lockAll} />
+        <LockAllIcon locked={prefs.lockAll} />
       </ToggleButton>
       {/* Lit blue while on, as TradingView's (its Help Center GIF, November 2024). */}
       <Group

@@ -32,12 +32,12 @@ import {
   FolderIcon,
   FolderPlusIcon,
   FoldIcon,
-  GearIcon,
   HideIcon,
   IndicatorRowIcon,
   ManageDrawingsIcon,
   RowPadlockIcon,
   SeriesIcon,
+  SettingsIcon,
   ShowIcon,
   TOOL_ICONS,
   TrashIcon,
@@ -504,7 +504,7 @@ export function ObjectTree({
       'separator',
       {
         label: 'Settings…',
-        icon: <GearIcon />,
+        icon: <SettingsIcon />,
         onSelect: () => objectTreeStore.ask({ kind: 'indicator-settings', id: indicator.id }),
       },
     ];

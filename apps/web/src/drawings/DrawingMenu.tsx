@@ -21,14 +21,14 @@ import { drawingStore, type ToolbarPrefs, useDrawings } from './drawingStore';
 import {
   CloneIcon,
   FolderPlusIcon,
-  GearIcon,
   HideIcon,
   MenuCheckIcon,
-  ObjectTreeIcon,
-  PadlockIcon,
+  MenuPadlockIcon,
   RenameIcon,
+  SettingsIcon,
   ShowIcon,
   TrashIcon,
+  VisualOrderIcon,
 } from './icons';
 import { objectTreeStore } from './objectTreeStore';
 import { anchoredAs } from './severalStyle';
@@ -115,7 +115,7 @@ export function drawingEntries({
     ? [
         {
           label: 'Visual order',
-          icon: <ObjectTreeIcon />,
+          icon: <VisualOrderIcon />,
           items: VISUAL_ORDER_MOVES.map((move) => ({
             label: VISUAL_ORDER_NAMES[move],
             disabled: !moves[move],
@@ -190,7 +190,7 @@ export function drawingEntries({
     'separator',
     {
       label: allLocked ? 'Unlock' : 'Lock',
-      icon: <PadlockIcon locked={allLocked} />,
+      icon: <MenuPadlockIcon locked={allLocked} />,
       onSelect: () =>
         drawingStore.updateMany(ids, (drawing) =>
           drawing.locked === !allLocked ? drawing : { ...drawing, locked: !allLocked },
@@ -210,7 +210,7 @@ export function drawingEntries({
       onSelect: () => drawingStore.removeUnlocked(ids),
     },
     'separator',
-    { label: 'Settings…', icon: <GearIcon />, onSelect: onSettings },
+    { label: 'Settings…', icon: <SettingsIcon />, onSelect: onSettings },
   ];
 }
 
@@ -249,7 +249,7 @@ export function groupEntries({
     'separator',
     {
       label: locked ? 'Unlock' : 'Lock',
-      icon: <PadlockIcon locked={locked} />,
+      icon: <MenuPadlockIcon locked={locked} />,
       onSelect: () => onLock(!locked),
     },
     {
@@ -265,7 +265,7 @@ export function groupEntries({
       onSelect: onRemove,
     },
     'separator',
-    { label: 'Settings…', icon: <GearIcon />, onSelect: onSettings },
+    { label: 'Settings…', icon: <SettingsIcon />, onSelect: onSettings },
   ];
 }
 
