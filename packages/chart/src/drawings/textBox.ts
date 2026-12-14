@@ -33,6 +33,12 @@ export interface TextField {
   wrapWidth: number | null;
   /** A long word breaks where it overflows, as a text field's does (the Text's wrap). */
   breakWords: boolean;
+  /**
+   * Where each line goes across its block: at its left, centred in its width, or at its right (a
+   * Table's cells, by their Text alignment; a Signpost's label, centred: D5c). Every other
+   * field's lines line up at their left, their block placed by the alignment instead.
+   */
+  align: HAlign;
   /** It has no text: its lines are a placeholder's ("Add text", "+ Add text"), drawn faint. */
   placeholder: boolean;
   /** The Text's box round its lines (its background's edges), else null. */
@@ -85,6 +91,12 @@ export function wrapLines(
   const out: string[] = [];
   const fits = (text: string) => measure(text, font) <= width;
   for (const line of lines) {
+    // A line that fits stays as it is, its spaces too, as the field typed in keeps them
+    // (TradingView's wordWrap: only a line wider than the width breaks; D5c).
+    if (fits(line)) {
+      out.push(line);
+      continue;
+    }
     let current = '';
     for (const word of line.split(' ')) {
       const next = current === '' ? word : `${current} ${word}`;
@@ -157,6 +169,7 @@ export function textBoxField(
     color: text.color,
     wrapWidth: text.wrap ? text.wrapWidth : null,
     breakWords: true,
+    align: 'left',
     placeholder,
     box: { left: at.x, top: at.y, right: at.x + width + 2 * pad, bottom: at.y + height + 2 * pad },
     gap: null,
@@ -232,6 +245,7 @@ export function shapeTextField(
     color: text.color,
     wrapWidth,
     breakWords: false,
+    align: 'left',
     placeholder: false,
     box: null,
     gap,
@@ -308,6 +322,7 @@ export function lineTextField(
     color: text.color,
     wrapWidth: null,
     breakWords: false,
+    align: 'left',
     placeholder: false,
     box: null,
     gap,
@@ -378,6 +393,7 @@ export function levelLineTextField(
     color: text.color,
     wrapWidth: null,
     breakWords: false,
+    align: 'left',
     placeholder: false,
     box: null,
     gap,

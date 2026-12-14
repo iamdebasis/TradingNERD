@@ -9,9 +9,12 @@ import {
   MAX_DRAWING_POINTS,
   newDrawing,
   type Resolution,
+  removedFrom,
+  withCellText,
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DrawingEngine, type DrawingHost, type PointerInput } from './DrawingEngine';
+import { edgeHandle } from './table';
 
 const T0 = 1_700_000_000;
 const STEP = 60;
@@ -2535,3 +2538,376 @@ describe('the notes (D5b)', () => {
     });
   });
 });
+
+describe('the Table and the Signpost (D5c)', () => {
+  let typed: [string, Drawing | null][];
+
+  beforeEach(() => {
+    typed = [];
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onToolDone: () => toolDone++,
+      onType: (id, added) => typed.push([id, added]),
+      newId: () => `n${++ids}`,
+    });
+  });
+
+  /** A drawing's shape on a pane, as the engine has it now. */
+  function shapeOn(id: string, pane = 0) {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  }
+
+  /** A drawing with its text's look changed. */
+  const withText = (drawing: Drawing, text: Partial<DrawingText>): Drawing => ({
+    ...drawing,
+    style: { ...drawing.style, text: { ...drawing.style.text, ...text } },
+  });
+
+  // A Table at bar 10 and price 200: its top left at (105, 300), its columns 120 px, its rows
+  // 31 px (14 px text: a line's size and 17), its lines at 105, 225, 345 and 465 across and 300,
+  // 331, 362 and 393 down.
+  const table = given('t', 'table', [[10, 200]]);
+
+  describe('the Table', () => {
+    it('places a Table with one click, its top left there, saved and selected, not typed in', () => {
+      engine.setSettings({ tool: 'table' });
+      click(105, 300);
+      expect(typed).toEqual([]);
+      expect(engine.typingId()).toBeNull();
+      const [made] = lastEdit();
+      expect(made?.tool).toBe('table');
+      expect(made?.points).toEqual([{ time: at(10), price: 200 }]);
+      expect(made?.table).toEqual({
+        cells: [
+          ['', '', ''],
+          ['', '', ''],
+          ['', '', ''],
+        ],
+        widths: [120, 120, 120],
+        heights: [0, 0, 0],
+      });
+      expect(engine.selection()).toEqual(['n1']);
+      expect(toolDone).toBe(1);
+      const shape = shapeOn('n1');
+      expect(shape.table?.xs).toEqual([105, 225, 345, 465]);
+      expect(shape.table?.ys).toEqual([300, 331, 362, 393]);
+      // Its rings on its outer lines' corners, its top left marked on the axes.
+      expect(shape.handles.map((handle) => [handle.x, handle.y, handle.point])).toEqual([
+        [105.5, 300.5, 0],
+        [105.5, 393.5, 1],
+        [465.5, 300.5, 2],
+        [465.5, 393.5, 3],
+      ]);
+      expect(shape.axis).toEqual([{ x: 105, y: 300, price: 200, time: at(10) }]);
+    });
+
+    it('selects a Table with a first click on a cell, and types in the cell a second click picks', () => {
+      engine.setDrawings([table]);
+      click(285, 346);
+      expect(engine.selection()).toEqual(['t']);
+      expect(typed).toEqual([]);
+      expect(engine.pickedCell('t')).toBeNull();
+      // Selected alone, its cells take an I-beam and a click types in the one clicked.
+      engine.pointerMove(input(285, 346), false);
+      expect(host.cursor).toBe('text');
+      click(285, 346);
+      expect(typed).toEqual([['t', null]]);
+      expect(engine.typingId()).toBe('t');
+      expect(engine.pickedCell('t')).toEqual({ row: 1, column: 1 });
+      // The field typed in is that cell's: 9 px in from its lines, its first line's middle 8 +
+      // 0.55 × 14 under its top line's inside, an empty line to type on, no placeholder.
+      const field = engine.textField('t')?.field;
+      expect(field).toMatchObject({ left: 234, width: 102, lines: [''], placeholder: false });
+      expect(field?.top).toBeCloseTo(338.6, 10);
+      expect(field?.box).toEqual({ left: 226, top: 332, right: 345, bottom: 362 });
+      expect(engine.debug().picked).toEqual({ id: 't', cell: { row: 1, column: 1 } });
+    });
+
+    it('lays out the cell typed in from its text, and the others as they are', () => {
+      const filled = {
+        ...table,
+        table: withCellText(newTableOf(table), { row: 0, column: 0 }, 'Hi'),
+      };
+      engine.setDrawings([filled]);
+      engine.select(['t']);
+      click(150, 315);
+      expect(engine.textField('t')?.field.lines).toEqual(['Hi']);
+      expect(shapeOn('t').table?.fields[0]?.[0]?.lines).toEqual(['Hi']);
+      expect(shapeOn('t').table?.fields[1]?.[1]?.lines).toEqual([]);
+    });
+
+    it('picks the cell a right-click is on, without typing, for its menu’s rows and columns', () => {
+      engine.setDrawings([table]);
+      expect(engine.contextAt(input(405, 377))).toBe('t');
+      expect(engine.selection()).toEqual(['t']);
+      expect(engine.pickedCell('t')).toEqual({ row: 2, column: 2 });
+      expect(engine.typingId()).toBeNull();
+      // Its row gone, the nearest cell stays picked; deselected, none.
+      engine.setDrawings([
+        { ...table, table: removedFrom(newTableOf(table), 'row', { row: 2, column: 2 }) },
+      ]);
+      expect(engine.pickedCell('t')).toEqual({ row: 1, column: 2 });
+      engine.select([]);
+      expect(engine.pickedCell('t')).toBeNull();
+    });
+
+    it('picks a cell the app asks for, only one in the grid of the Table selected alone', () => {
+      engine.setDrawings([table]);
+      engine.pickCell('t', { row: 0, column: 2 });
+      expect(engine.pickedCell('t')).toBeNull();
+      engine.select(['t']);
+      engine.pickCell('t', { row: 0, column: 2 });
+      expect(engine.pickedCell('t')).toEqual({ row: 0, column: 2 });
+      engine.pickCell('t', { row: 3, column: 0 });
+      expect(engine.pickedCell('t')).toEqual({ row: 0, column: 2 });
+      engine.pickCell('t', null);
+      expect(engine.pickedCell('t')).toBeNull();
+    });
+
+    it('sizes a column by its right border, a row by its bottom one, while it’s selected', () => {
+      engine.setDrawings([table]);
+      // Not selected: the border is the Table's body.
+      expect(engine.hitTest(0, 225.5, 320)).toEqual({ id: 't', handle: null });
+      engine.select(['t']);
+      const column = edgeHandle({ row: null, column: 0 });
+      expect(engine.hitTest(0, 225.5, 320)).toEqual({ id: 't', handle: column });
+      expect(engine.hitTest(0, 229, 320)).toEqual({ id: 't', handle: column });
+      engine.pointerMove(input(225, 320), false);
+      expect(host.cursor).toBe('col-resize');
+      expect(engine.tableEdge('t')).toEqual({ row: null, column: 0 });
+      drag([225, 320], [265, 320]);
+      expect(lastEdit()[0]?.table?.widths).toEqual([160, 120, 120]);
+      expect(lastEdit()[0]?.table?.heights).toEqual([0, 0, 0]);
+      expect(lastEdit()[0]?.points).toEqual(table.points);
+      // A row's bottom border: 20 px taller than its 31.
+      engine.setDrawings([table]);
+      engine.select(['t']);
+      engine.pointerMove(input(150, 331), false);
+      expect(host.cursor).toBe('row-resize');
+      drag([150, 331], [150, 351]);
+      expect(lastEdit()[0]?.table?.heights).toEqual([51, 0, 0]);
+      // Where a row's border crosses a column's: both.
+      engine.setDrawings([table]);
+      engine.select(['t']);
+      engine.pointerMove(input(225, 331), false);
+      expect(host.cursor).toBe('move');
+      expect(engine.tableEdge('t')).toEqual({ row: 0, column: 0 });
+    });
+
+    it('takes no border of a locked Table', () => {
+      engine.setDrawings([{ ...table, locked: true }]);
+      engine.select(['t']);
+      expect(engine.hitTest(0, 225.5, 320)).toEqual({ id: 't', handle: null });
+    });
+
+    it('sizes the whole Table by a corner, the corner across from it staying', () => {
+      engine.setDrawings([table]);
+      engine.select(['t']);
+      // The bottom right one to (555, 420): 450 × 120, so 150 a column and 40 a row.
+      drag([465.5, 393.5], [555, 420]);
+      const [sized] = lastEdit();
+      expect(sized?.points).toEqual(table.points);
+      for (const width of sized?.table?.widths ?? []) expect(width).toBeCloseTo(150, 10);
+      for (const height of sized?.table?.heights ?? []) expect(height).toBeCloseTo(40, 10);
+      // The top left one to (30, 270): its point there, half way between bars 2 and 3.
+      engine.setDrawings([table]);
+      engine.select(['t']);
+      drag([105.5, 300.5], [30, 270]);
+      const [moved] = lastEdit();
+      expect(moved?.points[0]?.time).toBeCloseTo(at(2.5), 10);
+      expect(moved?.points[0]?.price).toBe(230);
+      for (const width of moved?.table?.widths ?? []) expect(width).toBeCloseTo(145, 10);
+      for (const height of moved?.table?.heights ?? []) expect(height).toBeCloseTo(41, 10);
+    });
+
+    it('keeps a corner from making a column narrower than a "0" and its padding', () => {
+      engine.setDrawings([table]);
+      engine.select(['t']);
+      drag([465.5, 393.5], [0, 0]);
+      // 8.4 px for a "0" at 14 px here, 8 px either side and its lines: 26.4 a column, 31 a row.
+      for (const width of lastEdit()[0]?.table?.widths ?? []) expect(width).toBeCloseTo(26.4, 10);
+      for (const height of lastEdit()[0]?.table?.heights ?? []) expect(height).toBeCloseTo(31, 10);
+    });
+
+    it('sizes an anchored Table by its top left corner, which moves its anchor', () => {
+      engine.setDrawings([{ ...table, anchored: { x: 0.5, y: 0.5 } }]);
+      engine.select(['t']);
+      expect(shapeOn('t').axis).toEqual([]);
+      drag([400.5, 250.5], [380, 230]);
+      const [sized] = lastEdit();
+      expect(sized?.anchored).toEqual({ x: 0.475, y: 0.46 });
+      expect(sized?.points).toEqual(table.points);
+      for (const width of sized?.table?.widths ?? []) expect(width).toBeCloseTo(380 / 3, 10);
+    });
+
+    it('moves a Table dragged by a cell, selected or not, without typing in it', () => {
+      engine.setDrawings([table]);
+      engine.select(['t']);
+      drag([150, 310], [250, 330]);
+      expect(lastEdit()[0]?.points).toEqual([{ time: at(20), price: 180 }]);
+      expect(typed).toEqual([]);
+      expect(engine.pickedCell('t')).toBeNull();
+    });
+
+    it('is in a box that touches its grid', () => {
+      engine.setDrawings([table]);
+      // From off it (a Ctrl/⌘ + drag from on it clones it) over its bottom right corner.
+      drag([500, 420], [400, 380], { mod: true });
+      expect(engine.selection()).toEqual(['t']);
+      expect(edits).toHaveLength(0);
+    });
+  });
+
+  // A Signpost on bar 10 (its high 120 at y = 380, its low 100 at 400), its label's top at 50%
+  // of the 380 px from the high to the pane's top: at 190.
+  const signpost = withText(given('s', 'signpost', [[10, 310]], { position: 50 }), {
+    value: 'Hi',
+  });
+
+  describe('the Signpost', () => {
+    it('places a Signpost with two clicks, its label’s height from the second, typed in at once', () => {
+      engine.setSettings({ tool: 'signpost' });
+      click(105, 300);
+      // Only the label's height follows the pointer, not its bar.
+      engine.pointerMove(input(205, 240), false);
+      const handle = shapeOn('preview').signpost?.handle;
+      expect(handle?.x).toBe(105);
+      expect(handle?.y).toBeCloseTo(240, 10);
+      click(205, 190);
+      expect(edits).toHaveLength(0);
+      expect(typed.map(([id, added]) => [id, added?.tool, added?.points, added?.position])).toEqual(
+        [['n1', 'signpost', [{ time: at(10), price: 310 }], 50]],
+      );
+      expect(engine.typingId()).toBe('n1');
+      expect(engine.selection()).toEqual(['n1']);
+      expect(toolDone).toBe(1);
+      // Its pole from 3 px over the bar's high up to its label, "Add text" (57.6 px at 12 px
+      // here) in a label 76 × 26 outside, its square at the label's top; its bar's time alone on
+      // the axes.
+      const shape = shapeOn('n1');
+      expect(shape.signpost?.pole).toEqual([
+        { x: 105, y: 377 },
+        { x: 105, y: 216 },
+      ]);
+      expect(shape.signpost?.label.frame).toEqual({
+        left: 67.5,
+        top: 190.5,
+        right: 142.5,
+        bottom: 215.5,
+      });
+      expect(shape.field?.lines).toEqual(['Add text']);
+      expect(shape.field?.placeholder).toBe(true);
+      expect(shape.handles).toEqual([{ x: 105, y: 190, point: 0, square: true }]);
+      expect(shape.axis).toEqual([{ x: 105, y: null, price: 310, time: at(10) }]);
+      expect(engine.textField('n1')?.field.align).toBe('center');
+    });
+
+    it('places a Signpost with a drag, its label where the drag is let go', () => {
+      engine.setSettings({ tool: 'signpost' });
+      drag([105, 300], [300, 95]);
+      expect(typed.map(([, added]) => added?.position)).toEqual([75]);
+    });
+
+    it('stands on the pane’s middle off the bars: an indicator’s pane', () => {
+      engine.setSettings({ tool: 'signpost' });
+      click(105, 50, { pane: 1 });
+      click(105, 40, { pane: 1 });
+      const [, added] = typed[0] ?? [];
+      expect(added?.pane).toBe('rsi');
+      expect(added?.position).toBe(60);
+      // Over the middle of the 200 px pane: its pole from the pane's bottom.
+      expect(shapeOn('n1', 1).signpost?.pole[0]).toEqual({ x: 105, y: 200 });
+      expect(shapeOn('n1', 1).signpost?.handle.y).toBe(40);
+    });
+
+    it('takes a click on its label, not beside it in the field typed in, and types there', () => {
+      engine.setDrawings([signpost]);
+      engine.select(['s']);
+      // "Hi", 14.4 px: its label 32 px wide, 89 to 121; the field typed in 134, 38 to 172.
+      expect(engine.hitTest(0, 160, 205)).toBeNull();
+      expect(engine.hitTest(0, 119, 205)).toEqual({ id: 's', handle: null });
+      // By its pole, within reach.
+      expect(engine.hitTest(0, 108, 300)).toEqual({ id: 's', handle: null });
+      engine.pointerMove(input(105, 208), false);
+      expect(host.cursor).toBe('text');
+      click(105, 208);
+      expect(typed).toEqual([['s', null]]);
+      expect(engine.typingId()).toBe('s');
+    });
+
+    it('keeps its label clear of its bar however low its position', () => {
+      engine.setDrawings([{ ...signpost, position: 1 }]);
+      // 3 px over the high, less the label's 26.
+      expect(shapeOn('s').handles[0]?.y).toBe(351);
+    });
+
+    it('sets its label’s height by its square, over its bar or under it', () => {
+      engine.setDrawings([signpost]);
+      engine.select(['s']);
+      drag([105, 190], [150, 95]);
+      expect(lastEdit()[0]?.position).toBe(75);
+      expect(lastEdit()[0]?.points).toEqual([{ time: at(10), price: 405 }]);
+      engine.setDrawings([signpost]);
+      engine.select(['s']);
+      // Past the low: under the bar, half way from its low (400) to the pane's bottom.
+      drag([105, 190], [105, 450]);
+      expect(lastEdit()[0]?.position).toBe(-50);
+      expect(lastEdit()[0]?.points).toEqual([{ time: at(10), price: 50 }]);
+    });
+
+    it('moves to the bar it’s dragged to, its label following the pointer up and down', () => {
+      engine.setDrawings([signpost]);
+      drag([105, 210], [205, 205]);
+      // Bar 20's high is at 370: its label's top at 185 is 50% of the way to the pane's top.
+      expect(lastEdit()[0]?.points).toEqual([{ time: at(20), price: 315 }]);
+      expect(lastEdit()[0]?.position).toBe(50);
+    });
+
+    it('moves by a bar or a per cent of its position a press of the arrow keys', () => {
+      engine.setDrawings([{ ...signpost, position: 1 }]);
+      engine.select(['s']);
+      engine.nudge(0, 1);
+      expect(lastEdit()[0]?.position).toBe(0);
+      engine.setDrawings(lastEdit());
+      engine.nudge(0, 1);
+      // From over its bar to under it.
+      expect(lastEdit()[0]?.position).toBe(-1);
+      engine.setDrawings(lastEdit());
+      engine.nudge(0, -1);
+      expect(lastEdit()[0]?.position).toBe(0);
+      engine.setDrawings([signpost]);
+      engine.nudge(1, 0);
+      expect(lastEdit()[0]?.points[0]?.time).toBe(at(11));
+      expect(lastEdit()[0]?.position).toBe(50);
+    });
+
+    it('stops at 100 and -100, a press further leaving it as it is', () => {
+      engine.setDrawings([{ ...signpost, position: 100 }]);
+      engine.select(['s']);
+      engine.nudge(0, -1);
+      expect(edits).toHaveLength(0);
+      engine.setDrawings([{ ...signpost, position: -100 }]);
+      engine.nudge(0, 1);
+      expect(edits).toHaveLength(0);
+      // Moved a bar along and down at once: along, its position kept at its limit.
+      engine.nudge(1, 1);
+      expect(lastEdit()[0]?.points[0]?.time).toBe(at(11));
+      expect(lastEdit()[0]?.position).toBe(-100);
+    });
+
+    it('is in a box its pole crosses', () => {
+      engine.setDrawings([signpost]);
+      drag([95, 300], [115, 320], { mod: true });
+      expect(engine.selection()).toEqual(['s']);
+    });
+  });
+});
+
+/** A Table's grid, a new one's where it has none. */
+function newTableOf(drawing: Drawing) {
+  if (!drawing.table) throw new Error(`${drawing.id} isn't a Table`);
+  return drawing.table;
+}

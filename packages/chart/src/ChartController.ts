@@ -8,6 +8,7 @@ import {
   type PriceFormat,
   type Resolution,
   type SessionHours,
+  type TableCell,
   timeZone,
   UTC_CLOCK,
   UTC_ZONE,
@@ -1026,6 +1027,18 @@ export class ChartController {
     this.drawings.stopTyping();
   }
 
+  /** A Table's cell picked (D5c): the one typed in, or a row or a column is added after. */
+  drawingPickedCell(id: string): TableCell | null {
+    return this.drawings.pickedCell(id);
+  }
+
+  /**
+   * Picks a cell of the Table selected alone, or none (D5c): Tab's next cell while it's typed in.
+   */
+  pickDrawingCell(id: string, cell: TableCell | null): void {
+    this.drawings.pickCell(id, cell);
+  }
+
   /**
    * A drawing anchored to its place on its pane, or back to the chart's bars and prices, where it
    * shows now (D5a): null when it can't be placed now.
@@ -1090,6 +1103,30 @@ export class ChartController {
         price: string | null;
         tip: { left: number; top: number; right: number; bottom: number; lines: string[] } | null;
       } | null;
+      /**
+       * A Table's grid as painted now (D5c): its columns' and rows' edges, its box, each cell's
+       * lines, the cell picked and a border under the pointer or dragged; null for any other.
+       */
+      table: {
+        xs: number[];
+        ys: number[];
+        box: { left: number; top: number; right: number; bottom: number };
+        lines: string[][][];
+        picked: TableCell | null;
+        edge: { row: number | null; column: number | null } | null;
+      } | null;
+      /**
+       * A Signpost as painted now (D5c): its pole's ends, its label's frame (its border's
+       * middle), its lines and its handle; null for any other drawing.
+       */
+      signpost: {
+        pole: Pt[];
+        frame: { left: number; top: number; right: number; bottom: number } | null;
+        lines: string[];
+        placeholder: boolean;
+        handle: Pt;
+        above: boolean;
+      } | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1103,7 +1140,7 @@ export class ChartController {
           top: rect.top + top,
           bottom: rect.bottom + top,
         });
-        const { note } = shape;
+        const { note, table, signpost } = shape;
         const tip = this.drawings.pinTip(shape);
         return {
           id: shape.drawing.id,
@@ -1150,6 +1187,22 @@ export class ChartController {
             frames: note.bodies.map((body) => body.frame && frame(body.frame)),
             price: note.price?.lines.join('\n') ?? null,
             tip: tip?.body.frame ? { ...frame(tip.body.frame), lines: tip.field.lines } : null,
+          },
+          table: table && {
+            xs: table.xs.slice(),
+            ys: table.ys.map((y) => y + top),
+            box: frame(table.box),
+            lines: table.fields.map((row) => row.map((field) => field.lines.slice())),
+            picked: this.drawings.pickedCell(shape.drawing.id),
+            edge: this.drawings.tableEdge(shape.drawing.id),
+          },
+          signpost: signpost && {
+            pole: signpost.pole.map(move),
+            frame: signpost.label.frame && frame(signpost.label.frame),
+            lines: signpost.field.lines.slice(),
+            placeholder: signpost.field.placeholder,
+            handle: move(signpost.handle),
+            above: signpost.above,
           },
         };
       }),

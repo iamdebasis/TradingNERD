@@ -5,7 +5,7 @@ import {
   type TextField,
   turned,
 } from '@tradingnerd/chart';
-import { MAX_DRAWING_TEXT } from '@tradingnerd/core';
+import { cellText, MAX_DRAWING_TEXT, nextCell, type TableCell } from '@tradingnerd/core';
 import { useLayoutEffect, useRef } from 'react';
 import { isEditable } from '../lib/dom';
 import styles from './Drawings.module.css';
@@ -37,13 +37,21 @@ const GIVES_FOCUS_BACK = '[data-keeps-typing]';
  * text grows. Esc, a
  * press anywhere but on it, the floating toolbar or their menus, or the focus going elsewhere in
  * the page end the typing, and the text typed is kept (drawingStore.endTyping); so do the drawing
- * going, locked or off the chart, and the chart going (ChartPane).
+ * going, locked or off the chart, and the chart going (ChartPane). A Table's is its `cell`'s
+ * (D5c), with no placeholder; Tab and Shift+Tab take the typing to the next cell and back, along
+ * its rows, round from the last to the first (ChartPane gives each cell a field of its own).
  */
-export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: string }) {
+export function DrawingTextEditor({
+  chart,
+  id,
+  cell = null,
+}: {
+  chart: ChartController;
+  id: string;
+  cell?: TableCell | null;
+}) {
   const area = useRef<HTMLTextAreaElement>(null);
-  const initial = useRef(
-    drawingStore.get().drawings.find((drawing) => drawing.id === id)?.style.text.value ?? '',
-  );
+  const initial = useRef(textOf(id, cell));
   /** Ends the typing; set while the field is open. */
   const close = useRef<() => void>(() => {});
 
@@ -128,7 +136,7 @@ export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: s
       className={styles.typingField}
       aria-label="Text"
       defaultValue={initial.current}
-      placeholder={PLACEHOLDER}
+      placeholder={cell ? '' : PLACEHOLDER}
       maxLength={MAX_DRAWING_TEXT}
       spellCheck={false}
       autoComplete="off"
@@ -144,6 +152,17 @@ export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: s
         if (at) event.currentTarget.style.cssText = fieldStyle(at, typingShift(at));
       }}
       onKeyDown={(event) => {
+        if (event.key === 'Tab' && cell) {
+          // The next cell along its rows, or the one before (D5c; provisional §11).
+          event.preventDefault();
+          event.stopPropagation();
+          const table = drawingStore.get().drawings.find((drawing) => drawing.id === id)?.table;
+          if (!table) return;
+          const next = nextCell(table, cell, event.shiftKey);
+          chart.pickDrawingCell(id, next);
+          drawingStore.typeInCell(next);
+          return;
+        }
         if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
@@ -162,14 +181,23 @@ export function DrawingTextEditor({ chart, id }: { chart: ChartController; id: s
   );
 }
 
+/** The text a drawing's field starts with: a Table's cell's (D5c), any other's own. */
+function textOf(id: string, cell: TableCell | null): string {
+  const drawing = drawingStore.get().drawings.find((item) => item.id === id);
+  if (!drawing) return '';
+  if (drawing.table) return cell ? cellText(drawing.table, cell) : '';
+  return drawing.style.text.value;
+}
+
 /**
  * The field's place and look on the chart: over a Text's box, padded to put its lines where the
  * chart draws them, or over a shape's or a line's lines, with room round them; as wide as its
  * lines, or its wrap width, with room for the caret after them; in their font, line height and
- * color, the placeholder at half that; a line's turned with it round the same point as the chart
- * turns its text (typing on lines), so the caret runs along the line. Its lines go `shift` CSS px
- * down in it (up when it's negative), from the page's baseline onto the chart's (`typingShift`),
- * its box where it is.
+ * color, the placeholder at half that; its lines at their left, in the middle or at their right,
+ * as the chart writes them (a Table's cells, a Signpost's label: D5c); a line's turned with it
+ * round the same point as the chart turns its text (typing on lines), so the caret runs along
+ * the line. Its lines go `shift` CSS px down in it (up when it's negative), from the page's
+ * baseline onto the chart's (`typingShift`), its box where it is.
  */
 export function fieldStyle(field: TextField, shift = 0): string {
   const { box, wrapWidth } = field;
@@ -193,6 +221,7 @@ export function fieldStyle(field: TextField, shift = 0): string {
     `font: ${field.font}`,
     `line-height: ${field.lineHeight}px`,
     `color: ${field.color}`,
+    `text-align: ${field.align}`,
     `caret-color: ${TYPING_CARET}`,
     `--placeholder: ${placeholderColor(field.color)}`,
     `white-space: ${wrapWidth === null ? 'pre' : 'pre-wrap'}`,

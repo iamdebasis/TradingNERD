@@ -129,9 +129,10 @@ const SHAPE_SECTIONS: readonly ToolSection[] = [
 ];
 
 /**
- * The Annotation tools' menu: its Text and notes section, the Text first (TradingView's image of
- * spring 2026, the last seen: "TEXT AND NOTES", sentence case; D5a). Its other tools and its
- * Content section are later milestones' (D5b to D5d).
+ * The Annotation tools' menu: its Text and notes section, in TradingView's order (its image of
+ * spring 2026, the last seen: "TEXT AND NOTES", sentence case): the Text (D5a), Note, Price note,
+ * Pin, Table (D5c), Callout, Comment, Price label, Signpost (D5c), Flag mark (D5b). Its Content
+ * section (the Image, the emoji and the icons) is a later milestone's (D5d).
  */
 const ANNOTATION_SECTIONS: readonly ToolSection[] = [
   { name: 'Text and notes', tools: ANNOTATION_TOOLS },

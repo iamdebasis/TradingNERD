@@ -16,10 +16,15 @@ import {
   MAX_WRAP_WIDTH,
   MIN_WRAP_WIDTH,
   type NoteTool,
+  nearestCell,
   newDrawing,
   newDrawingId,
+  newTable,
   type Resolution,
+  SIGNPOST_POSITION,
+  sameCell,
   styleWithoutText,
+  type TableCell,
   TOOL_OPTIONS,
   TOOL_POINTS,
   toolClicks,
@@ -69,6 +74,28 @@ import {
   squareCorner,
 } from './shapes';
 import {
+  type BarSpan,
+  edgeOfPosition,
+  onSignpost,
+  positionAt,
+  type SignpostParts,
+  signpostParts,
+  signpostTouches,
+} from './signpost';
+import {
+  cellAt,
+  edgeAt,
+  edgeHandle,
+  edgeOf,
+  layoutTable,
+  onTable,
+  resizeEdge,
+  resizeTable,
+  type TableEdge,
+  type TableLayout,
+  tableHandles,
+} from './table';
+import {
   ADD_TEXT,
   H_TEXT_INSET,
   isBlank,
@@ -87,12 +114,13 @@ import {
 import { TimeMap } from './timeMap';
 
 /**
- * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D4c): which are drawn on
+ * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D5c): which are drawn on
  * each pane and where, the pointer's work on them (placing a tool's points, a Path's and a
  * Polyline's click by click, a Brush's and a Highlighter's stroke as the pointer goes, selecting
  * one or several, dragging a point or every drawing selected, Shift's 45° and its straight moves,
  * Ctrl/⌘ + click to add to the selection, Ctrl/⌘ + drag to clone or to draw a box that selects,
- * the eraser), the arrow keys' moves, a right-click's drawing, and the toolbar's modes (magnet,
+ * the eraser, typing on the chart, a Table's cell picked and its rows and columns resized), the
+ * arrow keys' moves, a right-click's drawing, and the toolbar's modes (magnet,
  * keep drawing, lock and hide all). The app keeps the drawings (per symbol, saved, with undo);
  * the engine tells it of each edit and is given the new list back. A new drawing, and the one
  * being placed, take the style the app gives its tool: the last one given a drawing of it (D3b).
@@ -258,6 +286,13 @@ export interface PlacedShape {
    * a Pin's text box; null for any other drawing.
    */
   note: NoteParts | null;
+  /**
+   * A Table's grid as laid out on its pane (D5c): its lines, its cells' text (the cell typed in
+   * with a line to type on while it's empty), its box; null for any other drawing.
+   */
+  table: TableLayout | null;
+  /** A Signpost's pole, label and text (D5c); null for any other drawing. */
+  signpost: SignpostParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -349,6 +384,8 @@ interface Drag {
   moved: boolean;
   /** It was pressed on its text, selected alone: let go unmoved, its text is typed in (D5a). */
   type: boolean;
+  /** The Table's cell it was pressed on, which that typing picks (D5c); null for the rest. */
+  cell: TableCell | null;
   /**
    * A Callout pressed on its body, alone: its box moves, its pointer staying on its first point
    * (TradingView's GIF of placing one, November 2024; D5b).
@@ -412,6 +449,13 @@ export class DrawingEngine {
   private fitsOn: { bars: readonly Bar[]; length: number; last: Bar | undefined } | null = null;
   /** The drawing whose text is typed on the chart now (D5a): the app's field shows it, not the canvas. */
   private typing: string | null = null;
+  /**
+   * The Table selected alone and its cell picked, which its typing goes to and its new rows and
+   * columns go after ("Text is added to a cell like in most text tools: select a table, click on
+   * the cell, and start typing"; "If a cell is selected, a new column will appear to its right,
+   * and a new row will appear below it": TradingView's Help Center, Table drawing tool; D5c).
+   */
+  private picked: { id: string; cell: TableCell } | null = null;
   /** The pointer is on the text of the drawing selected alone, which a click types in: an I-beam. */
   private hoverText = false;
   /**
@@ -436,6 +480,13 @@ export class DrawingEngine {
     const ids = new Set(this.drawings.map((drawing) => drawing.id));
     if (this.drag && !ids.has(this.drag.id)) this.endDrag();
     if (this.typing !== null && !ids.has(this.typing)) this.setTyping(null);
+    // A Table's cell picked stays in its grid, the nearest one when its row or column went (D5c).
+    const picked = this.picked;
+    if (picked) {
+      const table = this.find(picked.id)?.table;
+      const cell = table ? nearestCell(table, picked.cell) : null;
+      if (!sameCell(cell, picked.cell)) this.setPicked(cell ? picked.id : null, cell);
+    }
     // A hidden drawing isn't on the chart: it leaves the selection (D3c).
     const shown = this.selectable();
     const kept = this.selected.filter((id) => shown.has(id));
@@ -552,7 +603,10 @@ export class DrawingEngine {
     const spacing = (this.host.logicalToX(1) ?? 0) - (this.host.logicalToX(0) ?? 0);
     const next = this.drawings.map((drawing) => {
       if (!chosen.has(drawing.id) || drawing.locked) return drawing;
-      const moved = this.movedBy(drawing, bars, dy, bars * spacing);
+      const moved =
+        drawing.tool === 'signpost'
+          ? this.signpostNudged(drawing, bars, dy)
+          : this.movedBy(drawing, bars, dy, bars * spacing);
       if (!moved || moved === drawing) return drawing;
       changed = true;
       return moved;
@@ -621,6 +675,15 @@ export class DrawingEngine {
     const hit = this.hitTest(input.pane, input.x, input.y);
     if (!hit) return null;
     if (!this.selected.includes(hit.id)) this.setSelection([hit.id]);
+    // A Table's cell right-clicked is picked, its menu's rows and columns added after it or
+    // removed ("Select the cell in it to delete a row or column and use the context menu":
+    // TradingView's Help Center; picked by the right-click itself is ours, provisional §11; D5c).
+    const alone = this.selected.length === 1 && this.selected[0] === hit.id;
+    const shape = alone ? this.shapeOn(input.pane, hit.id) : undefined;
+    if (shape?.table && hit.handle === null) {
+      const cell = cellAt(shape.table, { x: input.x, y: input.y });
+      if (cell) this.setPicked(hit.id, cell);
+    }
     this.update();
     return hit.id;
   }
@@ -667,8 +730,46 @@ export class DrawingEngine {
     if (!drawing || pane === null) return null;
     const shape = this.shapes(pane).find((item) => item.drawing.id === id);
     if (!shape) return null;
+    // A Table's is its cell picked, which has no placeholder (D5c).
+    if (shape.table) {
+      const cell = this.pickedCell(id);
+      const field = cell ? shape.table.fields[cell.row]?.[cell.column] : undefined;
+      return field ? { pane, field } : null;
+    }
     const field = shape.field ?? this.shapeField(shape, ADD_TEXT, true);
     return field ? { pane, field } : null;
+  }
+
+  /** A Table's cell picked (D5c), or null: none, or another drawing's. */
+  pickedCell(id: string): TableCell | null {
+    const picked = this.picked;
+    return picked && picked.id === id ? picked.cell : null;
+  }
+
+  /**
+   * Picks a cell of the Table selected alone, or none (D5c): Tab's next cell while it's typed in,
+   * the cell a row or a column was added after. Nothing for another drawing or a cell not in its
+   * grid.
+   */
+  pickCell(id: string, cell: TableCell | null): void {
+    const table = this.find(id)?.table;
+    const alone = this.selected.length === 1 && this.selected[0] === id;
+    if (!table || !alone) return;
+    if (cell && !sameCell(nearestCell(table, cell), cell)) return;
+    this.setPicked(cell ? id : null, cell);
+    this.update();
+  }
+
+  /**
+   * The border of a Table under the pointer, or being dragged (D5c): a row's bottom, a column's
+   * right, or both; its band shows ("hover over the border you want to change: it will be
+   * highlighted in blue", TradingView's Help Center). Null for none.
+   */
+  tableEdge(id: string): TableEdge | null {
+    const drag = this.drag;
+    if (drag) return drag.id === id && drag.handle !== null ? edgeOf(drag.handle) : null;
+    const hover = this.hoverHandle;
+    return hover && hover.id === id ? edgeOf(hover.point) : null;
   }
 
   /**
@@ -784,8 +885,11 @@ export class DrawingEngine {
     const drawing = this.find(hit.id);
     if (!drawing) return false;
     // A stroke's ends move it whole, as its line does (ours: TradingView doesn't say, §11); an
-    // anchored Pin's point moves it as its body does, on its pane (D5b).
-    const whole = isBrushTool(drawing.tool) || (drawing.anchored !== null && hit.handle === 0);
+    // anchored Pin's point moves it as its body does, on its pane (D5b); an anchored Table's
+    // corners still size it (D5c).
+    const whole =
+      isBrushTool(drawing.tool) ||
+      (drawing.anchored !== null && hit.handle === 0 && drawing.tool !== 'table');
     const handle = hit.handle !== null && whole ? null : hit.handle;
     const fixed = drawing.locked || this.settings.lockAll;
     if (cursor === 'eraser') {
@@ -800,8 +904,10 @@ export class DrawingEngine {
     const body = handle === null;
     const among = this.selected.includes(drawing.id);
     // A press on the text of the drawing selected alone, or on its "+ Add text", types in it when
-    // it's let go unmoved; a drag still moves it (D5a).
+    // it's let go unmoved; a drag still moves it (D5a). A Table's, in the cell pressed (D5c).
     const type = body && !input.mod && this.onTypingField(drawing.id, input);
+    const table = type ? this.shapeOn(input.pane, drawing.id)?.table : null;
+    const cell = table ? cellAt(table, { x: input.x, y: input.y }) : null;
     // Ctrl/⌘ on a drawing's body: a click adds it to the selection or takes it out, a drag clones
     // it, or every drawing selected with it (Help Center, How to clone drawings: "Multiselected
     // drawings can be copied as well").
@@ -831,6 +937,7 @@ export class DrawingEngine {
       click: adding ? 'toggle' : group ? 'only' : null,
       moved: false,
       type,
+      cell,
       boxOnly,
     };
     this.update();
@@ -949,7 +1056,9 @@ export class DrawingEngine {
       } else if (!drag.moved && drag.click === 'only') {
         this.setSelection([drag.id]);
       } else if (!drag.moved && drag.type) {
-        // A click on the text of the drawing selected alone: typing in it starts (D5a).
+        // A click on the text of the drawing selected alone: typing in it starts (D5a); a click
+        // on a Table's cell picks it and types in it (D5c).
+        if (drag.cell) this.setPicked(drag.id, drag.cell);
         this.setTyping(drag.id);
         this.hoverText = false;
         this.events.onType?.(drag.id, null);
@@ -1099,6 +1208,15 @@ export class DrawingEngine {
       }
     }
     if (best) return { id: best.id, handle: best.handle };
+    // Then a selected Table's borders, which size its rows and columns ("hover over the border
+    // you want to change … and you can drag it to the desired size": TradingView's Help Center,
+    // Table drawing tool; while it's selected is ours, provisional §11; D5c).
+    for (let i = shapes.length - 1; i >= 0; i--) {
+      const shape = shapes[i] as PlacedShape;
+      if (!shape.table || !this.resizable(shape.drawing)) continue;
+      const edge = edgeAt(shape.table, at);
+      if (edge) return { id: shape.drawing.id, handle: edgeHandle(edge) };
+    }
     // Then the text of the drawing selected alone, where a click types in it (its "+ Add text"
     // too): it's the selected drawing's, as its handles are, so a drawing over it doesn't take
     // the press, and a selected circle's middle, which shows "+ Add text" and no centre handle
@@ -1115,10 +1233,17 @@ export class DrawingEngine {
     // (TradingView's background hits rank below every drawing's lines: the capture's
     // MOVEPOINT_BACKGROUND, D4a; provisional, §11). A drawing's text ranks with its lines: a
     // Text's box is its body, a shape's text (or its "+ Add text") is clicked to type (D5a). A
-    // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b).
+    // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b),
+    // a Table's grid, its background shown or not, and a Signpost's pole and label (D5c).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
-      if (onLineOf(shape, at) || this.onTextOf(shape, at) || this.onNoteOf(shape, at)) {
+      if (
+        onLineOf(shape, at) ||
+        this.onTextOf(shape, at) ||
+        this.onNoteOf(shape, at) ||
+        (shape.table !== null && onTable(shape.table, at)) ||
+        (shape.signpost !== null && onSignpost(shape.signpost, at))
+      ) {
         return { id: shape.drawing.id, handle: null };
       }
     }
@@ -1141,9 +1266,11 @@ export class DrawingEngine {
     cursor: string | null;
     settings: DrawingSettings;
     typing: string | null;
+    picked: { id: string; cell: TableCell } | null;
   } {
     return {
       typing: this.typing,
+      picked: this.picked ? { id: this.picked.id, cell: { ...this.picked.cell } } : null,
       drawings: this.drawings.slice(),
       selection: this.selected.slice(),
       placing: this.placing
@@ -1229,6 +1356,9 @@ export class DrawingEngine {
       (shape.field?.box ? rectsMeet(shape.field.box, rect) : false) ||
       // A note's line, dot and solid parts (D5b).
       (shape.note ? noteTouches(shape.note, rect) : false) ||
+      // A Table's grid, a Signpost's pole and label (D5c).
+      (shape.table ? rectsMeet(shape.table.box, rect) : false) ||
+      (shape.signpost ? signpostTouches(shape.signpost, rect) : false) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -1242,6 +1372,9 @@ export class DrawingEngine {
     if (same) return;
     this.selected = ids;
     this.hoverText = false;
+    // A Table's cell stays picked only while it's selected alone (D5c).
+    const picked = this.picked;
+    if (picked && !(ids.length === 1 && ids[0] === picked.id)) this.setPicked(null, null);
     this.events.onSelect?.(ids.slice());
   }
 
@@ -1254,6 +1387,36 @@ export class DrawingEngine {
     this.typing = id;
     this.drawnCache.clear();
     this.shapeCache.clear();
+  }
+
+  /**
+   * A Table's cell picked, or none (D5c): its grid is laid out again, the cell typed in having a
+   * line to type on while it's empty.
+   */
+  private setPicked(id: string | null, cell: TableCell | null): void {
+    const before = this.picked;
+    const next = id !== null && cell !== null ? { id, cell } : null;
+    if (before?.id === next?.id && sameCell(before?.cell ?? null, next?.cell ?? null)) return;
+    this.picked = next;
+    this.drawnCache.clear();
+    this.shapeCache.clear();
+  }
+
+  /** The shape of a drawing on a pane, as shown now. */
+  private shapeOn(pane: number, id: string): PlacedShape | undefined {
+    return this.shapes(pane).find((item) => item.drawing.id === id);
+  }
+
+  /** A Table selected, free to change: its borders size its rows and columns (D5c). */
+  private resizable(drawing: Drawing): boolean {
+    const { settings } = this;
+    return (
+      this.selected.includes(drawing.id) &&
+      !drawing.locked &&
+      !settings.lockAll &&
+      settings.tool === null &&
+      settings.cursor !== 'eraser'
+    );
   }
 
   /**
@@ -1276,14 +1439,19 @@ export class DrawingEngine {
 
   /** The pointer is on the text a click types in, of this drawing, on the pane it's over (D5a). */
   private onTypingField(id: string, input: PointerInput): boolean {
-    const shape = this.shapes(input.pane).find((item) => item.drawing.id === id);
+    const shape = this.shapeOn(input.pane, id);
     if (!shape || !this.typeable(shape.drawing)) return false;
-    const field = shape.field ?? this.addTextField(shape);
-    return field !== null && onField(field, { x: input.x, y: input.y });
+    return this.onTextOf(shape, { x: input.x, y: input.y });
   }
 
-  /** On a drawing's text (D5a): a Text's box, a shape's text, or a selected shape's "+ Add text". */
+  /**
+   * On a drawing's text (D5a): a Text's box, a shape's text, or a selected shape's "+ Add text";
+   * a Table's cells, a Signpost's label, which its text is centred in, narrower than the field
+   * typed in (D5c).
+   */
   private onTextOf(shape: PlacedShape, at: Pt): boolean {
+    if (shape.table) return cellAt(shape.table, at) !== null;
+    if (shape.signpost) return onBody(shape.signpost.label, at);
     const field = shape.field ?? this.addTextField(shape);
     return field !== null && onField(field, at);
   }
@@ -1446,6 +1614,13 @@ export class DrawingEngine {
       const whole = this.completedShape(tool, placing.pane, points.slice(0, 2));
       if (whole) return this.newOf(PREVIEW_ID, tool, whole, key);
     }
+    // A Signpost shows on its bar, its label where the pointer is (D5c).
+    if (tool === 'signpost') {
+      return (
+        this.signpostPlaced(placing, PREVIEW_ID) ??
+        this.newOf(PREVIEW_ID, tool, points.slice(0, 1), key)
+      );
+    }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
@@ -1478,6 +1653,8 @@ export class DrawingEngine {
       field: null,
       label: null,
       note: null,
+      table: null,
+      signpost: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -1492,6 +1669,8 @@ export class DrawingEngine {
     // The Arrow is the trend line in all but its menu (D4c): drawn as the line tools are, below.
     const { tool } = drawing;
     if (tool === 'text') return own ? this.textShape(shape) : null;
+    if (tool === 'table') return own ? this.tableShape(shape) : null;
+    if (tool === 'signpost') return own ? this.signpostShape(shape) : null;
     if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -1716,6 +1895,106 @@ export class DrawingEngine {
     shape.field = parts.field;
     if (anchored) shape.axis = [];
     return shape;
+  }
+
+  /**
+   * A Table on its own pane (D5c), from table.ts: its grid hanging from its point, or where it's
+   * anchored on its pane (as the Text's, D5a), its rings at its corners, its cell picked laid out
+   * to be typed in while it is. It marks its point, its top left, on the axes while selected
+   * (TradingView's image of a selected Table, September 2025), unless it's anchored.
+   */
+  private tableShape(shape: PlacedShape): PlacedShape | null {
+    const { drawing, size } = shape;
+    const at = this.tablePoint(drawing, shape.points[0] ?? null, size);
+    if (!at) return null;
+    const picked = this.picked;
+    const typing = this.typing === drawing.id && picked?.id === drawing.id ? picked.cell : null;
+    const layout = this.layoutOf(drawing, at, typing);
+    shape.table = layout;
+    shape.handles = tableHandles(layout);
+    shape.points = [at];
+    if (drawing.anchored) shape.axis = [];
+    return shape;
+  }
+
+  /** A Table's top left on its pane: where it's anchored, or its point. */
+  private tablePoint(drawing: Drawing, point: Pt | null, size: Size): Pt | null {
+    const { anchored } = drawing;
+    return anchored ? { x: anchored.x * size.width, y: anchored.y * size.height } : point;
+  }
+
+  /** A Table's grid from its top left, the cell typed in given (D5c). */
+  private layoutOf(drawing: Drawing, at: Pt, typing: TableCell | null): TableLayout {
+    return layoutTable({
+      at,
+      table: drawing.table ?? newTable(),
+      text: drawing.style.text,
+      family: this.family(),
+      measure: this.measure,
+      typing,
+    });
+  }
+
+  /**
+   * A Signpost on its own pane (D5c), from signpost.ts: on its bar, its label at its position
+   * from the bar's high or low (from the pane's middle where there's no bar), its square at its
+   * label's far edge. It marks its bar's time on the time axis while selected, no price: its
+   * price is its position's (TradingView's Help Center: "Price 1: … a vertical position % and
+   * bar").
+   */
+  private signpostShape(shape: PlacedShape): PlacedShape | null {
+    const { drawing, pane, size } = shape;
+    const [at] = shape.points;
+    const [point] = drawing.points;
+    if (!at || !point) return null;
+    const parts = signpostParts({
+      x: at.x,
+      bar: this.barSpanAt(pane, point.time),
+      position: drawing.position ?? SIGNPOST_POSITION,
+      size,
+      text: drawing.style.text,
+      family: this.family(),
+      measure: this.measure,
+      exact: this.typing === drawing.id,
+    });
+    shape.signpost = parts;
+    shape.handles = [parts.handle];
+    shape.field = parts.field;
+    shape.points = [{ x: at.x, y: parts.handle.y }];
+    shape.axis = [{ x: at.x, y: null, price: point.price, time: point.time }];
+    return shape;
+  }
+
+  /**
+   * The bar at a time on the price pane, its high and its low on the pane, the higher first
+   * (whichever way the scale runs): the bar at or before the time, as a longer interval's holds
+   * it. Null on another pane, off the bars, or where its prices can't be placed now (D5c).
+   */
+  private barSpanAt(pane: number, time: number): BarSpan | null {
+    if (this.host.paneKey(pane) !== null) return null;
+    const logical = this.timeMap().logicalOf(time);
+    if (!Number.isFinite(logical)) return null;
+    const bar = this.host.bars()[Math.floor(logical)];
+    if (!bar) return null;
+    const high = this.host.priceToY(pane, bar.high);
+    const low = this.host.priceToY(pane, bar.low);
+    if (high === null || low === null) return null;
+    return { high: Math.min(high, low), low: Math.max(high, low) };
+  }
+
+  /**
+   * A Signpost on a bar with its label's far edge at `y` on its pane: its position for that
+   * (`positionAt`), its price where its position puts the edge (D5c). Null when it can't be
+   * placed now.
+   */
+  private signpostAt(base: Drawing, pane: number, time: number, y: number): Drawing | null {
+    const size = this.host.paneSize(pane);
+    if (!size || size.height <= 0) return null;
+    const bar = this.barSpanAt(pane, time);
+    const position = positionAt(y, bar, size.height);
+    const price = this.host.yToPrice(pane, edgeOfPosition(position, bar, size.height));
+    if (price === null) return null;
+    return { ...base, points: [{ time, price }], position };
   }
 
   /** A price on a pane as its scale writes it (D5b). */
@@ -1994,10 +2273,16 @@ export class DrawingEngine {
     const { index, points } = placing;
     placing.shift = input.shift;
     // Shift keeps the second point at 45° steps from the first, where the tool has that rule; a
-    // rectangle's makes a square (D4a).
+    // rectangle's makes a square (D4a). A Signpost's second click sets its label's height alone,
+    // where the pointer is, no magnet (D5c).
     const other = index === 1 && shift45(placing.tool) ? points[0] : undefined;
     const square = placing.tool === 'rectangle' && index === 1 && input.shift ? points[0] : null;
-    const point = square ? this.squareAt(input, square) : this.anchorAt(input, other);
+    const point =
+      placing.tool === 'signpost' && index === 1
+        ? this.pointAt(input.pane, input.x, input.y, null)
+        : square
+          ? this.squareAt(input, square)
+          : this.anchorAt(input, other);
     if (point) {
       points[index] = point;
       // The points after it wait on it (a three-point tool's third while its second is placed).
@@ -2016,8 +2301,15 @@ export class DrawingEngine {
     if (!placing) return;
     this.stopPlacing();
     const points = this.placedOf(placing);
-    if (!degenerate(placing.tool, points)) {
-      const made = this.newOf(this.newId(), placing.tool, points, placing.key);
+    const id = degenerate(placing.tool, points) ? null : this.newId();
+    // A Signpost keeps its bar and its label's position (D5c).
+    const made =
+      id === null
+        ? null
+        : placing.tool === 'signpost'
+          ? this.signpostPlaced(placing, id)
+          : this.newOf(id, placing.tool, points, placing.key);
+    if (made) {
       // A polyline closed on its first point, with three corners or more (D4b).
       const drawing = placing.closed && points.length >= 3 ? { ...made, closed: true } : made;
       if (typedAtOnce(drawing.tool)) {
@@ -2025,7 +2317,9 @@ export class DrawingEngine {
         // GIF of placing a Text, November 2024; its blog's image of a Note, 3 October 2024; its
         // GIF of a Callout, November 2024), and kept only once it has some text (the Charting
         // Library's v29.3.0: an empty text box isn't saved): the app adds it as it's typed (D5a,
-        // D5b; a Note's and a Callout's rule is ours, provisional §11).
+        // D5b; a Note's and a Callout's rule is ours, provisional §11). A Signpost's too ("Place
+        // the cursor where you want to place the Signpost. Enter the text you want to display on
+        // the Signpost": TradingView's blog, Signposts in the Chart Window, 2020; D5c).
         this.drawings = [...this.drawings, drawing];
         this.setSelection([drawing.id]);
         this.setTyping(drawing.id);
@@ -2115,6 +2409,8 @@ export class DrawingEngine {
    */
   private placedOf(placing: Placing): DrawingPoint[] {
     const { tool, points, pane } = placing;
+    // A Signpost's bar: its second click is its label's height, not a point (D5c).
+    if (tool === 'signpost') return points.slice(0, 1);
     if (isClickTool(tool)) return withoutRepeats(points.slice(0, placing.index));
     if (isBrushTool(tool)) return withoutRepeats(points);
     if (tool === 'curve' || tool === 'double-curve' || this.circleNow(placing)) {
@@ -2124,6 +2420,21 @@ export class DrawingEngine {
     const at = this.toLogical(pane, points);
     if (!at) return points;
     return this.fromLogical(pane, placedPoints(tool, at), points, at) ?? points;
+  }
+
+  /**
+   * A Signpost being placed (D5c): on the bar its first click is on, its label's far edge where
+   * its second click, or the pointer, is ("click on the chart to establish the anchor point.
+   * Next, drag your cursor to position the text box. Click a second time to lock the label's
+   * distance in place": TradingView's Help Center, Signpost drawing tool). Null when it can't be
+   * placed now.
+   */
+  private signpostPlaced(placing: Placing, id: string): Drawing | null {
+    const [bar, to] = placing.points;
+    const y = to ? this.host.priceToY(placing.pane, to.price) : null;
+    if (!bar || y === null) return null;
+    const made = this.newOf(id, 'signpost', [bar], placing.key);
+    return this.signpostAt(made, placing.pane, bar.time, y);
   }
 
   /**
@@ -2245,6 +2556,21 @@ export class DrawingEngine {
         this.update();
         return;
       }
+      // A Table's corner sizes it, its border a row or a column; a Signpost's square sets its
+      // label's height on its bar (D5c).
+      if (base.tool === 'table' || base.tool === 'signpost') {
+        const [point] = base.points;
+        const next =
+          base.tool === 'table'
+            ? this.dragTable(base, drag.handle, input, drag.start)
+            : point
+              ? this.signpostAt(base, input.pane, point.time, input.y)
+              : null;
+        if (!next) return;
+        drag.current = [next];
+        this.update();
+        return;
+      }
       const channel = this.dragChannel(base, drag.handle, input);
       if (channel === null) return;
       if (channel) {
@@ -2313,6 +2639,7 @@ export class DrawingEngine {
    */
   private movedBy(base: Drawing, bars: number, dy: number, dx = 0): Drawing | null {
     const { anchored } = base;
+    if (base.tool === 'signpost') return this.signpostMoved(base, bars, dy);
     if (anchored) {
       if (dx === 0 && dy === 0) return base;
       const pane = this.host.paneIndex(base.pane);
@@ -2336,6 +2663,107 @@ export class DrawingEngine {
       points.push({ time, price });
     }
     return { ...base, points };
+  }
+
+  /**
+   * A Signpost moved by whole bars and `dy` px (D5c): to the bar as many along, its label's far
+   * edge as far up or down from where it shows, its position worked out again against the bar
+   * it's on then, so the label follows the pointer. Itself when it doesn't move; null when it
+   * can't be placed now.
+   */
+  private signpostMoved(base: Drawing, bars: number, dy: number): Drawing | null {
+    if (bars === 0 && dy === 0) return base;
+    const pane = this.host.paneIndex(base.pane);
+    const [point] = base.points;
+    if (pane === null || !point) return null;
+    // Where the drawing given shows its label, not the one a drag shows now.
+    const far = this.drawnSignpost(base, pane)?.handle.y;
+    if (far === undefined) return null;
+    const map = this.timeMap();
+    const time = bars === 0 ? point.time : map.timeOf(map.logicalOf(point.time) + bars);
+    return this.signpostAt(base, pane, time, far + dy);
+  }
+
+  /**
+   * A Signpost moved by the arrow keys (D5c): along by whole bars, its position kept; up or down
+   * by a per cent of its position a px, so its label goes on past its bar, from over it to under
+   * it (a px from where it shows would stop at its bar, which the label keeps clear of: ours,
+   * provisional §11). Itself when it doesn't move; null when it can't be placed now.
+   */
+  private signpostNudged(base: Drawing, bars: number, dy: number): Drawing | null {
+    if (bars === 0 && dy === 0) return base;
+    const pane = this.host.paneIndex(base.pane);
+    const size = pane === null ? null : this.host.paneSize(pane);
+    const [point] = base.points;
+    if (pane === null || !size || size.height <= 0 || !point) return null;
+    const map = this.timeMap();
+    const time = bars === 0 ? point.time : map.timeOf(map.logicalOf(point.time) + bars);
+    const was = base.position ?? SIGNPOST_POSITION;
+    const position = Math.min(100, Math.max(-100, was - dy));
+    // At 100 or -100, a press further leaves it as it is: no save and no undo step.
+    if (bars === 0 && position === was) return base;
+    const bar = this.barSpanAt(pane, time);
+    const price = this.host.yToPrice(pane, edgeOfPosition(position, bar, size.height));
+    if (price === null || !Number.isFinite(time)) return null;
+    return { ...base, points: [{ time, price }], position };
+  }
+
+  /** A Signpost's parts on its pane as the drawing given has them, worked out afresh. */
+  private drawnSignpost(drawing: Drawing, pane: number): SignpostParts | null {
+    const size = this.host.paneSize(pane);
+    return size ? (this.shapeOf(drawing, pane, size, true)?.signpost ?? null) : null;
+  }
+
+  /**
+   * A Table's corner or border dragged (D5c): a corner where the pointer is, the corner across
+   * from it staying, its columns and rows scaled to fit, none under its least (its top left
+   * moving with a top or left corner, as a share of the pane where it's anchored); a border by
+   * as far as the pointer has gone, its column or row alone. Null when it can't be placed now.
+   */
+  private dragTable(
+    base: Drawing,
+    handle: number,
+    input: PointerInput,
+    start: PointerInput,
+  ): Drawing | null {
+    const table = base.table;
+    const size = this.host.paneSize(input.pane);
+    const [point] = base.points;
+    if (!table || !size || size.width <= 0 || size.height <= 0 || !point) return null;
+    const x = this.timeToX(point.time);
+    const y = this.host.priceToY(input.pane, point.price);
+    const at = this.tablePoint(base, x === null || y === null ? null : { x, y }, size);
+    if (!at) return null;
+    const layout = this.layoutOf(base, at, null);
+    const edge = edgeOf(handle);
+    if (edge) {
+      const dx = Math.round(input.x - start.x);
+      const dy = Math.round(input.y - start.y);
+      const next = resizeEdge(table, layout, edge, dx, dy);
+      return next === table ? base : { ...base, table: next };
+    }
+    const sized = resizeTable(layout, handle, { x: input.x, y: input.y });
+    const resized = { ...base, table: { ...table, widths: sized.widths, heights: sized.heights } };
+    // Its top left moves with a left corner across and a top one down; the others keep it as
+    // it was, to the last digit.
+    const left = handle === 0 || handle === 1;
+    const top = handle === 0 || handle === 2;
+    if (!left && !top) return resized;
+    const { anchored } = base;
+    if (anchored) {
+      return {
+        ...resized,
+        anchored: {
+          x: left ? share(sized.left / size.width) : anchored.x,
+          y: top ? share(sized.top / size.height) : anchored.y,
+        },
+      };
+    }
+    const logical = left ? this.host.xToLogical(sized.left) : null;
+    const time = logical === null ? point.time : this.timeMap().timeOf(logical);
+    const price = top ? this.host.yToPrice(input.pane, sized.top) : point.price;
+    if (price === null || !Number.isFinite(time)) return null;
+    return { ...resized, points: [{ time, price }] };
   }
 
   /**
@@ -2425,18 +2853,40 @@ export class DrawingEngine {
 
   /**
    * The cursor: a crosshair while drawing, a pointer over a drawing, an I-beam over the text a
-   * click types in (D5a), and otherwise the cursor mode's (provisional, §11).
+   * click types in (D5a), a resize cursor over a selected Table's border and while it's dragged
+   * (D5c), and otherwise the cursor mode's (provisional, §11).
    */
   private updateCursor(): void {
     const { tool, cursor } = this.settings;
     let next: string | null;
     if (tool || this.placing) next = 'crosshair';
     else if (this.drag || this.hover) {
-      next = cursor === 'eraser' ? 'eraser' : !this.drag && this.hoverText ? 'text' : 'pointer';
+      next =
+        cursor === 'eraser'
+          ? 'eraser'
+          : (this.edgeCursor() ?? (!this.drag && this.hoverText ? 'text' : 'pointer'));
     } else next = cursor === 'cross' ? 'crosshair' : cursor === 'arrow' ? 'default' : cursor;
     if (next === this.cursor) return;
     this.cursor = next;
     this.host.setCursor(next);
+  }
+
+  /**
+   * Over a Table's border, or dragging it: a column's ⇔, a row's ⇕, both where they cross (ours:
+   * TradingView's cursors there aren't seen, provisional §11; D5c). Null elsewhere.
+   */
+  private edgeCursor(): string | null {
+    const drag = this.drag;
+    const at = drag
+      ? drag.handle === null
+        ? null
+        : { id: drag.id, point: drag.handle }
+      : this.hoverHandle;
+    if (!at || this.find(at.id)?.tool !== 'table') return null;
+    const edge = edgeOf(at.point);
+    if (!edge) return null;
+    if (edge.row !== null && edge.column !== null) return 'move';
+    return edge.row !== null ? 'row-resize' : 'col-resize';
   }
 }
 
@@ -2477,9 +2927,12 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
   return samePoint(a, b);
 }
 
-/** The tools typed in at once when placed: the Text (D5a), the Note and the Callout (D5b). */
+/**
+ * The tools typed in at once when placed: the Text (D5a), the Note and the Callout (D5b), the
+ * Signpost (D5c). A Table isn't: its cells are typed in once one is clicked.
+ */
 function typedAtOnce(tool: DrawingTool): boolean {
-  return tool === 'text' || tool === 'note' || tool === 'callout';
+  return tool === 'text' || tool === 'note' || tool === 'callout' || tool === 'signpost';
 }
 
 /**
@@ -2490,10 +2943,11 @@ function typedAtOnce(tool: DrawingTool): boolean {
  * Arrow Marker, D4c). A rectangle's Shift makes a square instead; a triangle, an arc and the
  * curves have none ("Removed Shift rules TV does not have: … triangle", the capture's changelog),
  * nor the Path, Polyline, Brush and Highlighter, which that list leaves out too (D4b), nor the
- * notes, which TradingView's sources give none (ours, provisional §11; D5b).
+ * notes, which TradingView's sources give none (ours, provisional §11; D5b), nor a Table or a
+ * Signpost, which have one point (D5c).
  */
 function shift45(tool: DrawingTool): boolean {
-  if (isNoteTool(tool)) return false;
+  if (isNoteTool(tool) || tool === 'table' || tool === 'signpost') return false;
   if (!isGeometricTool(tool) || isLineTool(tool)) return true;
   return (
     tool === 'circle' ||

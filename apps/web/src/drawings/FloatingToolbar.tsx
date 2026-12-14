@@ -15,6 +15,8 @@ import { ColorEditor, LineStyles, LineWidths } from './ColorEditor';
 import styles from './Drawings.module.css';
 import { drawingStore } from './drawingStore';
 import {
+  AddColumnIcon,
+  AddRowIcon,
   AnchorIcon,
   FillColorIcon,
   GripIcon,
@@ -56,7 +58,9 @@ function readPlace(): Place | null {
  * TradingView's floating toolbar for the drawings selected (docs/SPEC.md §5.27, §7.8): moved by
  * its grip and left where it's put. After the grip, in TradingView's order (toolbarButtons):
  * Templates (D3b), while they're all of one tool (Help Center, How to apply a template to several
- * tools of the same type at once?), its menu without "Save…" for several; the line's color; a
+ * tools of the same type at once?), its menu without "Save…" for several; a Table's Add column
+ * and Add row, right of its cell picked or below it, at the end with none (its Help Center,
+ * Table drawing tool; D5c); the line's color; a
  * filled shape's Background; the Text color (T), a Text's always, a circle's and an ellipse's once
  * it has text or while it's typed in; a Text's size; the line's thickness, "— 2px", its line as
  * thick as the drawing's; the Line style, for the tools whose line has one (a rectangle's and a
@@ -84,7 +88,10 @@ export function FloatingToolbar({
   drawings: readonly Drawing[];
   /** The drawing whose text is being typed on the chart, if any (D5a). */
   typing: string | null;
-  /** Places a drawing anchored, or back on the bars and prices (the anchor); none yet, no anchor. */
+  /**
+   * Places a drawing anchored, or back on the bars and prices (the anchor); a Table's cell
+   * picked, which its rows and columns go after (D5c). None yet, no anchor.
+   */
   chart: ChartController | null;
   /** Lock all drawings is on: none can be removed. */
   lockAll: boolean;
@@ -111,6 +118,7 @@ export function FloatingToolbar({
   const removable = !lockAll && !allLocked;
   const {
     templates: oneTool,
+    table,
     lineColor,
     fill,
     text,
@@ -230,6 +238,43 @@ export function FloatingToolbar({
         >
           <TemplatesIcon />
         </button>
+      )}
+      {table && (
+        <>
+          {/* The menu's words (TradingView's toolbar's own aren't seen; provisional §11). */}
+          <button
+            type="button"
+            className={styles.tool}
+            aria-label="Add column to right"
+            title="Add column to right"
+            disabled={!table.column}
+            onClick={() =>
+              drawingStore.addTableLine(
+                drawing.id,
+                'column',
+                chart?.drawingPickedCell(drawing.id) ?? null,
+              )
+            }
+          >
+            <AddColumnIcon />
+          </button>
+          <button
+            type="button"
+            className={styles.tool}
+            aria-label="Add row below"
+            title="Add row below"
+            disabled={!table.row}
+            onClick={() =>
+              drawingStore.addTableLine(
+                drawing.id,
+                'row',
+                chart?.drawingPickedCell(drawing.id) ?? null,
+              )
+            }
+          >
+            <AddRowIcon />
+          </button>
+        </>
       )}
       {lineColor && (
         <button

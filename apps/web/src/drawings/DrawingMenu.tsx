@@ -1,7 +1,10 @@
 import type { ChartController } from '@tradingnerd/chart';
 import {
   availableMoves,
+  canAdd,
+  canRemove,
   type Drawing,
+  type DrawingTable,
   type GroupItem,
   groupState,
   INTERVAL_PRESET_NAMES,
@@ -11,6 +14,7 @@ import {
   PITCHFORK_TOOLS,
   type Resolution,
   sameParent,
+  type TableCell,
   TOOL_OPTIONS,
   VISUAL_ORDER_MOVES,
   VISUAL_ORDER_NAMES,
@@ -19,6 +23,8 @@ import { commandShortcut, dragShortcut, isMac } from '../lib/platform';
 import { PopupMenu, type PopupMenuEntry } from '../watchlist/PopupMenu';
 import { drawingStore, type ToolbarPrefs, useDrawings } from './drawingStore';
 import {
+  AddColumnIcon,
+  AddRowIcon,
   CloneIcon,
   FolderPlusIcon,
   HideIcon,
@@ -49,7 +55,8 @@ export const removeShortcut = () => (isMac() ? '⌫' : 'Del');
  * otherwise: its GIFs of December 2021 and November 2024), its moves that can't change anything
  * greyed out. Each acts on every drawing given; Remove leaves the locked ones, as the Delete key
  * does. The chart's menu of Texts has Anchor, checked while they're anchored, in its own section
- * before Lock (TradingView's image of a table's menu, 2025: "Anchor" ✓; D5a).
+ * before Lock (TradingView's image of a table's menu, 2025: "Anchor" ✓; D5a). The chart's menu of
+ * a Table opens with its rows and columns (`tableEntries`; D5c).
  */
 export function drawingEntries({
   chosen,
@@ -72,8 +79,11 @@ export function drawingEntries({
   templates: TemplatesState;
   /** The chart's interval, which Visibility on intervals' quick choices start from. */
   resolution: Resolution | null;
-  /** The chart's menu: Anchor places the drawings anchored, or back on the bars and prices. */
-  chart?: Pick<ChartController, 'drawingAnchored'> | null | undefined;
+  /**
+   * The chart's menu: Anchor places the drawings anchored, or back on the bars and prices; a
+   * Table's rows and columns go after its cell picked (D5c).
+   */
+  chart?: Pick<ChartController, 'drawingAnchored' | 'drawingPickedCell'> | null | undefined;
   /** Selects drawings just added (Clone). */
   onSelect(ids: readonly string[]): void;
   onSettings(): void;
@@ -165,7 +175,12 @@ export function drawingEntries({
           },
         ]
       : [];
+  const table: PopupMenuEntry[] =
+    chart && oneDrawing && first.table
+      ? tableEntries(first, first.table, chart.drawingPickedCell(first.id))
+      : [];
   return [
+    ...table,
     ...(oneDrawing || !onObjectTree
       ? [...template, ...visualOrder, intervals, ...objectTree]
       : [...objectTree, ...template, ...visualOrder, intervals]),
@@ -211,6 +226,54 @@ export function drawingEntries({
     },
     'separator',
     { label: 'Settings…', icon: <SettingsIcon />, onSelect: onSettings },
+  ];
+}
+
+/**
+ * The first sections of a Table's menu on the chart (D5c), as TradingView's images show them (its
+ * Help Center, Table drawing tool, September 2025): "Add column to right" and "Add row below",
+ * then, while a cell is picked, "Remove row" and "Remove column" ("Select the cell in it to
+ * delete a row or column and use the context menu"). Each is greyed out where it can't act: the
+ * last row or column, a full table, a locked one (provisional §11).
+ */
+function tableEntries(
+  drawing: Drawing,
+  table: DrawingTable,
+  cell: TableCell | null,
+): PopupMenuEntry[] {
+  const { id, locked } = drawing;
+  const removing: PopupMenuEntry[] = cell
+    ? [
+        {
+          label: 'Remove row',
+          icon: <TrashIcon />,
+          disabled: locked || !canRemove(table, 'row'),
+          onSelect: () => drawingStore.removeTableLine(id, 'row', cell),
+        },
+        {
+          label: 'Remove column',
+          icon: <TrashIcon />,
+          disabled: locked || !canRemove(table, 'column'),
+          onSelect: () => drawingStore.removeTableLine(id, 'column', cell),
+        },
+        'separator',
+      ]
+    : [];
+  return [
+    {
+      label: 'Add column to right',
+      icon: <AddColumnIcon />,
+      disabled: locked || !canAdd(table, 'column'),
+      onSelect: () => drawingStore.addTableLine(id, 'column', cell),
+    },
+    {
+      label: 'Add row below',
+      icon: <AddRowIcon />,
+      disabled: locked || !canAdd(table, 'row'),
+      onSelect: () => drawingStore.addTableLine(id, 'row', cell),
+    },
+    'separator',
+    ...removing,
   ];
 }
 

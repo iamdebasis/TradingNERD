@@ -10,7 +10,7 @@ import type {
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
 import type { AxisPoint, DrawingEngine, PlacedShape } from './DrawingEngine';
 import { along, type Pt, type Rect } from './geometry';
-import { drawNoteBody, drawNoteDot, noteShift } from './notePaint';
+import { drawNoteBody, drawNoteDot, drawSignpost, noteShift } from './notePaint';
 import type { NoteBody, NoteParts } from './notes';
 import {
   cutSegment,
@@ -39,6 +39,8 @@ import {
   withAlpha,
 } from './paint';
 import { statsRows } from './stats';
+import type { TableLayout } from './table';
+import { drawTable } from './tablePaint';
 import { borderWidth, PLACEHOLDER_ALPHA, type TextField } from './textBox';
 
 /** What a pane's drawing layer needs of the chart around it. */
@@ -350,6 +352,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       this.drawNote(ctx, shape, shape.note, under);
       return;
     }
+    if (shape.table) {
+      this.drawTableShape(ctx, shape, shape.table);
+      return;
+    }
+    if (shape.signpost) {
+      drawSignpost(ctx, shape.signpost, this.host.engine.typingId() === shape.drawing.id);
+      return;
+    }
     const { drawing, segment } = shape;
     const { style } = drawing;
     const options = TOOL_OPTIONS[drawing.tool];
@@ -467,6 +477,29 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     // A Price note's along its line.
     if (text && !text.box) drawField(ctx, text, text.placeholder ? PLACEHOLDER_ALPHA : 1);
     if (note.dot) drawNoteDot(ctx, note.dot, this.host.background);
+  }
+
+  /**
+   * A Table (D5c): its background (when it's on) and its lines in its Border's color, its cells'
+   * text (but the cell typed in, which the app's field shows), the picked cell's blue edge, and
+   * the band of a border under the pointer or dragged; only the cells on its pane are written.
+   */
+  private drawTableShape(ctx: CanvasRenderingContext2D, shape: PlacedShape, layout: TableLayout) {
+    const { drawing, size } = shape;
+    const { style } = drawing;
+    const { engine } = this.host;
+    const picked = engine.pickedCell(drawing.id);
+    drawTable(
+      ctx,
+      layout,
+      { fill: style.fill.on ? style.fill.color : null, border: style.color },
+      {
+        typed: engine.typingId() === drawing.id ? picked : null,
+        picked,
+        edge: engine.tableEdge(drawing.id),
+      },
+      { left: 0, top: 0, right: size.width, bottom: size.height },
+    );
   }
 
   /** A Pin's text box (D5b): its shadow, background and border, its text, on whole device pixels. */

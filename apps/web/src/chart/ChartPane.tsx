@@ -1,5 +1,5 @@
 import { ChartController } from '@tradingnerd/chart';
-import { parseResolution, type SymbolInfo } from '@tradingnerd/core';
+import { parseResolution, type SymbolInfo, type TableCell } from '@tradingnerd/core';
 import type { SymbolContext } from '@tradingnerd/indicators';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { marketApi, searchApi } from '../data/api';
@@ -218,8 +218,9 @@ export function ChartPane({
         onMenu: (_id, x, y) => setDrawingMenu({ x, y }),
         // A new drawing starts in its tool's last style (D3b).
         styleOf: toolStyles.styleOf,
-        // Its text typed on the chart, in the field over it (D5a).
-        onType: (id, added) => drawingStore.beginTyping(id, added),
+        // Its text typed on the chart, in the field over it (D5a); a Table's in its cell picked
+        // (D5c).
+        onType: (id, added) => drawingStore.beginTyping(id, added, created.drawingPickedCell(id)),
       },
     });
     values.chart = created;
@@ -553,7 +554,14 @@ export function ChartPane({
       {chart && drawings.typing !== null && (
         // Keyed apart from the floating toolbar beside it, keyed by its drawings' ids: a ":" is in
         // no drawing's id, so the two never share a key (React would then keep the field open).
-        <DrawingTextEditor key={`typing:${drawings.typing}`} chart={chart} id={drawings.typing} />
+        // A Table's cell has a field of its own, so Tab's next cell starts with its own text
+        // (D5c).
+        <DrawingTextEditor
+          key={`typing:${drawings.typing}:${cellKey(drawings.typingCell)}`}
+          chart={chart}
+          id={drawings.typing}
+          cell={drawings.typingCell}
+        />
       )}
       <Legend
         ref={legend}
@@ -646,6 +654,9 @@ export function ChartPane({
     </div>
   );
 }
+
+/** A Table's cell typed in, as part of the typing field's key; "" for none (D5c). */
+const cellKey = (cell: TableCell | null) => (cell ? `${cell.row},${cell.column}` : '');
 
 const sameErrors = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
   a.size === b.size && [...a].every(([id, message]) => b.get(id) === message);

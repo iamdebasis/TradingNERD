@@ -1374,3 +1374,153 @@ describe('the notes typed on the chart (D5b)', () => {
     expect(gateway.held.get(SYMBOL)?.map((drawing) => drawing.id)).toEqual([...tools]);
   });
 });
+
+describe('a Table typed in, and its rows and columns (D5c)', () => {
+  const SYMBOL = 'BINANCE:XRPUSDT';
+  const at = { time: 1_700_000_000, price: 1 };
+  /** A 3 × 3 Table, A to I row by row. */
+  const lettered = (id = 'g'): Drawing => {
+    const drawing = newDrawing(id, 'table', [at]);
+    const table = drawing.table as NonNullable<Drawing['table']>;
+    return {
+      ...drawing,
+      table: {
+        ...table,
+        cells: [
+          ['A', 'B', 'C'],
+          ['D', 'E', 'F'],
+          ['G', 'H', 'I'],
+        ],
+      },
+    };
+  };
+  const cellsOf = (store: DrawingStore, id = 'g') =>
+    store.get().drawings.find((drawing) => drawing.id === id)?.table?.cells;
+
+  it('types in the cell picked, Tab going on in another in the same undo step, then saves', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.edit([newDrawing('g', 'table', [at])]);
+    store.beginTyping('g', null, { row: 0, column: 0 });
+    expect(store.get().typingCell).toEqual({ row: 0, column: 0 });
+    store.typed('g', 'Entry');
+    store.typeInCell({ row: 0, column: 1 });
+    expect(store.get().typingCell).toEqual({ row: 0, column: 1 });
+    store.typed('g', 'Exit');
+    expect(cellsOf(store)?.[0]).toEqual(['Entry', 'Exit', '']);
+    // The cells' text alone: the drawing's own text stays empty.
+    expect(store.get().drawings[0]?.style.text.value).toBe('');
+    store.endTyping();
+    expect(store.get().typingCell).toBeNull();
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.[0]?.table?.cells[0]).toEqual(['Entry', 'Exit', '']);
+    store.undo();
+    expect(cellsOf(store)?.[0]).toEqual(['', '', '']);
+    store.redo();
+    expect(cellsOf(store)?.[0]).toEqual(['Entry', 'Exit', '']);
+  });
+
+  it('types in another drawing’s own text when given a cell, and moves no cell without a Table', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([newDrawing('r', 'rectangle', [at, { time: 1_700_003_600, price: 2 }])]);
+    store.beginTyping('r', null, { row: 0, column: 0 });
+    expect(store.get().typingCell).toBeNull();
+    store.typeInCell({ row: 1, column: 1 });
+    expect(store.get().typingCell).toBeNull();
+    store.typed('r', 'Zone');
+    expect(store.get().drawings[0]?.style.text.value).toBe('Zone');
+  });
+
+  it('adds a row below the cell and a column right of it, at the end with none, each one step', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([lettered()]);
+    const before = store.get().drawings;
+    store.addTableLine('g', 'row', { row: 0, column: 0 });
+    expect(cellsOf(store)).toEqual([
+      ['A', 'B', 'C'],
+      ['', '', ''],
+      ['D', 'E', 'F'],
+      ['G', 'H', 'I'],
+    ]);
+    store.addTableLine('g', 'column', null);
+    expect(cellsOf(store)?.[0]).toEqual(['A', 'B', 'C', '']);
+    expect(store.get().drawings[0]?.table?.widths).toHaveLength(4);
+    store.undo();
+    expect(cellsOf(store)?.[0]).toEqual(['A', 'B', 'C']);
+    store.undo();
+    expect(store.get().drawings).toBe(before);
+  });
+
+  it('removes the cell’s row or column, never the last one', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([lettered()]);
+    store.removeTableLine('g', 'row', { row: 1, column: 1 });
+    expect(cellsOf(store)).toEqual([
+      ['A', 'B', 'C'],
+      ['G', 'H', 'I'],
+    ]);
+    store.removeTableLine('g', 'column', { row: 0, column: 0 });
+    expect(cellsOf(store)).toEqual([
+      ['B', 'C'],
+      ['H', 'I'],
+    ]);
+    store.removeTableLine('g', 'row', { row: 0, column: 0 });
+    store.removeTableLine('g', 'column', { row: 0, column: 0 });
+    expect(cellsOf(store)).toEqual([['I']]);
+    const one = store.get().drawings;
+    store.removeTableLine('g', 'row', { row: 0, column: 0 });
+    store.removeTableLine('g', 'column', { row: 0, column: 0 });
+    expect(store.get().drawings).toBe(one);
+  });
+
+  it('ends typing before a row goes, what was typed a step of its own', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([lettered()]);
+    store.beginTyping('g', null, { row: 1, column: 1 });
+    store.typed('g', 'E2');
+    store.removeTableLine('g', 'row', { row: 1, column: 1 });
+    expect(store.get().typing).toBeNull();
+    expect(cellsOf(store)?.map((row) => row.join(''))).toEqual(['ABC', 'GHI']);
+    store.undo();
+    expect(cellsOf(store)?.[1]).toEqual(['D', 'E2', 'F']);
+    store.undo();
+    expect(cellsOf(store)?.[1]).toEqual(['D', 'E', 'F']);
+  });
+
+  it('adds and removes nothing while the table is locked', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([{ ...lettered(), locked: true }]);
+    const locked = store.get().drawings;
+    store.addTableLine('g', 'row', null);
+    store.addTableLine('g', 'column', { row: 0, column: 0 });
+    store.removeTableLine('g', 'row', { row: 0, column: 0 });
+    expect(store.get().drawings).toBe(locked);
+    expect(store.get().canUndo).toBe(true);
+    store.undo();
+    expect(store.get().drawings).toEqual([]);
+  });
+
+  it('leaves nothing of a new Signpost left with no text, and keeps a Table with none', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.beginTyping('s', newDrawing('s', 'signpost', [at]));
+    store.typed('s', ' ');
+    store.endTyping();
+    expect(store.get().drawings).toEqual([]);
+    expect(store.get().canUndo).toBe(false);
+    store.beginTyping('t', newDrawing('t', 'signpost', [at]));
+    store.typed('t', 'Buy the dip');
+    store.endTyping();
+    store.edit([...store.get().drawings, newDrawing('g', 'table', [at])]);
+    store.setSelection([]);
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.map((drawing) => drawing.id)).toEqual(['t', 'g']);
+  });
+});

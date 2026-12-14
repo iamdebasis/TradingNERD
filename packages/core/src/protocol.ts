@@ -40,8 +40,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     text), its text level or along the line.
  * 25: the notes (D5b): the Note, Price note, Pin, Callout, Comment, Price label and Flag mark,
  *     and a Price note's label (`label` in every drawing's style).
+ * 26: the Table and the Signpost (D5c): a Table's grid (`table`: its cells' text, its columns'
+ *     widths and its rows' heights) and a Signpost's height (`position`) in every drawing.
  */
-export const PROTOCOL_VERSION = 25;
+export const PROTOCOL_VERSION = 26;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

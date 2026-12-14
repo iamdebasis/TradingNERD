@@ -1,5 +1,6 @@
 import { isBlank } from '@tradingnerd/chart';
 import {
+  canAdd,
   type Drawing,
   type DrawingLineStyle,
   type DrawingTool,
@@ -9,9 +10,10 @@ import { hasWidth, type SeveralStyle, type Shared, severalStyle, shared } from '
 
 /**
  * The floating toolbar's buttons for the drawings selected (docs/SPEC.md §5.27, §7.8), in
- * TradingView's order after the grip: Templates, Line color, Background color, Text color, a
- * Text's Font size, Line thickness ("— 2px"), Line style; each null (or false) where it isn't
- * shown. Settings, Lock, a Text's anchor, Remove and More (⋯) follow.
+ * TradingView's order after the grip: Templates, a Table's Add column and Add row, Line color,
+ * Background color, Text color, a Text's Font size, Line thickness ("— 2px"), Line style; each
+ * null (or false) where it isn't shown. Settings, Lock, a Text's anchor, Remove and More (⋯)
+ * follow.
  *
  * TradingView's own toolbars: a circle's and an ellipse's just drawn, Templates, Line color,
  * Background, the thickness, no Line style; a circle's with its text, Text color between
@@ -25,12 +27,19 @@ import { hasWidth, type SeveralStyle, type Shared, severalStyle, shared } from '
  * since its images of 8 to 19 September 2025 Text color between Line color and the thickness,
  * with text or without (the trend line, ray, extended line, horizontal line, horizontal ray,
  * vertical line and Arrow; the info line's isn't seen, §11 item 301; typing on lines); a Text's,
- * Templates, Text color, its size (GIFs of November 2024). A rectangle's T and every drawing's
- * Add alert aren't ours yet (docs/SPEC.md §11, items 294 and 296).
+ * Templates, Text color, its size (GIFs of November 2024); a Table's, Templates, Add column, Add
+ * row, its border's color (the pencil), Background, Text color, then Settings, Lock, the anchor,
+ * Remove, More (its Help Center image of September 2025; D5c). A rectangle's T and every
+ * drawing's Add alert aren't ours yet (docs/SPEC.md §11, items 294 and 296).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */
   templates: boolean;
+  /**
+   * A Table's Add column and Add row, for one selected alone (D5c), each false while the table
+   * can't take one (locked, or full: MAX_TABLE_COLUMNS, MAX_TABLE_ROWS); null for any other.
+   */
+  table: { column: boolean; row: boolean } | null;
   /** The line's color: when any of them has a line. */
   lineColor: Shared<string> | null;
   /**
@@ -74,8 +83,16 @@ export function toolbarButtons(
   const oneTool = first !== undefined && drawings.every((drawing) => drawing.tool === first.tool);
   const options = first ? TOOL_OPTIONS[first.tool] : null;
   const styled = drawings.filter((drawing) => hasToolbarLineStyle(drawing.tool));
+  const table = drawings.length === 1 && first?.table ? first.table : null;
+  const editable = first ? !first.locked : false;
   return {
     templates: oneTool,
+    table: table
+      ? {
+          column: editable && canAdd(table, 'column'),
+          row: editable && canAdd(table, 'row'),
+        }
+      : null,
     lineColor: look.line?.color ?? null,
     fill: oneTool && !options?.toolbarFill ? null : look.fill,
     text: oneTool && !showsText(drawings, typing) ? null : look.text,

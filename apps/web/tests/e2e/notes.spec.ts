@@ -154,6 +154,24 @@ const NOTES: [DrawingTool, string][] = [
   ['flag-mark', 'Flag mark'],
 ];
 
+/**
+ * The Annotation menu's rows: the Text, the notes, the Table after the Pin and the Signpost after
+ * the Price label (D5c, table.spec.ts and signpost.spec.ts), as TradingView's image of spring 2026
+ * lists them.
+ */
+const MENU = [
+  'Text',
+  'Note',
+  'Price note',
+  'Pin',
+  'Table',
+  'Callout',
+  'Comment',
+  'Price label',
+  'Signpost',
+  'Flag mark',
+];
+
 async function choose(page: Page, name: string): Promise<void> {
   const menu = await openAnnotation(page);
   await menu.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
@@ -301,23 +319,23 @@ function colorAt(image: PNG, x: number, y: number) {
   return { r, g, b, candle: (g - r > 80 && g > 100) || (r - g > 100 && r - b > 100) };
 }
 
-test('lists the seven notes after the Text, in TradingView’s order, each with its icon', async ({
+test('lists the seven notes after the Text, with the Table and the Signpost, in TradingView’s order, each with its icon', async ({
   page,
 }) => {
   await openChart(page);
   const menu = await openAnnotation(page);
   await expect(menu.getByRole('heading')).toHaveText(['Text and notes']);
   const rows = menu.getByRole('menuitemradio');
-  await expect(rows).toHaveCount(8);
+  await expect(rows).toHaveCount(MENU.length);
   expect(await rows.evaluateAll((items) => items.map((i) => (i.textContent ?? '').trim()))).toEqual(
-    ['Text', ...NOTES.map(([, name]) => name)],
+    MENU,
   );
   // Each row has its icon: a drawing of its own, none the same as another's.
   const icons = await rows.evaluateAll((items) =>
     items.map((i) => i.querySelector('svg')?.innerHTML ?? ''),
   );
   expect(icons.every((icon) => icon.length > 0)).toBe(true);
-  expect(new Set(icons).size).toBe(8);
+  expect(new Set(icons).size).toBe(MENU.length);
   await page.keyboard.press('Escape');
   for (const [tool, name] of NOTES) {
     await choose(page, name);

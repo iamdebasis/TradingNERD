@@ -498,9 +498,10 @@ export function fieldBaseline(
 }
 
 /**
- * A text field's lines (D5a): each at the field's left, one under the other, a placeholder's at
- * half its color (TradingView's "Add text" and "+ Add text", its GIFs of November 2024); a line's
- * turned with it round its pivot (typing on lines).
+ * A text field's lines (D5a): one under the other, each at the field's left, or centred in its
+ * width or at its right by its alignment (a Table's cells, a Signpost's label: D5c), a
+ * placeholder's at half its color (TradingView's "Add text" and "+ Add text", its GIFs of
+ * November 2024); a line's turned with it round its pivot (typing on lines).
  */
 export function drawField(ctx: CanvasRenderingContext2D, field: TextField, opacity: number): void {
   ctx.save();
@@ -512,11 +513,17 @@ export function drawField(ctx: CanvasRenderingContext2D, field: TextField, opaci
   }
   ctx.font = field.font;
   ctx.fillStyle = opacity === 1 ? field.color : withAlpha(field.color, opacity);
-  ctx.textAlign = 'left';
+  ctx.textAlign = field.align;
   ctx.textBaseline = 'alphabetic';
   const baseline = fieldBaseline(ctx, field.lineHeight, field.size);
+  const x =
+    field.align === 'left'
+      ? field.left
+      : field.align === 'right'
+        ? field.left + field.width
+        : field.left + field.width / 2;
   field.lines.forEach((line, i) => {
-    ctx.fillText(line, field.left, field.top + i * field.lineHeight + baseline);
+    ctx.fillText(line, x, field.top + i * field.lineHeight + baseline);
   });
   ctx.restore();
 }
