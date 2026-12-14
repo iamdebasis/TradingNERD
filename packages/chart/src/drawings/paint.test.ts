@@ -361,6 +361,7 @@ describe('drawField (typing on lines)', () => {
     color: '#2962FF',
     wrapWidth: null,
     breakWords: false,
+    align: 'left',
     placeholder: false,
     box: null,
     gap: null,

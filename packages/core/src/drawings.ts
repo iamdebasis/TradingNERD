@@ -92,8 +92,9 @@ export const CLICK_TOOLS = ['path', 'polyline'] as const;
 
 /**
  * The notes of TradingView's Text and notes section, after its Text, in its menu's order (its
- * image of spring 2026, which has an Anchored text, a Table and a Signpost between them too, a
- * later milestone's; docs/SPEC.md §4.35, D5b): the Note, a box of text with a line to the point
+ * image of spring 2026, which has the Table and the Signpost between them too, D5c's, in
+ * ANNOTATION_TOOLS below, and an Anchored text, ours the Text's Anchor; docs/SPEC.md §4.35,
+ * D5b): the Note, a box of text with a line to the point
  * it's about; the Price note, a label of its first point's price with a line to it; the Pin, a
  * marker whose text shows in a box over it; the Callout, a box of text with a pointer to a
  * point; the Comment, a balloon of text whose corner is its point; the Price label, its point's
@@ -112,9 +113,22 @@ export const NOTE_TOOLS = [
 /**
  * The Text and notes section of TradingView's Annotation group, the toolbar's group after its
  * Geometric shapes ("TEXT AND NOTES", its menu's first section in its image of spring 2026, the
- * last seen; docs/SPEC.md §4.31): the Text (D5a), then the notes (D5b).
+ * last seen; docs/SPEC.md §4.31), in its menu's order: the Text (D5a), the notes (D5b), and
+ * among them the Table after the Pin and the Signpost before the Flag mark (D5c; its images of
+ * September 2025 and spring 2026, which also have an Anchored text: ours is the Text's Anchor).
  */
-export const ANNOTATION_TOOLS = ['text', ...NOTE_TOOLS] as const;
+export const ANNOTATION_TOOLS = [
+  'text',
+  'note',
+  'price-note',
+  'pin',
+  'table',
+  'callout',
+  'comment',
+  'price-label',
+  'signpost',
+  'flag-mark',
+] as const;
 
 /** Every tool a drawing can be made with (a later milestone adds measuring). */
 export const DRAWING_TOOLS = [
@@ -257,6 +271,8 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   comment: 'Comment',
   'price-label': 'Price label',
   'flag-mark': 'Flag mark',
+  table: 'Table',
+  signpost: 'Signpost',
 };
 
 /**
@@ -289,7 +305,9 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * then where their box is put, the line between them (their Coordinates tabs, "#1" the price
  * and "#2" the label: TradingView's image of a Price note's, 2026); a Callout's the point it
  * points at, then its box's middle (its GIF of November 2024); a Pin's tip, a Comment's corner,
- * a Price label's tip and a Flag mark's pole's foot, their one point (D5b).
+ * a Price label's tip and a Flag mark's pole's foot, their one point (D5b). A Table's top left
+ * (TradingView's image of a selected one, September 2025: its time and price marks at its top
+ * left corner); a Signpost's bar, its price only where there's no bar (D5c).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -333,6 +351,8 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   comment: 1,
   'price-label': 1,
   'flag-mark': 1,
+  table: 1,
+  signpost: 1,
 };
 
 /** Whether a drawing of this tool may keep this many points. */
@@ -345,10 +365,13 @@ export function pointsFit(tool: DrawingTool, count: number): boolean {
  * How many clicks place each tool, where that isn't its points: a curve's and a double curve's
  * two ends, their bend points worked out from them ("click on the chart to place the starting
  * point, drag and click to place the ending point. To adjust the angles of the arcs, click and
- * pull the curves": TradingView's Help Center, Curve and double curve drawing tools).
+ * pull the curves": TradingView's Help Center, Curve and double curve drawing tools). A
+ * Signpost's bar, then its label's height ("click on the chart to establish the anchor point.
+ * Next, drag your cursor to position the text box. Click a second time to lock the label's
+ * distance in place": its Help Center, Signpost drawing tool; D5c).
  */
 export function toolClicks(tool: DrawingTool): number {
-  return tool === 'curve' || tool === 'double-curve' ? 2 : TOOL_POINTS[tool];
+  return tool === 'curve' || tool === 'double-curve' || tool === 'signpost' ? 2 : TOOL_POINTS[tool];
 }
 
 /**
@@ -493,6 +516,13 @@ export interface ToolOptions {
    * pencil after Templates; the others' aren't seen, provisional §11; D5b).
    */
   toolbarLine: boolean;
+  /**
+   * Its text has a color to choose, on its Text tab: every tool's with text but the Signpost's,
+   * whose Text tab has its size, Bold and Italic alone ("Text: Allows you to change the font
+   * size and apply Bold and Italic formatting": TradingView's Help Center, Signpost drawing tool;
+   * the Charting Library's SignpostLineToolOverrides have no text color; D5c).
+   */
+  textColor: boolean;
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -524,6 +554,7 @@ const NO_OPTIONS: ToolOptions = {
   anchor: false,
   styleTab: true,
   toolbarLine: false,
+  textColor: true,
 };
 /**
  * A line's text, along the line, typed on the chart, its Text color on the floating toolbar
@@ -784,6 +815,43 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   },
   // The Flag mark: Style ("Flag", a color), Coordinates, Visibility (its image of January 2025).
   'flag-mark': { ...NO_OPTIONS, colorOnly: true, toolbarLine: true, toolbarLineStyle: false },
+  // D5c. The Table: Style (Background, a color with its opacity; Border, a color; Text, its color
+  // and size; Text alignment) and Visibility (TradingView's Help Center, Table drawing tool, and
+  // its images of September 2025: no checkboxes, no Text or Coordinates tab); its cells typed on
+  // the chart; anchored or not; its toolbar Templates, Add column, Add row, Border (the pencil),
+  // Background (the bucket), Text color, then Settings, Lock, the anchor, Remove, More (its
+  // images). Its border a color alone, no thickness (none on its toolbar or in its dialog).
+  table: {
+    ...NO_OPTIONS,
+    lineName: 'Border',
+    fill: 'color',
+    coordinates: false,
+    textPlace: 'note',
+    colorOnly: true,
+    typing: true,
+    anchor: true,
+    toolbarLine: true,
+    toolbarFill: true,
+    toolbarText: 'always',
+    toolbarLineStyle: false,
+  },
+  // The Signpost: Style (its Emoji pin, a later milestone's), Text (its size, Bold, Italic, the
+  // text: no color), Coordinates ("a vertical position % and bar"), Visibility (its Help Center,
+  // Signpost drawing tool, August 2026; its image of its Style tab, 2025); typed on the chart at
+  // once, as a Note is (ours: no source shows it typed; provisional §11). Its label's colors are
+  // the theme's. Its floating toolbar isn't seen: Templates and its Font size, as a Pin's
+  // (provisional §11).
+  signpost: {
+    ...NO_OPTIONS,
+    text: true,
+    textPlace: 'note',
+    colorOnly: true,
+    typing: true,
+    styleTab: false,
+    toolbarSize: true,
+    toolbarLineStyle: false,
+    textColor: false,
+  },
 };
 
 /** A drawing's anchor: a bar's time (UTC seconds) and a price, on its pane's scale. */
@@ -980,6 +1048,8 @@ export const ARROW_DOWN_RED = '#CC2F3C';
 const NOTE_GREY = '#DBDBDB';
 /** A Callout's border and background (TradingView's Charting Library; its GIF of 2024; D5b). */
 const CALLOUT_TEAL = '#0097A7';
+/** A Table's lines in the dark theme (the third-party capture; D5c, provisional §11). */
+const TABLE_BORDER = '#575757';
 
 const NO_STATS: DrawingStats = {
   priceRange: false,
@@ -1344,6 +1414,29 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       colorBox(style, DRAWING_BLUE);
       style.text.bold = true;
       break;
+    // D5c, in the dark theme our chart has: the third-party capture of TradingView's dark
+    // factory (provisional §11), which agrees with its images of the light theme (September 2025:
+    // 14 px text, Left) but for the theme's colors.
+    case 'table':
+      // Its lines #575757, 1 px; its background #0F0F0F, always shown; its text #DBDBDB, 14 px,
+      // at its cells' left.
+      style.color = TABLE_BORDER;
+      style.width = 1;
+      style.fill = { on: true, color: '#0F0F0F' };
+      style.text.color = NOTE_GREY;
+      style.text.alignH = 'left';
+      style.text.alignV = 'top';
+      break;
+    case 'signpost':
+      // Its text 12 px, not bold or italic (the Charting Library docs, SignpostLineToolOverrides:
+      // fontSize 12, bold false, italic false), centred in its label; the label's and the pole's
+      // colors are the theme's (signpost.ts). Its color is its emoji pin's plate, blue
+      // (plateColor), for a later milestone.
+      style.text.size = 12;
+      style.text.color = NOTE_GREY;
+      style.text.alignH = 'center';
+      style.text.alignV = 'top';
+      break;
     default:
       // The Flag mark: blue (its image of January 2025), BASE_STYLE's.
       break;
@@ -1401,8 +1494,9 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   // A shape's background has a button of its own beside it (TradingView's floating toolbar for a
   // rectangle and an ellipse: a pencil, then a bucket; its GIFs of November 2024): the line
   // color is its border's alone, a brush's its line's (the Highlighter's with the opacity the
-  // color editor keeps).
-  if (isGeometricTool(drawing.tool)) return { ...drawing, style };
+  // color editor keeps). A Table's too: the pencil its lines', the bucket its background's (its
+  // images of September 2025; D5c).
+  if (isGeometricTool(drawing.tool) || drawing.tool === 'table') return { ...drawing, style };
   if (options.levels) for (const level of style.levels) level.color = color;
   if (options.regression) {
     style.regression.up.color = color;
@@ -1616,6 +1710,53 @@ export interface Drawing {
    * (`anchor`: the Text's, D5a; the Pin's, D5b). Protocol 23.
    */
   anchored: DrawingPlace | null;
+  /** A Table's grid (D5c; see `DrawingTable`); null for every other tool. Protocol 26. */
+  table: DrawingTable | null;
+  /**
+   * A Signpost's height (D5c): its label's far edge that share, in %, of the room between its bar
+   * and its pane's edge, above the bar when 0 or more, below it when less: -100 to 100
+   * (TradingView's Help Center, Signpost drawing tool, Coordinates: "a vertical position % and
+   * bar"; how it's counted is the third-party capture's of TradingView's, provisional §11). Null
+   * for every other tool. Protocol 26.
+   */
+  position: number | null;
+}
+
+/**
+ * A Table's grid (D5c; protocol 26): its cells' text, row by row, each row as long as the
+ * others; each column's width and each row's height, CSS px, as they're dragged ("You can set
+ * the size by dragging one of the corner points ... To change the height of a row or the width of
+ * a column, hover over the border you want to change ... drag it to the desired size":
+ * TradingView's Help Center, Table drawing tool). A row is at least as tall as its text needs, a
+ * height of 0 just that tall (the third-party capture of TradingView's own: CellDefaultHeight 0,
+ * auto). Its sizes are the screen's, whatever the chart's zoom (TradingView's images: its
+ * columns 120 px at each zoom).
+ */
+export interface DrawingTable {
+  cells: string[][];
+  widths: number[];
+  heights: number[];
+}
+
+/** A new Table's columns, CSS px (TradingView's images of September 2025: 300 device px at 2.5). */
+export const TABLE_COLUMN_WIDTH = 120;
+/** A new Table's rows and columns: three by three (TradingView's image of September 2025). */
+export const TABLE_SIZE = 3;
+/** A Table's rows, and its columns, at most this many (ours: TradingView doesn't say; §11). */
+export const MAX_TABLE_ROWS = 100;
+export const MAX_TABLE_COLUMNS = 100;
+/** A column's width or a row's height, at most this many CSS px (ours, as MAX_WRAP_WIDTH). */
+export const MAX_TABLE_SIZE = 10_000;
+/** A new Signpost's position (the third-party capture of TradingView's factory: 50). */
+export const SIGNPOST_POSITION = 50;
+
+/** A Table of empty cells, its columns 120 px, its rows as tall as their text. */
+export function newTable(rows = TABLE_SIZE, columns = TABLE_SIZE): DrawingTable {
+  return {
+    cells: Array.from({ length: rows }, () => Array.from({ length: columns }, () => '')),
+    widths: Array.from({ length: columns }, () => TABLE_COLUMN_WIDTH),
+    heights: Array.from({ length: rows }, () => 0),
+  };
 }
 
 /** A place on a pane, as shares of its width and height from its top left (0 to 1). */
@@ -1659,6 +1800,8 @@ export function newDrawing(
     modified: null,
     closed: false,
     anchored: null,
+    table: tool === 'table' ? newTable() : null,
+    position: tool === 'signpost' ? SIGNPOST_POSITION : null,
   };
 }
 
@@ -1908,6 +2051,37 @@ export function parseDrawing(value: unknown): Drawing | null {
     // Three corners at least make a closed shape.
     closed: tool === 'polyline' && anchors.length >= 3 && bool(value.closed, false),
     anchored: parseAnchored(value.anchored, tool),
+    table: tool === 'table' ? parseTable(value.table) : null,
+    position: tool === 'signpost' ? number(value.position, -100, 100, SIGNPOST_POSITION) : null,
+  };
+}
+
+/**
+ * A Table's grid as stored: each row as long as its longest, filled with empty cells, at most
+ * MAX_TABLE_ROWS rows and MAX_TABLE_COLUMNS columns, each cell's text at most MAX_DRAWING_TEXT
+ * long, a size that's missing or wrong its default; a new table's when there's no grid.
+ */
+function parseTable(value: unknown): DrawingTable {
+  if (!isRecord(value) || !Array.isArray(value.cells)) return newTable();
+  const rows: unknown[][] = value.cells
+    .slice(0, MAX_TABLE_ROWS)
+    .map((row: unknown) => (Array.isArray(row) ? row.slice(0, MAX_TABLE_COLUMNS) : []));
+  const columns = rows.reduce((most, row) => Math.max(most, row.length), 0);
+  if (rows.length === 0 || columns === 0) return newTable();
+  const cells = rows.map((row) =>
+    Array.from({ length: columns }, (_, i) => {
+      const cell = row[i];
+      return typeof cell === 'string' ? cell.slice(0, MAX_DRAWING_TEXT) : '';
+    }),
+  );
+  const widths: unknown[] = Array.isArray(value.widths) ? value.widths : [];
+  const heights: unknown[] = Array.isArray(value.heights) ? value.heights : [];
+  return {
+    cells,
+    widths: Array.from({ length: columns }, (_, i) =>
+      number(widths[i], 1, MAX_TABLE_SIZE, TABLE_COLUMN_WIDTH),
+    ),
+    heights: cells.map((_, i) => number(heights[i], 0, MAX_TABLE_SIZE, 0)),
   };
 }
 

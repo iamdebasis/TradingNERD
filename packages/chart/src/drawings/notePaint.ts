@@ -7,13 +7,15 @@ import {
   type Outline,
   type OutlineStep,
 } from './notes';
-import { snapToDevice, withAlpha } from './paint';
+import { drawField, snapToDevice, withAlpha } from './paint';
+import { SIGNPOST, type SignpostParts } from './signpost';
+import { PLACEHOLDER_ALPHA } from './textBox';
 
 /**
  * Painting TradingView's notes (docs/SPEC.md §6.24, D5b): their outlines traced as canvas paths,
  * a solid part's shadow, fill, holes and border, a dot ringed in the chart's background, and the
- * shift that puts a note's box on whole device pixels. `DrawingLayer` paints each note with these,
- * from what notes.ts lays out.
+ * shift that puts a note's box on whole device pixels; and the Signpost, a note's box on a pole
+ * (D5c). `DrawingLayer` paints each with these, from what notes.ts and signpost.ts lay out.
  */
 
 /** Where an outline's step starts: a point, or an arc's start. */
@@ -107,4 +109,33 @@ export function noteShift(ctx: CanvasRenderingContext2D, bodies: readonly NoteBo
     x: snapToDevice(frame.left, sx, width) - frame.left,
     y: snapToDevice(frame.top, sy, width) - frame.top,
   };
+}
+
+/**
+ * A Signpost (D5c): its pole, a line on whole device pixels from by its bar into its label's
+ * border, so no gap shows between them, then its label over it, on whole device pixels as a
+ * note's box (`noteShift`), and its text in it, but while it's typed in, which the app's field
+ * shows. The pole is under the label's middle, moved with it.
+ */
+export function drawSignpost(
+  ctx: CanvasRenderingContext2D,
+  parts: SignpostParts,
+  typed: boolean,
+): void {
+  const { pole, label, field, above } = parts;
+  const shift = noteShift(ctx, [label]);
+  const { a: sx, d: sy } = ctx.getTransform();
+  const [start, end] = pole;
+  const middle = snapToDevice(start.x + shift.x, sx, SIGNPOST.poleWidth);
+  const width = Math.max(1, Math.round(SIGNPOST.poleWidth * sx)) / sx;
+  const into = above ? -SIGNPOST.border : SIGNPOST.border;
+  const from = Math.round(start.y * sy) / sy;
+  const to = Math.round((end.y + shift.y + into) * sy) / sy;
+  ctx.save();
+  ctx.fillStyle = SIGNPOST.pole;
+  ctx.fillRect(middle - width / 2, Math.min(from, to), width, Math.abs(to - from));
+  ctx.translate(shift.x, shift.y);
+  drawNoteBody(ctx, label);
+  if (!typed) drawField(ctx, field, field.placeholder ? PLACEHOLDER_ALPHA : 1);
+  ctx.restore();
 }

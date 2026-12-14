@@ -15,6 +15,7 @@ const field = (change: Partial<TextField> = {}): TextField => ({
   color: '#2962FF',
   wrapWidth: null,
   breakWords: false,
+  align: 'left',
   placeholder: false,
   box: null,
   gap: null,

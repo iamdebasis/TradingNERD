@@ -1086,7 +1086,7 @@ describe('the Text (D5a)', () => {
   });
 
   it('takes typing on the chart in the lines with text, a rectangle, a circle and an ellipse too, and nowhere else', () => {
-    // And D5b's Note, Callout and Comment.
+    // And D5b's Note, Callout and Comment; D5c's Table, in its cells, and Signpost.
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].typing)).toEqual([
       ...LINES_TYPED_ON,
       'rectangle',
@@ -1094,8 +1094,10 @@ describe('the Text (D5a)', () => {
       'ellipse',
       'text',
       'note',
+      'table',
       'callout',
       'comment',
+      'signpost',
     ]);
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].textBox)).toEqual([
       'text',
@@ -1105,11 +1107,17 @@ describe('the Text (D5a)', () => {
       'comment',
       'price-label',
     ]);
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].anchor)).toEqual(['text', 'pin']);
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].anchor)).toEqual([
+      'text',
+      'pin',
+      'table',
+    ]);
+    // The Signpost's Style tab holds its Emoji pin alone, a later milestone's (D5c).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual([
       'text',
       'callout',
       'comment',
+      'signpost',
     ]);
   });
 
@@ -1121,7 +1129,8 @@ describe('the Text (D5a)', () => {
       DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarText === kind);
     // D5b's notes with text: always (a Note's and a Pin's toolbars in TradingView's images of 2025
     // and 2026; the others' provisional §11), a size on a Pin's ("14", its image of 2026).
-    const noted = ['note', 'price-note', 'pin', 'callout', 'comment', 'price-label'];
+    // D5c's Table's too (its images of September 2025), not a Signpost's, whose text has no color.
+    const noted = ['note', 'price-note', 'pin', 'table', 'callout', 'comment', 'price-label'];
     expect(rule('always')).toEqual([...LINES_TYPED_ON, 'text', ...noted]);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
     expect(rule('none')).toHaveLength(
@@ -1133,6 +1142,7 @@ describe('the Text (D5a)', () => {
       'callout',
       'comment',
       'price-label',
+      'signpost',
     ]);
   });
 
@@ -1141,14 +1151,15 @@ describe('the Text (D5a)', () => {
     // circle's, ellipse's, arc's and brush's lines; a style for the rectangle's border (its
     // blog, 5 February 2025) and the rotated rectangle's. No article for the triangle; the
     // Charting Library's properties have no style for the five.
-    // Nor any of D5b's notes: a line, marker, border or flag of one look.
+    // Nor any of D5b's notes: a line, marker, border or flag of one look; nor D5c's Table, whose
+    // lines are a color alone, nor its Signpost.
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].toolbarLineStyle)).toEqual([
       'brush',
       'circle',
       'ellipse',
       'triangle',
       'arc',
-      ...NOTE_TOOLS,
+      ...ANNOTATION_TOOLS.filter((tool) => tool !== 'text'),
     ]);
   });
 
@@ -1220,7 +1231,11 @@ describe('the notes (D5b)', () => {
   const one = [at(1_700_000_000, 2.5)];
 
   it('follow the Text in TradingView’s menu order, as its menu of spring 2026 names them', () => {
-    expect(ANNOTATION_TOOLS).toEqual(['text', ...NOTE_TOOLS]);
+    // D5c's Table and Signpost among them (see the Table and the Signpost).
+    expect(ANNOTATION_TOOLS.filter((tool) => tool !== 'table' && tool !== 'signpost')).toEqual([
+      'text',
+      ...NOTE_TOOLS,
+    ]);
     expect(NOTE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Note',
       'Price note',
@@ -1363,9 +1378,15 @@ describe('the notes (D5b)', () => {
       'pin',
       'flag-mark',
     ]);
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual(
-      which('toolbarLine'),
-    );
+    // And D5c's Table's lines (its pencil, TradingView's images of September 2025).
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
+      'note',
+      'price-note',
+      'pin',
+      'table',
+      'callout',
+      'flag-mark',
+    ]);
   });
 
   it('read back as written, a Price note with its label', () => {
@@ -1430,6 +1451,201 @@ describe('the notes (D5b)', () => {
       expect(colored.style.text).toEqual(drawing.style.text);
       expect(colored.style.fill).toEqual(drawing.style.fill);
     }
+  });
+});
+
+describe('the Table and the Signpost (D5c)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+  const one = [at(1_700_000_000, 2.5)];
+
+  it('sit in TradingView’s menu, the Table after the Pin and the Signpost before the Flag mark', () => {
+    expect(ANNOTATION_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Text',
+      'Note',
+      'Price note',
+      'Pin',
+      'Table',
+      'Callout',
+      'Comment',
+      'Price label',
+      'Signpost',
+      'Flag mark',
+    ]);
+    expect([isAnnotationTool('table'), isAnnotationTool('signpost')]).toEqual([true, true]);
+    expect([isNoteTool('table'), isNoteTool('signpost'), isGeometricTool('table')]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('keep one point each, a Signpost placed with two clicks: its bar, then its label’s height', () => {
+    expect([TOOL_POINTS.table, TOOL_POINTS.signpost]).toEqual([1, 1]);
+    expect([toolClicks('table'), toolClicks('signpost')]).toEqual([1, 2]);
+    expect([0, 1, 2].map((n) => pointsFit('table', n))).toEqual([false, true, false]);
+    expect([0, 1, 2].map((n) => pointsFit('signpost', n))).toEqual([false, true, false]);
+  });
+
+  it('start a Table three by three, its columns 120 px, its rows as tall as their text', () => {
+    const table = newDrawing('t', 'table', one);
+    expect(table.table).toEqual({
+      cells: [
+        ['', '', ''],
+        ['', '', ''],
+        ['', '', ''],
+      ],
+      widths: [120, 120, 120],
+      heights: [0, 0, 0],
+    });
+    expect(table.position).toBeNull();
+    // Each row its own.
+    const cells = table.table?.cells ?? [];
+    expect(cells[0]).not.toBe(cells[1]);
+  });
+
+  it('start a Signpost halfway up from its bar; every other drawing has no grid or height', () => {
+    const signpost = newDrawing('s', 'signpost', one);
+    expect([signpost.position, signpost.table]).toEqual([50, null]);
+    for (const tool of DRAWING_TOOLS.filter((t) => t !== 'table' && t !== 'signpost')) {
+      const points = Array.from({ length: TOOL_POINTS[tool] }, (_, i) => at(i * 60, 1 + i));
+      const drawing = newDrawing('x', tool, points);
+      expect([drawing.table, drawing.position]).toEqual([null, null]);
+    }
+  });
+
+  it('start a Table in the dark theme’s colors, the third-party capture’s (§11): text 14 px, left', () => {
+    const style = defaultDrawingStyle('table');
+    expect([style.color, style.width]).toEqual(['#575757', 1]);
+    expect(style.fill).toEqual({ on: true, color: '#0F0F0F' });
+    expect([style.text.color, style.text.size, style.text.alignH]).toEqual(['#DBDBDB', 14, 'left']);
+    expect([style.text.bold, style.text.italic]).toEqual([false, false]);
+  });
+
+  it('start a Signpost’s text at 12 px, not bold or italic (the Charting Library’s defaults)', () => {
+    const style = defaultDrawingStyle('signpost');
+    expect([style.text.size, style.text.bold, style.text.italic]).toEqual([12, false, false]);
+    expect(newDrawingText('signpost')).toBe('');
+    expect(newDrawingText('table')).toBe('');
+  });
+
+  it('offer a Table’s Style and Visibility, a Signpost’s Text, Coordinates and Visibility', () => {
+    const tabs = (tool: 'table' | 'signpost') => {
+      const o = TOOL_OPTIONS[tool];
+      return [o.styleTab, o.text, o.coordinates];
+    };
+    expect(tabs('table')).toEqual([true, false, false]);
+    expect(tabs('signpost')).toEqual([false, true, true]);
+    const table = TOOL_OPTIONS.table;
+    expect([table.lineName, table.fill, table.colorOnly, table.anchor, table.typing]).toEqual([
+      'Border',
+      'color',
+      true,
+      true,
+      true,
+    ]);
+    expect([table.toolbarLine, table.toolbarFill, table.toolbarText, table.toolbarSize]).toEqual([
+      true,
+      true,
+      'always',
+      false,
+    ]);
+    const signpost = TOOL_OPTIONS.signpost;
+    expect([signpost.typing, signpost.anchor, signpost.toolbarSize]).toEqual([true, false, true]);
+    expect([signpost.toolbarLine, signpost.toolbarFill, signpost.toolbarText]).toEqual([
+      false,
+      false,
+      'none',
+    ]);
+  });
+
+  it('give a Table’s lines the line color alone: its background has the bucket of its own', () => {
+    const table = newDrawing('t', 'table', one);
+    const colored = recolorDrawing(table, '#F23645');
+    expect(colored.style.color).toBe('#F23645');
+    expect(colored.style.fill).toEqual(table.style.fill);
+    expect(colored.style.text).toEqual(table.style.text);
+    expect(colored.table).toBe(table.table);
+  });
+
+  it('read back as written, a Table with its grid and a Signpost with its height', () => {
+    const table = newDrawing('t', 'table', one);
+    table.table = {
+      cells: [
+        ['Entry', '1.25'],
+        ['Stop\nloss', ''],
+      ],
+      widths: [96.5, 200],
+      heights: [0, 64],
+    };
+    expect(parseDrawing(JSON.parse(JSON.stringify(table)))).toEqual(table);
+    const signpost = newDrawing('s', 'signpost', one);
+    signpost.position = -37.5;
+    signpost.style.text.value = 'CPI';
+    expect(parseDrawing(JSON.parse(JSON.stringify(signpost)))).toEqual(signpost);
+  });
+
+  it('read a Table’s grid as stored: rows as long as the longest, sizes in range, text cut', () => {
+    const stored = JSON.parse(JSON.stringify(newDrawing('t', 'table', one)));
+    const read = (table: unknown) => parseDrawing({ ...stored, table })?.table;
+    expect(
+      read({ cells: [['a'], ['b', 'c', 7]], widths: [50, 'x', -3], heights: [9, null] }),
+    ).toEqual({
+      cells: [
+        ['a', '', ''],
+        ['b', 'c', ''],
+      ],
+      widths: [50, 120, 1],
+      heights: [9, 0],
+    });
+    expect(read({ cells: [['a']], widths: [1e9], heights: [-5] })).toEqual({
+      cells: [['a']],
+      widths: [10_000],
+      heights: [0],
+    });
+    const long = 'x'.repeat(MAX_DRAWING_TEXT + 10);
+    expect(read({ cells: [[long]] })?.cells[0]?.[0]).toHaveLength(MAX_DRAWING_TEXT);
+    // At most 100 rows and 100 columns.
+    const wide = Array.from({ length: 120 }, () => Array.from({ length: 130 }, () => 'v'));
+    const big = read({ cells: wide });
+    expect([
+      big?.cells.length,
+      big?.cells[0]?.length,
+      big?.widths.length,
+      big?.heights.length,
+    ]).toEqual([100, 100, 100, 100]);
+    // No grid, or an empty one: a new table's.
+    const fresh = newDrawing('t', 'table', one).table;
+    for (const bad of [undefined, null, 'grid', { cells: [] }, { cells: [[]] }, { cells: 'a' }]) {
+      expect(read(bad)).toEqual(fresh);
+    }
+  });
+
+  it('keep a Signpost’s height between -100 and 100, 50 when it’s missing; no other tool has one', () => {
+    const stored = JSON.parse(JSON.stringify(newDrawing('s', 'signpost', one)));
+    const read = (position: unknown) => parseDrawing({ ...stored, position })?.position;
+    expect([read(250), read(-250), read(-0.5), read('up'), read(undefined)]).toEqual([
+      100, -100, -0.5, 50, 50,
+    ]);
+    const pin = JSON.parse(JSON.stringify(newDrawing('p', 'pin', one)));
+    expect(parseDrawing({ ...pin, position: 20, table: { cells: [['a']] } })).toMatchObject({
+      position: null,
+      table: null,
+    });
+  });
+
+  it('read a protocol 25 file, written with neither field, as before', () => {
+    const old = JSON.parse(JSON.stringify(line()));
+    delete old.table;
+    delete old.position;
+    expect(parseDrawing(old)).toEqual(line());
+  });
+
+  it('tell a Table changed in a cell from the same Table', () => {
+    const a = newDrawing('t', 'table', one);
+    const b = { ...a, table: { ...(a.table as NonNullable<typeof a.table>), cells: [['x']] } };
+    expect(sameDrawing(a, { ...a })).toBe(true);
+    expect(sameDrawing(a, b)).toBe(false);
+    expect(sameDrawing(a, { ...a, position: 10 })).toBe(false);
   });
 });
 

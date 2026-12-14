@@ -1,4 +1,11 @@
-import { type Drawing, type DrawingTool, newDrawing, TOOL_POINTS } from '@tradingnerd/core';
+import {
+  type Drawing,
+  type DrawingTool,
+  MAX_TABLE_ROWS,
+  newDrawing,
+  TABLE_COLUMN_WIDTH,
+  TOOL_POINTS,
+} from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import { hasToolbarLineStyle, toolbarButtons } from './toolbarButtons';
 
@@ -16,6 +23,8 @@ const shown = (drawings: readonly Drawing[], typing: string | null = null) => {
   const buttons = toolbarButtons(drawings, typing);
   return [
     buttons.templates && 'Templates',
+    buttons.table && 'Add column to right',
+    buttons.table && 'Add row below',
     buttons.lineColor && 'Line color',
     buttons.fill && 'Background color',
     buttons.text && 'Text color',
@@ -183,6 +192,46 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
       ]);
     }
     expect(shown([make('f', 'flag-mark')])).toEqual(['Templates', 'Line color']);
+  });
+
+  it('gives a Table Add column and Add row after Templates, then its colors and its anchor', () => {
+    // TradingView's image of a table's toolbar (its Help Center, September 2025): Templates, Add
+    // column, Add row, the pencil, the bucket, the T, then Settings, Lock, Anchor (D5c).
+    const table = make('g', 'table');
+    expect(shown([table])).toEqual([
+      'Templates',
+      'Add column to right',
+      'Add row below',
+      'Line color',
+      'Background color',
+      'Text color',
+      'Anchor',
+    ]);
+    expect(toolbarButtons([table], null).table).toEqual({ column: true, row: true });
+    // Locked: greyed out; full: the one it can't take.
+    expect(toolbarButtons([{ ...table, locked: true }], null).table).toEqual({
+      column: false,
+      row: false,
+    });
+    const tall = {
+      ...table,
+      table: {
+        cells: Array.from({ length: MAX_TABLE_ROWS }, () => ['']),
+        widths: [TABLE_COLUMN_WIDTH],
+        heights: Array.from({ length: MAX_TABLE_ROWS }, () => 0),
+      },
+    };
+    expect(toolbarButtons([tall], null).table).toEqual({ column: true, row: false });
+    // Two tables: no Add column or Add row.
+    expect(toolbarButtons([table, make('h', 'table')], null).table).toBeNull();
+  });
+
+  it('gives a Signpost Templates and its Font size: a Pin’s, less its colors and its Anchor', () => {
+    // Its toolbar isn't seen (provisional §11); its text has no color to choose (D5c).
+    const signpost = make('s', 'signpost', 'Buy the dip');
+    expect(shown([signpost])).toEqual(['Templates', 'Font size']);
+    expect(toolbarButtons([signpost], null).size).toBe(12);
+    expect(shown([signpost], 's')).toEqual(['Templates', 'Font size']);
   });
 
   it('shows a note’s text box’s background and its text’s size', () => {

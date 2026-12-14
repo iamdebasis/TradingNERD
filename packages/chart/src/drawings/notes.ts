@@ -377,7 +377,7 @@ export function boxAt(at: Pt, side: BoxSide, width: number, height: number): Rec
  * A text's lines in a note: its own, or with none an "Add text" (`placeholder`), drawn faint; while
  * it's typed in (`exact`), only an empty one's, its blank lines kept as typed.
  */
-function linesOf(value: string, exact: boolean): { lines: string[]; placeholder: boolean } {
+export function linesOf(value: string, exact: boolean): { lines: string[]; placeholder: boolean } {
   const placeholder = exact ? value === '' : isBlank(value);
   return { lines: (placeholder ? ADD_TEXT : value).split('\n'), placeholder };
 }
@@ -426,6 +426,7 @@ function boxedField(
     color: look.color,
     wrapWidth,
     breakWords: true,
+    align: 'left',
     placeholder,
     box,
     gap: null,
@@ -942,7 +943,10 @@ export function onNote(parts: NoteParts, at: Pt): boolean {
 }
 
 /** A box on a pane touches a note: its line through it, its dot or a body's edge in it, or it inside a body. */
-export function noteTouches(parts: NoteParts, rect: Rect): boolean {
+export function noteTouches(
+  parts: Pick<NoteParts, 'leader' | 'dot' | 'bodies'>,
+  rect: Rect,
+): boolean {
   const { leader, dot } = parts;
   if (leader && segmentTouchesRect(leader.from, leader.to, rect)) return true;
   if (dot && insideRect(dot.at, rect)) return true;

@@ -12,6 +12,7 @@ import {
   fillOf,
   hasLine,
   hasText,
+  hasTextColor,
   hasWidth,
   severalStyle,
   sizedText,
@@ -192,6 +193,18 @@ describe('the notes on the floating toolbar and in Selected Drawings (D5b)', () 
     const label = note('l', 'price-label');
     expect(hasText('price-label')).toBe(true);
     expect(hasText('flag-mark')).toBe(false);
+    // A Table's cells have a Text color; a Signpost's text has none to choose, but its size
+    // can be chosen (D5c).
+    expect(hasText('table')).toBe(true);
+    expect(hasTextColor('table')).toBe(true);
+    expect(hasText('signpost')).toBe(true);
+    expect(hasTextColor('signpost')).toBe(false);
+    expect(hasTextColor('note')).toBe(true);
+    const signpost = note('s', 'signpost');
+    expect(sizedText(signpost, 16).style.text.size).toBe(16);
+    expect(withTextColor([signpost], '#FF9800')[0]).toBe(signpost);
+    expect(severalStyle([signpost]).text).toBeNull();
+    expect(severalStyle([signpost, label]).text?.value).toBe(label.style.text.color);
     expect(withTextColor([label], '#FF9800')[0]?.style.text.color).toBe('#FF9800');
     expect(sizedText(label, 20).style.text.size).toBe(20);
   });

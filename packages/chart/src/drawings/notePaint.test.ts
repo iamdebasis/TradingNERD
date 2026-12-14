@@ -1,6 +1,9 @@
+import { type DrawingText, defaultDrawingStyle } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
-import { drawNoteBody, drawNoteDot, noteShift, traceOutline } from './notePaint';
+import { drawNoteBody, drawNoteDot, drawSignpost, noteShift, traceOutline } from './notePaint';
 import { circleOutline, type NoteBody, pinOutline, roundedRect } from './notes';
+import { type BarSpan, SIGNPOST, signpostParts } from './signpost';
+import { type Measure, sizeOfFont } from './textBox';
 
 /**
  * A canvas context that writes down what's drawn on it: each call with its arguments, and the
@@ -15,6 +18,9 @@ class Recorder {
   fillStyle = '';
   strokeStyle = '';
   lineWidth = 1;
+  font = '';
+  textAlign = 'start';
+  textBaseline = 'alphabetic';
   private readonly scale: number;
   private readonly scaleY: number;
   constructor(scale = 2, scaleY = scale) {
@@ -52,6 +58,19 @@ class Recorder {
   stroke() {
     const shadow = `${this.shadowColor} ${this.shadowBlur} ${this.shadowOffsetY}`;
     this.calls.push(`stroke ${this.strokeStyle} ${this.lineWidth} shadow ${shadow}`);
+  }
+  translate(x: number, y: number) {
+    this.calls.push(`translate ${round(x)} ${round(y)}`);
+  }
+  fillRect(x: number, y: number, width: number, height: number) {
+    const box = `${round(x)} ${round(y)} ${round(width)} ${round(height)}`;
+    this.calls.push(`fillRect ${box} ${this.fillStyle}`);
+  }
+  measureText() {
+    return { fontBoundingBoxAscent: 11, fontBoundingBoxDescent: 3 };
+  }
+  fillText(text: string, x: number, y: number) {
+    this.calls.push(`fillText ${text} ${round(x)} ${round(y)} ${this.fillStyle} ${this.textAlign}`);
   }
 }
 
@@ -224,5 +243,95 @@ describe('noteShift (D5b)', () => {
     expect(noteShift(asContext(new Recorder(2)), [marker, box])).toEqual({ x: 0.25, y: 0.25 });
     expect(noteShift(asContext(new Recorder(2)), [marker])).toEqual({ x: 0, y: 0 });
     expect(noteShift(asContext(new Recorder(2)), [])).toEqual({ x: 0, y: 0 });
+  });
+});
+
+/** 0.6 of the font's size a character, as the chart's tests measure text with no canvas. */
+const measure: Measure = (text, font) => text.length * sizeOfFont(font) * 0.6;
+const BAR: BarSpan = { high: 300, low: 340 };
+
+/** A Signpost's parts on a pane 800 × 500, over its bar half way up at x unless given. */
+function signpostOf(
+  value: string,
+  {
+    x = 200,
+    position = 50,
+    exact = false,
+  }: { x?: number; position?: number; exact?: boolean } = {},
+) {
+  const text: DrawingText = { ...defaultDrawingStyle('signpost').text, value };
+  return signpostParts({
+    x,
+    bar: BAR,
+    position,
+    size: { width: 800, height: 500 },
+    text,
+    family: 'sans-serif',
+    measure,
+    exact,
+  });
+}
+
+describe('drawSignpost (D5c)', () => {
+  it('stands its pole from 3 px over its bar’s high into its label’s border, under the label', () => {
+    const recorder = new Recorder();
+    drawSignpost(asContext(recorder), signpostOf('Buy the dip'), false);
+    const { calls } = recorder;
+    // The label's far edge half way to the pane's top (150), 26 px tall outside: its near edge
+    // at 176, the pole up to 175, inside its 1 px border, from 297.
+    expect(calls[1]).toBe(`fillRect 199.5 175 1 122 ${SIGNPOST.pole}`);
+    const label = calls.findIndex((c) => c.startsWith('fill evenodd'));
+    expect(label).toBeGreaterThan(1);
+    expect(calls[label]).toContain('rgba(15, 15, 15, 1)');
+    expect(calls).toContain('stroke rgba(46, 46, 46, 1) 1 shadow transparent 0 0');
+  });
+
+  it('hangs its pole from 3 px under its bar’s low when it’s under the bar', () => {
+    const recorder = new Recorder();
+    drawSignpost(asContext(recorder), signpostOf('Sell', { position: -50 }), false);
+    // Half way from the low (340) to the pane's bottom: its far edge at 420, its near one 26 px
+    // up at 394, the pole from 343 down into its border, to 395.
+    expect(recorder.calls[1]).toBe(`fillRect 199.5 343 1 52 ${SIGNPOST.pole}`);
+  });
+
+  it('moves its label onto whole device px, the pole under its middle, both moved together', () => {
+    const recorder = new Recorder();
+    drawSignpost(asContext(recorder), signpostOf('Buy the dip', { x: 200.3 }), false);
+    const { calls } = recorder;
+    // At 2 device px a CSS px, its border's left from 151.8 to 152: 0.2 px right, and the pole
+    // under the label's new middle, 200.5, a CSS px wide from 200.
+    expect(calls[1]).toBe(`fillRect 200 175 1 122 ${SIGNPOST.pole}`);
+    expect(calls[2]).toBe('translate 0.2 0');
+  });
+
+  it('writes its text centred on the pole, but while it’s typed in', () => {
+    const shown = new Recorder();
+    drawSignpost(asContext(shown), signpostOf('Buy the dip'), false);
+    const text = shown.calls.find((c) => c.startsWith('fillText'));
+    // Its first line's middle 6 + 0.55 × 12 px under the box's top (151), its baseline 11 px
+    // under its line's top, 15 px tall.
+    const top = 151 + 6 + 0.55 * 12 - 15 / 2;
+    expect(text).toBe(`fillText Buy the dip 200 ${round(top + 11)} #DBDBDB center`);
+    const typed = new Recorder();
+    drawSignpost(asContext(typed), signpostOf('Buy the dip'), true);
+    expect(typed.calls.some((c) => c.startsWith('fillText'))).toBe(false);
+    expect(typed.calls.some((c) => c.startsWith('fill evenodd'))).toBe(true);
+  });
+
+  it('writes an empty one’s “Add text” at half its color', () => {
+    const recorder = new Recorder();
+    drawSignpost(asContext(recorder), signpostOf(''), false);
+    const text = recorder.calls.find((c) => c.startsWith('fillText'));
+    expect(text).toMatch(/^fillText Add text 200 [\d.]+ rgba\(219, 219, 219, 0\.5\) center$/);
+  });
+
+  it('restores the canvas as it was', () => {
+    const recorder = new Recorder();
+    drawSignpost(asContext(recorder), signpostOf('Buy the dip'), false);
+    const { calls } = recorder;
+    expect(calls.filter((c) => c === 'save').length).toBe(
+      calls.filter((c) => c === 'restore').length,
+    );
+    expect(calls.at(-1)).toBe('restore');
   });
 });

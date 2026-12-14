@@ -530,6 +530,33 @@ export function PriceLabelIcon() {
   );
 }
 
+/**
+ * A Table (D5c): a grid of three rows, its first column narrow, traced from the same menu image
+ * of spring 2026 at 2× (0.03% mean difference).
+ */
+export function TableIcon() {
+  return (
+    <Icon>
+      <rect x="4.5" y="5.5" width="21" height="18" rx="0.75" />
+      <path d="M4.5 11.5h21M4.5 17.5h21M10.5 5.5v18" />
+    </Icon>
+  );
+}
+
+/**
+ * A Signpost (D5c): a star in a ring on a short pole, its pole on whole pixels half a pixel right
+ * of the ring's middle, as TradingView's is (the same image at 2×: 1.4% mean difference).
+ */
+export function SignpostIcon() {
+  return (
+    <Icon>
+      <circle cx="15" cy="11" r="9.5" />
+      <path d="M15.5 20.5V27" strokeLinecap="butt" />
+      <path d="M15 5.75L16.23 9.3L19.99 9.38L17 11.65L18.09 15.25L15 13.1L11.91 15.25L13 11.65L10.01 9.38L13.77 9.3z" />
+    </Icon>
+  );
+}
+
 /** A Flag mark: a pennant notched at its fly, its hoist running down to a point. */
 export function FlagMarkIcon() {
   return (
@@ -585,6 +612,8 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   comment: CommentIcon,
   'price-label': PriceLabelIcon,
   'flag-mark': FlagMarkIcon,
+  table: TableIcon,
+  signpost: SignpostIcon,
 };
 
 /** The magnet: a horseshoe, its poles banded; the strong one's poles filled. */
@@ -802,6 +831,28 @@ export function TemplatesIcon() {
       <rect x="15.5" y="6.5" width="6" height="6" rx="1.5" />
       <rect x="6.5" y="15.5" width="6" height="6" rx="1.5" />
       <path d="M18.5 15.25V21.75M15.25 18.5H21.75" strokeLinecap="butt" />
+    </Icon>
+  );
+}
+
+/**
+ * A Table's "Add column to right" (D5c): a bar at the left and a plus right of it, on the
+ * floating toolbar and the menu (TradingView's, fitted to its image of a table's toolbar, Help
+ * Center 43000744162, September 2025, at 2.5×: the bar 18 px tall, the plus 11 px across).
+ */
+export function AddColumnIcon() {
+  return (
+    <Icon>
+      <path d="M6.5 5V23M11 14.5H22M16.5 9V20" strokeLinecap="butt" />
+    </Icon>
+  );
+}
+
+/** A Table's "Add row below" (D5c): AddColumnIcon turned, a bar at the top and a plus below. */
+export function AddRowIcon() {
+  return (
+    <Icon>
+      <path d="M5 6.5H23M14.5 11V22M9 16.5H20" strokeLinecap="butt" />
     </Icon>
   );
 }

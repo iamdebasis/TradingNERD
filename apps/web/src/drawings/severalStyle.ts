@@ -82,10 +82,18 @@ export const fillOf = (drawing: Drawing): DrawingFill =>
   boxFilled(drawing.tool) ? drawing.style.text.background : drawing.style.fill;
 
 /**
- * A drawing with text of its own, or whose toolbar has Text color: a Price label's price (D5b).
+ * A drawing with text of its own, or whose toolbar has Text color: a Price label's price (D5b), a
+ * Table's cells (D5c). Its text's size can be chosen.
  */
 export const hasText = (tool: DrawingTool) =>
   TOOL_OPTIONS[tool].text || TOOL_OPTIONS[tool].toolbarText !== 'none';
+
+/**
+ * A drawing with text whose color can be chosen: every one with text but a Signpost, whose text
+ * has no color to choose ("Text: Allows you to change the font size and apply Bold and Italic
+ * formatting": TradingView's Help Center, Signpost drawing tool; D5c).
+ */
+export const hasTextColor = (tool: DrawingTool) => hasText(tool) && TOOL_OPTIONS[tool].textColor;
 
 export interface SeveralStyle {
   /** Their lines' color; their thickness and style, unless they're all highlighters (null). */
@@ -102,7 +110,7 @@ export function severalStyle(drawings: readonly Drawing[]): SeveralStyle {
   const lined = drawings.filter((drawing) => hasLine(drawing.tool));
   const sized = lined.filter((drawing) => hasWidth(drawing.tool));
   const filled = drawings.filter((drawing) => hasFill(drawing.tool));
-  const texted = drawings.filter((drawing) => hasText(drawing.tool));
+  const texted = drawings.filter((drawing) => hasTextColor(drawing.tool));
   const color = shared(lined.map((drawing) => drawing.style.color));
   const width = shared(sized.map((drawing) => drawing.style.width));
   const lineStyle = shared(sized.map((drawing) => drawing.style.lineStyle));
@@ -156,10 +164,10 @@ export function withFill(
   });
 }
 
-/** The text's color on each drawing with text. */
+/** The text's color on each drawing whose text has one to choose. */
 export function withTextColor(drawings: readonly Drawing[], color: string): Drawing[] {
   return drawings.map((drawing) =>
-    hasText(drawing.tool)
+    hasTextColor(drawing.tool)
       ? { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, color } } }
       : drawing,
   );

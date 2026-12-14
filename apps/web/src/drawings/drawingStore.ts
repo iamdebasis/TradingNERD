@@ -1,6 +1,7 @@
 import { type CursorMode, isBlank, type MagnetMode } from '@tradingnerd/chart';
 import {
   type AnnotationTool,
+  addedTo,
   applyDrawingStyle,
   createGroup,
   DRAWING_TOOLS,
@@ -31,14 +32,18 @@ import {
   placeDrawings,
   placeNewDrawings,
   type Resolution,
+  removedFrom,
   renameGroup,
   reorderDrawings,
   reorderItems,
+  type TableCell,
+  type TableLine,
   TREND_LINE_TOOLS,
   type TreePlace,
   type TreeTarget,
   topItems,
   type VisualOrderMove,
+  withCellText,
 } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
 import { type DrawingsApi, drawingsApi } from '../data/api';
@@ -52,7 +57,8 @@ import { type ToolStyles, toolStyles } from './toolStyles';
  * selection the chart reports; edits to several at once (visual order, intervals visibility,
  * lock, clone, copy and paste: D3a); templates applied, each tool's last style and the favorite
  * tools (D3b); groups of drawings and the groups picked in the Object tree (D3c2); the text typed
- * on the chart (D5a); and the left toolbar's tool and modes, which this browser keeps. A load or save
+ * on the chart (D5a), a Table's in its cells, and its rows and columns added and removed (D5c);
+ * and the left toolbar's tool and modes, which this browser keeps. A load or save
  * that fails is tried again every DRAWINGS_RETRY_MS, the chart saying so
  * meanwhile, and a symbol's list not yet saved is what the chart shows when it comes back to it.
  */
@@ -218,6 +224,11 @@ export interface DrawingsState {
    * chart holds its text, which shows as it's typed and is kept when typing ends.
    */
   typing: string | null;
+  /**
+   * The cell typed in while it's a Table's (D5c), or null: its text is the field's, and Tab
+   * moves it, typing on in one undo step.
+   */
+  typingCell: TableCell | null;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -302,6 +313,7 @@ export class DrawingStore {
       selection: [],
       picked: [],
       typing: null,
+      typingCell: null,
       canUndo: false,
       canRedo: false,
     };
@@ -695,10 +707,10 @@ export class DrawingStore {
   /**
    * Typing starts in a drawing's text on the chart (D5a): a Text just placed (`added`), which
    * joins the group its tool was chosen in as any drawing made with a tool does and brings the
-   * drawings back while they're hidden; or a drawing here already. What's typed shows at once and
-   * is kept when typing ends (endTyping), as one undo step.
+   * drawings back while they're hidden; or a drawing here already, a Table's in its `cell`
+   * (D5c). What's typed shows at once and is kept when typing ends (endTyping), as one undo step.
    */
-  beginTyping(id: string, added: Drawing | null): void {
+  beginTyping(id: string, added: Drawing | null, cell: TableCell | null = null): void {
     this.endTyping();
     const before = this.value.drawings;
     let drawings = before;
@@ -709,20 +721,64 @@ export class DrawingStore {
       drawings = placeNewDrawings(before, [...before, joined]);
     } else if (!before.some((drawing) => drawing.id === id)) return;
     this.session = { id, added: added !== null, before };
+    const table = drawings.find((drawing) => drawing.id === id)?.table;
+    this.commit({ ...this.value, typingCell: table && cell ? cell : null });
     this.show(drawings, id);
     if (added) this.showDrawings();
   }
 
-  /** The text typed on the chart so far (D5a): shown at once, kept when typing ends. */
+  /**
+   * The text typed on the chart so far (D5a), a Table's in the cell typed in (D5c): shown at
+   * once, kept when typing ends.
+   */
   typed(id: string, value: string): void {
     if (this.session?.id !== id) return;
+    const cell = this.value.typingCell;
     let changed = false;
     const drawings = this.value.drawings.map((drawing) => {
-      if (drawing.id !== id || drawing.style.text.value === value) return drawing;
-      changed = true;
-      return { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, value } } };
+      if (drawing.id !== id) return drawing;
+      const next = typedIn(drawing, cell, value);
+      changed ||= next !== drawing;
+      return next;
     });
     if (changed) this.show(drawings, id);
+  }
+
+  /**
+   * Typing goes on in another cell of the Table typed in (D5c: Tab and Shift+Tab), in the same
+   * undo step.
+   */
+  typeInCell(cell: TableCell): void {
+    if (!this.session || this.value.typingCell === null) return;
+    this.commit({ ...this.value, typingCell: cell });
+  }
+
+  /**
+   * A row added to a Table below its cell, or a column right of it, at the end with none (D5c;
+   * "By default, new rows and columns are added to the end. If a cell is selected, a new column
+   * will appear to its right, and a new row will appear below it": TradingView's Help Center,
+   * Table drawing tool): one undo step. Nothing while it's locked, or full.
+   */
+  addTableLine(id: string, line: TableLine, cell: TableCell | null): void {
+    this.update(id, (drawing) =>
+      drawing.table && !drawing.locked
+        ? withTable(drawing, addedTo(drawing.table, line, cell))
+        : drawing,
+    );
+  }
+
+  /**
+   * A Table's row, or column, of a cell removed (D5c; "select the cell in it to delete a row or
+   * column and use the context menu", its Help Center): one undo step, after typing in it ends
+   * (the cell typed in may go). Never its last one, and nothing while it's locked.
+   */
+  removeTableLine(id: string, line: TableLine, cell: TableCell): void {
+    this.endTyping();
+    this.update(id, (drawing) =>
+      drawing.table && !drawing.locked
+        ? withTable(drawing, removedFrom(drawing.table, line, cell))
+        : drawing,
+    );
   }
 
   /**
@@ -737,7 +793,7 @@ export class DrawingStore {
     const { before } = session;
     const changed = !sameDrawings(kept(this.value.drawings), kept(before));
     if (changed) this.pushHistory(before);
-    this.commit({ ...this.value, typing: null, ...this.undoFlags() });
+    this.commit({ ...this.value, typing: null, typingCell: null, ...this.undoFlags() });
     if (changed) this.settle();
     this.dropBlanks();
   }
@@ -1105,28 +1161,47 @@ function untyped(session: TypingSession, drawings: readonly Drawing[]): readonly
 
 /**
  * The tools whose text is what they're for, typed in a box on the chart: a Text (D5a), a Note, a
- * Callout and a Comment (D5b; TradingView saves no empty text box, the Charting Library's
- * v29.3.0; for its notes it isn't documented, so they're as the Text: provisional §11).
+ * Callout and a Comment (D5b), and a Signpost's label (D5c; TradingView saves no empty text box,
+ * the Charting Library's v29.3.0; for its notes and Signpost it isn't documented, so they're as
+ * the Text: provisional §11). A Table's empty cells are a table still, kept.
  */
 const BOXED_TEXT: ReadonlySet<DrawingTool> = new Set<DrawingTool>([
   'text',
   'note',
   'callout',
   'comment',
+  'signpost',
 ]);
 
 /**
- * A Text, a Note, a Callout or a Comment with no text (nothing but spaces and line breaks), which
- * is never saved (D5a, D5b).
+ * A Text, a Note, a Callout, a Comment or a Signpost with no text (nothing but spaces and line
+ * breaks), which is never saved (D5a, D5b, D5c).
  */
 const isBlankText = (drawing: Drawing) =>
   BOXED_TEXT.has(drawing.tool) && isBlank(drawing.style.text.value);
 
-/** The drawings as saved: a Text, a Note, a Callout or a Comment with no text left out (D5a). */
+/** The drawings as saved: those of BOXED_TEXT with no text left out (D5a). */
 function kept(drawings: readonly Drawing[]): readonly Drawing[] {
   return drawings.some(isBlankText)
     ? drawings.filter((drawing) => !isBlankText(drawing))
     : drawings;
+}
+
+/**
+ * A drawing with the text typed: a Table's in the cell typed in (D5c), any other's its own; the
+ * same drawing when that's its text already.
+ */
+function typedIn(drawing: Drawing, cell: TableCell | null, value: string): Drawing {
+  if (drawing.table) {
+    return cell ? withTable(drawing, withCellText(drawing.table, cell, value)) : drawing;
+  }
+  if (drawing.style.text.value === value) return drawing;
+  return { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, value } } };
+}
+
+/** A Table with this grid: the same drawing when it's its grid already (D5c). */
+function withTable(drawing: Drawing, table: Drawing['table']): Drawing {
+  return table === drawing.table ? drawing : { ...drawing, table };
 }
 
 /** The same drawings, each the very same object, in the same order. */

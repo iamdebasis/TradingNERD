@@ -4,6 +4,7 @@ export * from './displacement.ts';
 export * from './drawingGroups.ts';
 export * from './drawingOrder.ts';
 export * from './drawings.ts';
+export * from './drawingTables.ts';
 export * from './drawingTemplates.ts';
 export * from './flags.ts';
 export * from './formula.ts';

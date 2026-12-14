@@ -32,6 +32,7 @@ import {
   parseDisplacement,
   type RegressionSettings,
   renameGroup,
+  SIGNPOST_POSITION,
   TEXT_ORIENTATIONS,
   type TextOrientation,
   TOOL_OPTIONS,
@@ -108,15 +109,16 @@ const TEXT_NAMED: ReadonlySet<DrawingTool> = new Set<DrawingTool>(['note', 'comm
 /**
  * The Text tabs whose text area is the tall one, the dialog's main field: a Text's (172 px in
  * TradingView's image of it, 2025, measured at 2.5 device px a CSS px; D5a), a Note's and a
- * Callout's (170 px in theirs, 2025, at 2.5 and 1.25), a Pin's (its dialog isn't seen: as the
- * Text's, provisional §11); 8 rows of 20 px here, 174 px. The others' are 4 rows, 94 px (a
- * Comment's 99 px in its image of 2024, at 1.25).
+ * Callout's (170 px in theirs, 2025, at 2.5 and 1.25), a Pin's and a Signpost's (their Text
+ * tabs aren't seen: as the Text's, provisional §11; D5c); 8 rows of 20 px here, 174 px. The
+ * others' are 4 rows, 94 px (a Comment's 99 px in its image of 2024, at 1.25).
  */
 const TALL_TEXT: ReadonlySet<DrawingTool> = new Set<DrawingTool>([
   'text',
   'note',
   'pin',
   'callout',
+  'signpost',
 ]);
 
 const UNIT_NAMES: Record<VisibilityUnit, string> = {
@@ -269,6 +271,7 @@ export function DrawingSettingsDialog({
               emphasis={drawing.tool !== 'comment'}
               rows={TALL_TEXT.has(drawing.tool) ? 8 : 4}
               orientation={drawing.tool === 'vertical-line'}
+              colored={options.textColor}
               onText={(text) => setStyle({ text: { ...drawing.style.text, ...text } })}
             >
               <TextBoxRows drawing={drawing} onStyle={setStyle} />
@@ -782,6 +785,7 @@ function StyleTab({
   const { style } = drawing;
   const options = TOOL_OPTIONS[drawing.tool];
   if (isNoteTool(drawing.tool)) return <NoteStyle drawing={drawing} onStyle={onStyle} />;
+  if (drawing.tool === 'table') return <TableStyle drawing={drawing} onStyle={onStyle} />;
   if (options.regression) return <RegressionStyle style={style} onStyle={onStyle} />;
   if (isPitchforkTool(drawing.tool)) {
     return <PitchforkStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
@@ -1390,7 +1394,9 @@ function verticalNamesOf(
  * Callout's and a Comment's their own (`TextBoxRows`; D5b). A Note's and a Comment's look has
  * "Text" before it, a Comment's no Bold or Italic (their images, 2025 and 2024; D5b). A vertical
  * line's has a "Text orientation" row under its alignment's, one drop-down as wide as the
- * alignment's first, under it (TradingView's image of 19 September 2025; typing on lines).
+ * alignment's first, under it (TradingView's image of 19 September 2025; typing on lines). A
+ * Signpost's has no color: its size, Bold and Italic ("Allows you to change the text font size.
+ * You can also apply bold and/or italic formatting": its Help Center; D5c).
  */
 function TextTab({
   text,
@@ -1399,6 +1405,7 @@ function TextTab({
   emphasis = true,
   rows = 4,
   orientation = false,
+  colored = true,
   onText,
   children,
 }: {
@@ -1413,6 +1420,8 @@ function TextTab({
   rows?: number;
   /** The Text orientation row (a vertical line's). */
   orientation?: boolean;
+  /** The text's color (not a Signpost's: TOOL_OPTIONS' textColor). */
+  colored?: boolean;
   onText(change: Partial<DrawingText>): void;
   /** The rows of the box round the text, under the text (`TextBoxRows`). */
   children?: ReactNode;
@@ -1421,7 +1430,7 @@ function TextTab({
     <>
       <div className={styles.textStyleRow}>
         {label && <span className={styles.textStyleName}>{label}</span>}
-        <TextLook look={text} emphasis={emphasis} onLook={onText} />
+        <TextLook look={text} emphasis={emphasis} colored={colored} onLook={onText} />
       </div>
       <textarea
         className={frame.textArea}
@@ -1490,21 +1499,26 @@ function TextLook({
   look,
   label = '',
   emphasis = true,
+  colored = true,
   onLook,
 }: {
   look: TextLookValue;
   label?: string;
   emphasis?: boolean;
+  /** Its color's swatch first (not a Signpost's, D5c). */
+  colored?: boolean;
   onLook(change: Partial<TextLookValue>): void;
 }) {
   const named = (name: string) => (label ? `${label} ${name.toLowerCase()}` : name);
   return (
     <div className={styles.textLook}>
-      <ColorField
-        label={named('Text color')}
-        color={look.color}
-        onChange={(color) => onLook({ color })}
-      />
+      {colored && (
+        <ColorField
+          label={named('Text color')}
+          color={look.color}
+          onChange={(color) => onLook({ color })}
+        />
+      )}
       <div className={styles.textSize}>
         <Dropdown
           label={named('Font size')}
@@ -1645,6 +1659,54 @@ function TextBoxRows({
 }
 
 /**
+ * A Table's Style tab, as TradingView's image shows it (its Help Center, Table drawing tool,
+ * September 2025; D5c): Background, its color with its opacity ("Allows you to change the color
+ * and opacity level for the table background"), Border, its color, Text, its color and size, and
+ * Text alignment across the cells, one drop-down (the image's is hidden under a color list: as a
+ * vertical line's Text orientation, provisional §11). No checkboxes: its background is always
+ * shown, none being 0% opacity.
+ */
+function TableStyle({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { style } = drawing;
+  const { text } = style;
+  const setText = (change: Partial<DrawingText>) => onStyle({ text: { ...text, ...change } });
+  return (
+    <>
+      <SwatchRow label="Background">
+        <ColorField
+          label="Background"
+          color={style.fill.color}
+          onChange={(color) => onStyle({ fill: { on: true, color } })}
+        />
+      </SwatchRow>
+      <SwatchRow label="Border">
+        <ColorField label="Border" color={style.color} onChange={(color) => onStyle({ color })} />
+      </SwatchRow>
+      <SwatchRow label="Text">
+        <TextLook look={text} emphasis={false} onLook={setText} />
+      </SwatchRow>
+      <div className={frame.row}>
+        <span className={frame.label}>Text alignment</span>
+        <div className={styles.alignControls} data-single="">
+          <Dropdown
+            label="Text alignment"
+            value={text.alignH}
+            options={H_ALIGNS.map((align) => ({ value: align, label: ALIGN_H_NAMES[align] }))}
+            onChange={(value) => setText({ alignH: value as HAlign })}
+          />
+        </div>
+      </div>
+    </>
+  );
+}
+
+/**
  * A note's Style tab, as TradingView's dialogs show it (D5b): a Note's Label background and Label
  * border, each on or off with its color, then its Line color (its image of 2025); a Price note's
  * Label text (its color, size, Bold, Italic), Label background, Label border and Line color, with
@@ -1780,6 +1842,8 @@ function CoordinatesTab({
     onSet({ ...drawing, points: keptThird(tool, points, next) });
   };
   const [first, , third] = points;
+  if (tool === 'signpost')
+    return <SignpostCoordinates drawing={drawing} chart={chart} onSet={onSet} />;
   return (
     <>
       {(parallel ? points.slice(0, 2) : points)
@@ -1829,6 +1893,53 @@ function CoordinatesTab({
         </Row>
       )}
     </>
+  );
+}
+
+/**
+ * A Signpost's Coordinates (D5c): its label's vertical position, in % of the way from its bar to
+ * the pane's edge, below the bar when less than 0, and its bar ("Price 1: Allows for the precise
+ * placement of the Signpost's anchor point using a vertical position % and bar": TradingView's
+ * Help Center, Signpost drawing tool). The row's name is as the other tools' "#1 (price, bar)"
+ * (its dialog isn't seen, provisional §11); the position shows to 2 decimals.
+ */
+function SignpostCoordinates({
+  drawing,
+  chart,
+  onSet,
+}: {
+  drawing: Drawing;
+  chart: ChartController | null;
+  onSet(drawing: Drawing): void;
+}) {
+  const [point] = drawing.points;
+  const position = drawing.position ?? SIGNPOST_POSITION;
+  return (
+    <div className={frame.row}>
+      <span className={frame.label}>#1 (vertical position %, bar)</span>
+      <div className={styles.coordinate}>
+        <NumberField
+          label="Vertical position 1"
+          value={Math.round(position * 100) / 100}
+          min={-100}
+          max={100}
+          onChange={(next) => onSet({ ...drawing, position: next })}
+        />
+        {chart && point && (
+          <NumberField
+            label="Bar 1"
+            value={chart.drawingBarOf(point.time)}
+            step={1}
+            onChange={(bar) =>
+              onSet({
+                ...drawing,
+                points: [{ ...point, time: chart.drawingTimeOf(Math.round(bar)) }],
+              })
+            }
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
