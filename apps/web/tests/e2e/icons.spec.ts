@@ -575,3 +575,37 @@ test("the left toolbar's padlock and trash are TradingView's (docs/reference/08)
     expect(differs / total, name).toBeLessThan(0.15);
   }
 });
+
+/**
+ * The Text's T (docs/SPEC.md §11 item 331), held to the size TradingView's Annotation menu of
+ * spring 2026 draws it at 2× (its image isn't ours to keep): in device px of the icon's 56, ink
+ * from column 16 to 45 and row 10 to 45; the bar's ends turned down to row 17; the stem on
+ * columns 30 and 31 from the bar to the foot; the foot from column 26 to 35 (measured 2026-12-19,
+ * a mean difference of 0.19% with ours; D5a's smaller T inked columns 16 to 41, rows 12 to 43).
+ */
+test("the Text's T is TradingView's size (its Annotation menu of spring 2026)", async ({
+  page,
+}) => {
+  await openChart(page);
+  await page.mouse.move(5, 995);
+  const toolbar = page.getByRole('navigation', { name: 'Drawing tools' });
+  const icon = await boxOf(
+    toolbar.getByRole('button', { name: 'Text', exact: true }).locator('svg').first(),
+  );
+  expect([icon.width, icon.height]).toEqual([28, 28]);
+  expect(onDevicePixels(icon)).toBe(true);
+  const shot = await around(page, icon, 0);
+  // A device px is inked when it's more than halfway from the toolbar's color to the icon's.
+  const inked = (x: number, y: number) => coverage(shot.png, shot.x + x, shot.y + y, 15, 184) > 0.5;
+  const all = [...Array(56).keys()];
+  const span = (cells: boolean[]) => [cells.indexOf(true), cells.lastIndexOf(true)];
+  const columns = all.filter((x) => all.some((y) => inked(x, y)));
+  const rows = all.filter((y) => all.some((x) => inked(x, y)));
+  expect([columns[0], columns.at(-1), rows[0], rows.at(-1)], 'the ink’s box').toEqual([
+    16, 45, 10, 45,
+  ]);
+  expect(span(all.map((y) => inked(16, y))), 'the bar’s left end').toEqual([10, 17]);
+  expect(span(all.map((y) => inked(45, y))), 'the bar’s right end').toEqual([10, 17]);
+  expect(span(all.map((y) => inked(30, y))), 'the stem').toEqual([10, 45]);
+  expect(span(all.map((x) => inked(x, 44))), 'the foot').toEqual([26, 35]);
+});

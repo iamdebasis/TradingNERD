@@ -40,7 +40,7 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * rectangle, a circle and an ellipse, its GIFs of November 2024: the line's color and thickness;
  * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
  * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b).
- * Which have a Line style on the toolbar: TOOL_OPTIONS' toolbarLineStyle.
+ * Which have a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -64,6 +64,13 @@ export function hasLine(tool: DrawingTool): boolean {
  */
 export const hasWidth = (tool: DrawingTool) =>
   hasLine(tool) && !TOOL_OPTIONS[tool].colorOnly && !isNoteTool(tool);
+
+/**
+ * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
+ * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
+ * item 292).
+ */
+export const hasLineStyle = (tool: DrawingTool) => hasWidth(tool) && TOOL_OPTIONS[tool].styledLine;
 
 /**
  * Its background is its text box's (`style.text.background`): a note's whose toolbar has
@@ -96,7 +103,10 @@ export const hasText = (tool: DrawingTool) =>
 export const hasTextColor = (tool: DrawingTool) => hasText(tool) && TOOL_OPTIONS[tool].textColor;
 
 export interface SeveralStyle {
-  /** Their lines' color; their thickness and style, unless they're all highlighters (null). */
+  /**
+   * Their lines' color; their thickness, unless they're all highlighters (null); their style, of
+   * those whose line has one (null when none has).
+   */
   line: {
     color: Shared<string>;
     width: Shared<number> | null;
@@ -113,7 +123,9 @@ export function severalStyle(drawings: readonly Drawing[]): SeveralStyle {
   const texted = drawings.filter((drawing) => hasTextColor(drawing.tool));
   const color = shared(lined.map((drawing) => drawing.style.color));
   const width = shared(sized.map((drawing) => drawing.style.width));
-  const lineStyle = shared(sized.map((drawing) => drawing.style.lineStyle));
+  const lineStyle = shared(
+    sized.filter((drawing) => hasLineStyle(drawing.tool)).map((drawing) => drawing.style.lineStyle),
+  );
   const on = shared(filled.map((drawing) => fillOf(drawing).on));
   const fillColor = shared(filled.map((drawing) => fillOf(drawing).color));
   return {
@@ -133,14 +145,21 @@ export function withLineColor(drawings: readonly Drawing[], color: string): Draw
   );
 }
 
-/** The line's thickness or style on each drawing whose line has them (not a highlighter's). */
+/**
+ * The line's thickness on each drawing whose line has one (not a highlighter's), its style on
+ * each whose line has a style (not a circle's, for one).
+ */
 export function withLine(
   drawings: readonly Drawing[],
-  change: { width?: number; lineStyle?: DrawingLineStyle },
+  { width, lineStyle }: { width?: number; lineStyle?: DrawingLineStyle },
 ): Drawing[] {
-  return drawings.map((drawing) =>
-    hasWidth(drawing.tool) ? { ...drawing, style: { ...drawing.style, ...change } } : drawing,
-  );
+  return drawings.map((drawing) => {
+    if (!hasWidth(drawing.tool)) return drawing;
+    const style = { ...drawing.style };
+    if (width !== undefined) style.width = width;
+    if (lineStyle !== undefined && hasLineStyle(drawing.tool)) style.lineStyle = lineStyle;
+    return { ...drawing, style };
+  });
 }
 
 /**

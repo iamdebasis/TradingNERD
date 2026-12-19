@@ -42,8 +42,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     and a Price note's label (`label` in every drawing's style).
  * 26: the Table and the Signpost (D5c): a Table's grid (`table`: its cells' text, its columns'
  *     widths and its rows' heights) and a Signpost's height (`position`) in every drawing.
+ * 27: a vertical line's Extend (`extendPanes` in every drawing's style): through every pane, an
+ *     older file's as before, or in its own alone.
  */
-export const PROTOCOL_VERSION = 26;
+export const PROTOCOL_VERSION = 27;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

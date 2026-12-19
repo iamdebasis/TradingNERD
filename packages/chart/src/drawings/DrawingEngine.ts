@@ -1118,8 +1118,11 @@ export class DrawingEngine {
     const shapes: PlacedShape[] = [];
     for (const drawing of this.shown()) {
       const own = drawing.pane === key;
-      // A vertical line crosses every pane (the capture's extendLine), its handle on its own.
-      const across = drawing.tool === 'vertical-line' || drawing.tool === 'cross-line';
+      // A vertical line crosses every pane while its Extend is on (TradingView's extendLine, on
+      // at first), a cross line always; their handles on their own pane.
+      const across =
+        drawing.tool === 'cross-line' ||
+        (drawing.tool === 'vertical-line' && drawing.style.extendPanes);
       if (!own && !(across && this.host.paneIndex(drawing.pane) !== null)) continue;
       let shape = drawn.shapes.get(drawing);
       if (shape === undefined) {

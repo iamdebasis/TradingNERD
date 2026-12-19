@@ -13,6 +13,7 @@ import {
   DRAWING_RED,
   DRAWING_TOOLS,
   type DrawingLevel,
+  type DrawingTool,
   type DrawingVisibility,
   defaultDrawingStyle,
   defaultVisibility,
@@ -46,6 +47,7 @@ import {
   newDrawingText,
   PITCHFORK_TOOLS,
   parseDrawing,
+  parseDrawingStyle,
   parseDrawingsFile,
   parseDrawingsRemoval,
   parseLayoutDrawings,
@@ -63,6 +65,7 @@ import {
   visibilityRowOf,
   visibleOn,
 } from './drawings.ts';
+import { PROTOCOL_VERSION } from './protocol.ts';
 import { parseResolution } from './resolution.ts';
 
 const res = (text: string) => {
@@ -1153,7 +1156,7 @@ describe('the Text (D5a)', () => {
     // Charting Library's properties have no style for the five.
     // Nor any of D5b's notes: a line, marker, border or flag of one look; nor D5c's Table, whose
     // lines are a color alone, nor its Signpost.
-    expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].toolbarLineStyle)).toEqual([
+    expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'brush',
       'circle',
       'ellipse',
@@ -1161,6 +1164,27 @@ describe('the Text (D5a)', () => {
       'arc',
       ...ANNOTATION_TOOLS.filter((tool) => tool !== 'text'),
     ]);
+  });
+
+  it('reads a circle’s, ellipse’s, triangle’s, arc’s and brush’s line as solid whatever its file says, as TradingView’s have no style', () => {
+    // Older files may have one: their settings offered a style until 19 December 2026
+    // (docs/SPEC.md §11 item 292). A rectangle's, rotated rectangle's and polyline's keep theirs.
+    const points = { brush: 2, circle: 2, ellipse: 3, triangle: 3, arc: 3 } as const;
+    for (const [tool, count] of Object.entries(points) as [DrawingTool, number][]) {
+      const drawing = newDrawing(
+        'd1',
+        tool,
+        Array.from({ length: count }, (_, i) => at(1_700_000_000 + i * 60, 2 + i)),
+      );
+      drawing.style.lineStyle = 'dashed';
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))?.style.lineStyle, tool).toBe(
+        'solid',
+      );
+      expect(parseDrawingStyle({ lineStyle: 'dotted' }, tool).lineStyle, tool).toBe('solid');
+    }
+    for (const tool of ['rectangle', 'rotated-rectangle', 'polyline', 'trend-line'] as const) {
+      expect(parseDrawingStyle({ lineStyle: 'dotted' }, tool).lineStyle, tool).toBe('dotted');
+    }
   });
 
   it('reads back as written, its box and its anchored place with it', () => {
@@ -1709,6 +1733,26 @@ describe('typing on lines', () => {
     const copy = copyStyle(style);
     copy.text.orientation = 'horizontal';
     expect(style.text.orientation).toBe('vertical');
+  });
+});
+
+describe('a vertical line’s Extend (protocol 27)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+
+  it('is on at first, and in a file from before it; only a vertical line has one', () => {
+    // TradingView's vertical line crosses every pane at first (the Charting Library's
+    // extendLine, true by default); its Style tab's Extend keeps it to its own (item 304).
+    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].extendPanes)).toEqual([
+      'vertical-line',
+    ]);
+    const line = newDrawing('v1', 'vertical-line', [at(1_700_000_000, 2)]);
+    expect(line.style.extendPanes).toBe(true);
+    const older = JSON.parse(JSON.stringify(line));
+    delete older.style.extendPanes;
+    expect(parseDrawing(older)?.style.extendPanes).toBe(true);
+    line.style.extendPanes = false;
+    expect(parseDrawing(JSON.parse(JSON.stringify(line)))?.style.extendPanes).toBe(false);
+    expect(PROTOCOL_VERSION).toBe(27);
   });
 });
 

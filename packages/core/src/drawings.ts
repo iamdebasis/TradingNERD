@@ -385,6 +385,12 @@ export interface ToolOptions {
   extendMenu: boolean;
   /** Extend lines, one checkbox: a pitchfork's back from their start, a regression's right. */
   extendLines: boolean;
+  /**
+   * Extend, one checkbox after its Line: a vertical line's, through every pane or in its own
+   * alone (`style.extendPanes`; TradingView's image of its dialog, 2025: Line, "Ext…", then Time
+   * label; the word is cut off by the color picker, provisional: docs/SPEC.md §11 item 353).
+   */
+  extendPanes: boolean;
   /** Left and right end: plain or an arrow. */
   ends: boolean;
   /** A point in the line's middle. */
@@ -461,17 +467,19 @@ export interface ToolOptions {
    */
   toolbarText: 'none' | 'with-text' | 'always';
   /**
-   * The floating toolbar's Line style button, for a tool whose line has a thickness and a style.
-   * A rectangle's border has one since 5 February 2025 (TradingView's blog, "Dashed borders for
+   * Its line has a style (solid, dashed or dotted): the floating toolbar's Line style button, the
+   * style under its Line or Border swatch in its settings and in Selected Drawings'. A
+   * rectangle's border has one since 5 February 2025 (TradingView's blog, "Dashed borders for
    * rectangles": solid, dashed, dotted), its toolbar's Line style after "— 1px" in its Help
    * Center image of 7 November 2025, and a rotated rectangle's outline "solid, dashed, or
    * dotted" (its Help Center). None for a circle, ellipse, arc or brush, whose Help Center
    * articles give their line a color and a thickness alone (read 6 December 2026), nor for a
    * triangle, which has no article: the Charting Library's properties for the five have no
-   * style, and TradingView's GIFs of a circle and an ellipse (November 2024) show none. Their
-   * settings still offer one (docs/SPEC.md §11, items 290 and 292).
+   * style, and TradingView's GIFs of a circle and an ellipse (November 2024) show none. A style
+   * a file gives one of those is read as its default, solid (docs/SPEC.md §11, items 290 and
+   * 292). Nor for the notes, the Table and the Signpost, whose lines are one look (D5b, D5c).
    */
-  toolbarLineStyle: boolean;
+  styledLine: boolean;
   /**
    * The floating toolbar's Font size drop-down after the T: a Text's ("24" in TradingView's GIF
    * of one, November 2024; a Pin's "14", 2026; D5a). The shapes' toolbars have none.
@@ -529,6 +537,7 @@ const NO_OPTIONS: ToolOptions = {
   extend: false,
   extendMenu: false,
   extendLines: false,
+  extendPanes: false,
   ends: false,
   middlePoint: false,
   priceLabels: false,
@@ -547,7 +556,7 @@ const NO_OPTIONS: ToolOptions = {
   colorOnly: false,
   toolbarFill: false,
   toolbarText: 'none',
-  toolbarLineStyle: true,
+  styledLine: true,
   toolbarSize: false,
   typing: false,
   textBox: false,
@@ -601,7 +610,7 @@ const SHAPE_OPTIONS: ToolOptions = {
   lineName: 'Border',
   fill: 'color',
   toolbarFill: true,
-  toolbarLineStyle: false,
+  styledLine: false,
 };
 /** A curve's: Line with its ends, Extend, Background (Help Center, Curve and double curve). */
 const CURVE_OPTIONS: ToolOptions = { ...NO_OPTIONS, ends: true, extendMenu: true, fill: 'color' };
@@ -623,7 +632,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   },
   'horizontal-line': { ...NO_OPTIONS, showPrice: true, ...LINE_TEXT },
   'horizontal-ray': { ...NO_OPTIONS, showPrice: true, ...LINE_TEXT },
-  'vertical-line': { ...NO_OPTIONS, showTime: true, ...LINE_TEXT },
+  'vertical-line': { ...NO_OPTIONS, extendPanes: true, showTime: true, ...LINE_TEXT },
   'cross-line': { ...NO_OPTIONS, showPrice: true, showTime: true },
   // Help Center, Parallel channel: its levels, Extend left and right line, Background; Text.
   'parallel-channel': { ...NO_OPTIONS, extend: true, text: true, levels: true, fill: 'color' },
@@ -648,11 +657,11 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     text: true,
     textPlace: 'box',
     typing: true,
-    toolbarLineStyle: true,
+    styledLine: true,
   },
   // Style and Visibility only (its images of August 2026); its outline "solid, dashed, or
   // dotted" (its Help Center).
-  'rotated-rectangle': { ...SHAPE_OPTIONS, coordinates: false, toolbarLineStyle: true },
+  'rotated-rectangle': { ...SHAPE_OPTIONS, coordinates: false, styledLine: true },
   circle: {
     ...SHAPE_OPTIONS,
     text: true,
@@ -678,10 +687,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   path: { ...NO_OPTIONS, ends: true, coordinates: false },
   // Border and Background; Style and Visibility only (Help Center, Polyline, and its images).
   // Its line has a style (the Charting Library's linestyle), unlike the other filled shapes'.
-  polyline: { ...SHAPE_OPTIONS, coordinates: false, toolbarLineStyle: true },
+  polyline: { ...SHAPE_OPTIONS, coordinates: false, styledLine: true },
   // Line with its ends, and Background; Style and Visibility only (its image, September 2025).
   // No line style (the Charting Library's Brush properties have none).
-  brush: { ...NO_OPTIONS, ends: true, fill: 'color', coordinates: false, toolbarLineStyle: false },
+  brush: { ...NO_OPTIONS, ends: true, fill: 'color', coordinates: false, styledLine: false },
   highlighter: { ...NO_OPTIONS, colorOnly: true, coordinates: false },
   // D4c. The Arrow marker: its color, its text (its tabs aren't seen anywhere; provisional §11).
   'arrow-marker': {
@@ -742,7 +751,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarLine: true,
     toolbarFill: true,
     toolbarText: 'always',
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Price note: Style (Label text, Label background, Label border, Line color: its image of
   // 2026), its text along its line as a trend line's ("you can add text to appear along the
@@ -754,7 +763,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     colorOnly: true,
     toolbarLine: true,
     toolbarText: 'always',
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Pin: Style (its marker's color), Text (its color, size, Bold, Italic, the text,
   // Background, Border), Coordinates, Visibility; anchored or not; its toolbar Templates, Line
@@ -770,7 +779,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarLine: true,
     toolbarText: 'always',
     toolbarSize: true,
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Callout: Text (its color, size, Bold, Italic, the text, Background, Border with its
   // thickness, Text wrap), Coordinates, Visibility, no Style (its image of September 2025); typed
@@ -786,7 +795,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarFill: true,
     toolbarText: 'always',
     toolbarSize: true,
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Comment: Text (its color and size, the text, Background, Border), Coordinates,
   // Visibility, no Style (its image of 2024); typed on the chart.
@@ -800,7 +809,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarFill: true,
     toolbarText: 'always',
     toolbarSize: true,
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Price label: Style (Text, its color and size; Background; Border), Coordinates,
   // Visibility (its image of 2025); its text is its price, no Text tab.
@@ -811,10 +820,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarFill: true,
     toolbarText: 'always',
     toolbarSize: true,
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Flag mark: Style ("Flag", a color), Coordinates, Visibility (its image of January 2025).
-  'flag-mark': { ...NO_OPTIONS, colorOnly: true, toolbarLine: true, toolbarLineStyle: false },
+  'flag-mark': { ...NO_OPTIONS, colorOnly: true, toolbarLine: true, styledLine: false },
   // D5c. The Table: Style (Background, a color with its opacity; Border, a color; Text, its color
   // and size; Text alignment) and Visibility (TradingView's Help Center, Table drawing tool, and
   // its images of September 2025: no checkboxes, no Text or Coordinates tab); its cells typed on
@@ -833,7 +842,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarLine: true,
     toolbarFill: true,
     toolbarText: 'always',
-    toolbarLineStyle: false,
+    styledLine: false,
   },
   // The Signpost: Style (its Emoji pin, a later milestone's), Text (its size, Bold, Italic, the
   // text: no color), Coordinates ("a vertical position % and bar"), Visibility (its Help Center,
@@ -849,7 +858,7 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     typing: true,
     styleTab: false,
     toolbarSize: true,
-    toolbarLineStyle: false,
+    styledLine: false,
     textColor: false,
   },
 };
@@ -1010,6 +1019,12 @@ export interface DrawingStyle {
   extendRight: boolean;
   /** Extend lines: a pitchfork's back from their start, a regression trend's to the right. */
   extendLines: boolean;
+  /**
+   * A vertical line's Extend (protocol 27): through every pane, as TradingView's is at first
+   * (the Charting Library's extendLine, true by default), or in its own pane alone (its Help
+   * Center's images of 2025, "Extend on" through the RSI and "Extend off" in its own pane).
+   */
+  extendPanes: boolean;
   leftEnd: LineEnd;
   rightEnd: LineEnd;
   showMiddlePoint: boolean;
@@ -1122,6 +1137,7 @@ const BASE_STYLE: DrawingStyle = {
   extendLeft: false,
   extendRight: false,
   extendLines: false,
+  extendPanes: true,
   leftEnd: 'normal',
   rightEnd: 'normal',
   showMiddlePoint: false,
@@ -1928,11 +1944,14 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
   return {
     color: color(value.color, base.color),
     width: lineWidth(value.width, base.width),
-    lineStyle: oneOf(LINE_STYLES, value.lineStyle, base.lineStyle),
+    lineStyle: TOOL_OPTIONS[tool].styledLine
+      ? oneOf(LINE_STYLES, value.lineStyle, base.lineStyle)
+      : base.lineStyle,
     lineVisible: bool(value.lineVisible, base.lineVisible),
     extendLeft: bool(value.extendLeft, base.extendLeft),
     extendRight: bool(value.extendRight, base.extendRight),
     extendLines: bool(value.extendLines, base.extendLines),
+    extendPanes: bool(value.extendPanes, base.extendPanes),
     leftEnd: oneOf(LINE_ENDS, value.leftEnd, base.leftEnd),
     rightEnd: oneOf(LINE_ENDS, value.rightEnd, base.rightEnd),
     showMiddlePoint: bool(value.showMiddlePoint, base.showMiddlePoint),

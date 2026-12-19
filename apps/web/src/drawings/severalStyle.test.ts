@@ -11,6 +11,7 @@ import {
   displaceDrawings,
   fillOf,
   hasLine,
+  hasLineStyle,
   hasText,
   hasTextColor,
   hasWidth,
@@ -87,7 +88,32 @@ describe('every shape’s line on the floating toolbar (D4b)', () => {
     expect(severalStyle([marker, arc]).line?.width).toEqual({ value: 2, mixed: false });
     const set = withLine([marker, arc], { width: 4, lineStyle: 'dashed' });
     expect(set[0]).toBe(marker);
-    expect(set[1]?.style).toMatchObject({ width: 4, lineStyle: 'dashed' });
+    // The arc's thickness, and no style: TradingView's arc has none (docs/SPEC.md §11 item 292).
+    expect(set[1]?.style).toMatchObject({ width: 4, lineStyle: 'solid' });
+  });
+
+  it('gives a style to the lines that have one, not to a circle’s, ellipse’s, triangle’s, arc’s or brush’s, as TradingView', () => {
+    // Their Help Center articles give those lines a color and a thickness alone (read 6 December
+    // 2026); the Charting Library's properties for the five have no style (item 292).
+    for (const tool of ['circle', 'ellipse', 'triangle', 'arc', 'brush'] as const) {
+      expect(hasLineStyle(tool), tool).toBe(false);
+      expect(hasWidth(tool), tool).toBe(true);
+    }
+    for (const tool of ['rectangle', 'rotated-rectangle', 'polyline', 'path', 'curve'] as const) {
+      expect(hasLineStyle(tool), tool).toBe(true);
+    }
+    expect(hasLineStyle('trend-line')).toBe(true);
+    expect(hasLineStyle('highlighter')).toBe(false);
+    const box = make('b', 'rectangle');
+    const circle = make('c', 'circle', '#FF9800');
+    // Circles alone: their thickness, no style.
+    expect(severalStyle([circle]).line?.width).not.toBeNull();
+    expect(severalStyle([circle]).line?.lineStyle).toBeNull();
+    // With a rectangle: the rectangle's style, given to it alone.
+    expect(severalStyle([circle, box]).line?.lineStyle).toEqual({ value: 'solid', mixed: false });
+    const set = withLine([box, circle], { lineStyle: 'dotted' });
+    expect(set.map((drawing) => drawing.style.lineStyle)).toEqual(['dotted', 'solid']);
+    expect(set[1]).toEqual(circle);
   });
 });
 

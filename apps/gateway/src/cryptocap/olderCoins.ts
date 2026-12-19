@@ -385,6 +385,8 @@ export interface OlderCoinsOptions {
   client?: LiveCoinWatchClient;
   /** The pause after each request, ms (GAP_MS). */
   gapMs?: number;
+  /** Coins in a row that miss the largest before a group's looking stops (GIVE_UP_AFTER). */
+  giveUpAfter?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   onWarning?: (message: string) => void;
@@ -409,6 +411,7 @@ export class OlderCoins {
   private readonly universe: () => readonly UniverseCoin[];
   private readonly client: LiveCoinWatchClient;
   private readonly gapMs: number;
+  private readonly giveUpAfter: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly warn: (message: string) => void;
@@ -436,6 +439,7 @@ export class OlderCoins {
     this.universe = options.universe;
     this.client = options.client ?? new LiveCoinWatchClient();
     this.gapMs = options.gapMs ?? GAP_MS;
+    this.giveUpAfter = options.giveUpAfter ?? GIVE_UP_AFTER;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.now = options.now ?? Date.now;
     this.warn = options.onWarning ?? (() => {});
@@ -690,7 +694,7 @@ export class OlderCoins {
         const coin = info.get(code);
         const counts = !coin || !isDerivative(coin[1], coin[4]);
         if (counts && ranks.add(months)) streak = 0;
-        else if (++streak >= GIVE_UP_AFTER) break;
+        else if (++streak >= this.giveUpAfter) break;
       }
     }
   }

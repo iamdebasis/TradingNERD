@@ -420,6 +420,94 @@ test('shows each shape’s own settings, as TradingView’s dialogs', async ({ p
   }
 });
 
+test('offers no line style for a circle, ellipse, triangle, arc or brush, as TradingView, and keeps a rectangle’s', async ({
+  page,
+  market,
+}) => {
+  // TradingView's Help Center gives those lines a color and a thickness alone (read 6 December
+  // 2026), and the Charting Library's properties no style; a rectangle's border has one (its
+  // blog, 5 February 2025; docs/SPEC.md §11 item 292). A circle an older version saved dashed
+  // is read solid.
+  await withDrawings(page, market, async (at) => {
+    const circle = await stored(page, 'cir', 'circle', [
+      [at.bar(0.15), at.price(0.5)],
+      [at.bar(0.2), at.price(0.5)],
+    ]);
+    circle.style.lineStyle = 'dashed';
+    return [
+      circle,
+      await stored(page, 'ell', 'ellipse', [
+        [at.bar(0.3), at.price(0.5)],
+        [at.bar(0.4), at.price(0.5)],
+        [at.bar(0.35), at.price(0.4)],
+      ]),
+      await stored(page, 'tri', 'triangle', [
+        [at.bar(0.45), at.price(0.3)],
+        [at.bar(0.55), at.price(0.3)],
+        [at.bar(0.5), at.price(0.5)],
+      ]),
+      await stored(page, 'arc', 'arc', [
+        [at.bar(0.6), at.price(0.7)],
+        [at.bar(0.7), at.price(0.7)],
+        [at.bar(0.65), at.price(0.55)],
+      ]),
+      await stored(page, 'bru', 'brush', [
+        [at.bar(0.6), at.price(0.2)],
+        [at.bar(0.65), at.price(0.3)],
+        [at.bar(0.7), at.price(0.2)],
+      ]),
+      await stored(page, 'box', 'rectangle', [
+        [at.bar(0.8), at.price(0.8)],
+        [at.bar(0.9), at.price(0.6)],
+      ]),
+    ];
+  });
+  expect((await drawingsOf(page)).find((drawing) => drawing.id === 'cir')?.style.lineStyle).toBe(
+    'solid',
+  );
+  const expected: Record<string, [RegExp, string, boolean]> = {
+    cir: [/Circle/, 'Border', false],
+    ell: [/Ellipse/, 'Border', false],
+    tri: [/Triangle/, 'Border', false],
+    arc: [/Arc/, 'Border', false],
+    bru: [/Brush/, 'Line', false],
+    box: [/Rectangle/, 'Border', true],
+  };
+  for (const [id, [title, row, styled]] of Object.entries(expected)) {
+    const shape = await shapeOf(page, id);
+    const on = shape.paths[0]?.[Math.floor((shape.paths[0]?.length ?? 2) / 3)] as Pt;
+    await page.mouse.dblclick(on.x, on.y);
+    const dialog = page.getByRole('dialog', { name: title });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: new RegExp(`^${row}:`) }).click();
+    const editor = dialog.getByRole('group', { name: row });
+    await expect(editor.getByRole('group', { name: 'Thickness' }), id).toHaveCount(1);
+    await expect(editor.getByRole('group', { name: 'Line style' }), id).toHaveCount(styled ? 1 : 0);
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  // A rectangle and a circle together: the toolbar's style goes to the rectangle alone.
+  await page.evaluate(() =>
+    (window as unknown as DebugWindow).__tradingNerd?.chart?.selectDrawings(['box', 'cir']),
+  );
+  const floating = page.getByRole('toolbar', { name: 'Drawing toolbar' });
+  await floating.getByRole('button', { name: 'Line style' }).click();
+  await page
+    .getByRole('group', { name: 'Line style' })
+    .getByRole('button', { name: 'Dotted' })
+    .click();
+  await expect
+    .poll(async () =>
+      Object.fromEntries(
+        (await drawingsOf(page))
+          .filter((drawing) => drawing.id === 'box' || drawing.id === 'cir')
+          .map((drawing) => [drawing.id, drawing.style.lineStyle]),
+      ),
+    )
+    .toEqual({ box: 'dotted', cir: 'solid' });
+});
+
 test('takes a line under a filled rectangle before the rectangle, the rectangle elsewhere in it', async ({
   page,
   market,

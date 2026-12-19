@@ -1,6 +1,6 @@
 import type { DrawingText, HAlign, VAlign } from '@tradingnerd/core';
 import type { Pt, Rect } from './geometry';
-import { fontOf } from './paint';
+import { type BlockSide, fontOf } from './paint';
 import type { TextFrame } from './parts';
 
 /**
@@ -35,8 +35,9 @@ export interface TextField {
   breakWords: boolean;
   /**
    * Where each line goes across its block: at its left, centred in its width, or at its right (a
-   * Table's cells, by their Text alignment; a Signpost's label, centred: D5c). Every other
-   * field's lines line up at their left, their block placed by the alignment instead.
+   * Table's cells, by their Text alignment; a Signpost's label, centred: D5c; an Arrow marker's
+   * and an Arrow mark's text, towards their point: `blockTextField`). Every other field's lines
+   * line up at their left, their block placed by the alignment instead.
    */
   align: HAlign;
   /** It has no text: its lines are a placeholder's ("Add text", "+ Add text"), drawn faint. */
@@ -269,8 +270,8 @@ export const H_TEXT_INSET = 3;
  * A line's text field (typing on lines): along the line from `from` to `to`, read left to right
  * and turned to it (straight up from the first point given, a vertical line's), at its left,
  * centre or right end, `inset` in from it, over the line, on it or under it, a third of its size
- * away (the capture's layout, as the channels' text is laid out: `layoutText`). Its lines are its
- * size apart, rounded up, lined up at their left. On the line, the line is left out round its
+ * away (the capture's layout; a channel's text along its lines too). Its lines are its size
+ * apart, rounded up, lined up at their left. On the line, the line is left out round its
  * middle row, from a third of its size before it to as far after (`gap`), when that row has
  * something in it (the capture's rule; TradingView's GIFs of typing on a horizontal and a
  * vertical line, November 2024, show the gap following the text and its placeholder). Null when
@@ -328,6 +329,61 @@ export function lineTextField(
     gap,
     angle,
     pivot: { x: l.x, y: l.y },
+  };
+}
+
+/**
+ * An Arrow marker's or an Arrow mark's text field (D4c): a block of lines beside a point, in a box
+ * padded by a third of its size, its lines its size apart, rounded up (TradingView's text
+ * renderer, as the third-party capture has it), the box's edge `gap` px from the point; over or
+ * under it, centred, its lines centred; left or right of it, centred down, its lines lined up on
+ * the side towards the point. A field only to draw, on a field's baseline as every drawing's
+ * text is (§11 item 302): TradingView types on neither. Null for a blank text.
+ */
+export function blockTextField(
+  at: Pt,
+  side: BlockSide,
+  gap: number,
+  text: DrawingText,
+  family: string,
+  measure: Measure,
+): TextField | null {
+  if (isBlank(text.value)) return null;
+  const { font, lineHeight } = lookOf(text, family);
+  const lines = text.value.split('\n');
+  const width = widest(lines, font, measure);
+  const height = lines.length * lineHeight;
+  const pad = text.size / 3;
+  const boxWidth = width + 2 * pad;
+  const boxHeight = height + 2 * pad;
+  const boxLeft =
+    side === 'left' ? at.x - gap - boxWidth : side === 'right' ? at.x + gap : at.x - boxWidth / 2;
+  const boxTop =
+    side === 'above'
+      ? at.y - gap - boxHeight
+      : side === 'below'
+        ? at.y + gap
+        : at.y - boxHeight / 2;
+  const left = boxLeft + pad;
+  const top = boxTop + pad;
+  return {
+    left,
+    top,
+    width,
+    height,
+    lines,
+    lineHeight,
+    font,
+    size: text.size,
+    color: text.color,
+    wrapWidth: null,
+    breakWords: false,
+    align: side === 'left' ? 'right' : side === 'right' ? 'left' : 'center',
+    placeholder: false,
+    box: null,
+    gap: null,
+    angle: 0,
+    pivot: { x: left, y: top },
   };
 }
 

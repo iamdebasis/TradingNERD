@@ -648,12 +648,18 @@ function SeveralStyleTab({
             mixed={look.line.color.mixed}
             onChange={(color) => onChange(withLineColor(chosen, color))}
             line={
-              look.line.width && look.line.lineStyle
+              look.line.width
                 ? {
                     width: look.line.width.value,
-                    lineStyle: look.line.lineStyle.value,
+                    lineStyle: look.line.lineStyle?.value ?? 'solid',
                     onWidth: (width) => onChange(withLine(chosen, { width })),
-                    onStyle: (lineStyle) => onChange(withLine(chosen, { lineStyle })),
+                    // The style of those whose line has one; none for circles alone (item 292).
+                    ...(look.line.lineStyle
+                      ? {
+                          onStyle: (lineStyle: DrawingLineStyle) =>
+                            onChange(withLine(chosen, { lineStyle })),
+                        }
+                      : {}),
                   }
                 : undefined
             }
@@ -803,7 +809,20 @@ function StyleTab({
   // point, Price labels; then INFO, the stats as one drop-down, their position, Always show.
   return (
     <>
-      <LineRow name="Line" style={style} onStyle={onStyle} ends={options.ends} />
+      <LineRow
+        name="Line"
+        style={style}
+        onStyle={onStyle}
+        ends={options.ends}
+        styled={options.styledLine}
+      />
+      {options.extendPanes && (
+        <Check
+          label="Extend"
+          checked={style.extendPanes}
+          onChange={(extendPanes) => onStyle({ extendPanes })}
+        />
+      )}
       {options.extend && <ExtendRow style={style} onStyle={onStyle} />}
       {options.middlePoint && (
         <Check
@@ -861,24 +880,27 @@ function StyleTab({
 /**
  * A line's row: its name, its swatch, and its left and right ends beside it where it has them,
  * as TradingView's Line rows show them (its images of a trend line's, an Arrow's and a brush's
- * dialogs, September 2025; D4c).
+ * dialogs, September 2025; D4c). Its swatch has a style to choose unless `styled` is false (a
+ * circle's, ellipse's, triangle's, arc's and brush's: TOOL_OPTIONS' styledLine).
  */
 function LineRow({
   name,
   style,
   onStyle,
   ends,
+  styled = true,
 }: {
   name: string;
   style: DrawingStyle;
   onStyle(change: Partial<DrawingStyle>): void;
   ends: boolean;
+  styled?: boolean;
 }) {
   return (
     <div className={frame.row}>
       <span className={frame.label}>{name}</span>
       <div className={styles.lineRow}>
-        <LineSwatch label={name} look={style} onLook={onStyle} />
+        <LineSwatch label={name} look={style} onLook={onStyle} styled={styled} />
         {ends && (
           <>
             <LineEndField
@@ -904,15 +926,20 @@ interface LineLook {
   lineStyle: DrawingLineStyle;
 }
 
-/** A line's color, thickness and style in one swatch, as TradingView's rows have them. */
+/**
+ * A line's color, thickness and style in one swatch, as TradingView's rows have them; its color
+ * and thickness alone when it isn't `styled`.
+ */
 function LineSwatch({
   label,
   look,
   onLook,
+  styled = true,
 }: {
   label: string;
   look: LineLook;
   onLook(change: Partial<LineLook>): void;
+  styled?: boolean;
 }) {
   return (
     <ColorField
@@ -923,7 +950,7 @@ function LineSwatch({
         width: look.width,
         lineStyle: look.lineStyle,
         onWidth: (width) => onLook({ width }),
-        onStyle: (lineStyle) => onLook({ lineStyle }),
+        ...(styled ? { onStyle: (lineStyle: DrawingLineStyle) => onLook({ lineStyle }) } : {}),
       }}
     />
   );
@@ -1122,7 +1149,13 @@ function ShapeStyle({
           <ColorField label={name} color={style.color} onChange={(color) => onStyle({ color })} />
         </div>
       ) : (
-        <LineRow name={name} style={style} onStyle={onStyle} ends={options.ends} />
+        <LineRow
+          name={name}
+          style={style}
+          onStyle={onStyle}
+          ends={options.ends}
+          styled={options.styledLine}
+        />
       )}
       {options.extendMenu && drawing.tool !== 'rectangle' && (
         <ExtendRow style={style} onStyle={onStyle} />

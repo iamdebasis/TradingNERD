@@ -9,6 +9,7 @@ import {
 } from '@tradingnerd/core';
 import { PNG } from 'pngjs';
 import { TEXT_SIZES } from '../../src/drawings/textSizes';
+import { darkTheme } from '../../src/theme/tokens';
 import {
   chartBars,
   chartCall,
@@ -983,6 +984,251 @@ test('lays the field over the text the chart draws at every size the Size menu h
   for (const size of TEXT_SIZES) {
     expectSamePixels(`a sloped line’s at ${size} px`, await typedThenDrawn(page, `s${size}`));
   }
+});
+
+/**
+ * Where a text's letters are, in device px: each pixel's share of the text's color over what's
+ * under it, from a screenshot with the text and one without it (`under`), over a box of page px.
+ * The rows the color fills (`filled`: over 0.9 of it); the foot of the last one, then the share
+ * of the next row, its edge partly over it (`foot`, down the page); and the right edge of the last
+ * column it fills, the same way (`right`, across it). The text is "HI": its letters stand on the
+ * baseline, and the I's right side is straight.
+ */
+function inkOf(
+  png: Buffer,
+  under: Buffer,
+  color: [number, number, number],
+  box: { left: number; top: number; right: number; bottom: number },
+) {
+  const image = PNG.sync.read(png);
+  const base = PNG.sync.read(under);
+  const top = Math.round(box.top * 2);
+  const left = Math.round(box.left * 2);
+  const rows: number[] = [];
+  const columns: number[] = [];
+  for (let y = top; y < Math.round(box.bottom * 2); y++) {
+    let most = 0;
+    for (let x = left; x < Math.round(box.right * 2); x++) {
+      const i = (y * image.width + x) * 4;
+      let along = 0;
+      let length = 0;
+      for (let c = 0; c < 3; c++) {
+        const was = base.data[i + c] ?? 0;
+        const towards = (color[c] as number) - was;
+        along += ((image.data[i + c] ?? 0) - was) * towards;
+        length += towards * towards;
+      }
+      const share = length > 0 ? along / length : 0;
+      most = Math.max(most, share);
+      columns[x - left] = Math.max(columns[x - left] ?? 0, share);
+    }
+    rows.push(most);
+  }
+  // The far edge of the last share over 0.9, the next one's share past it.
+  const edge = (shares: number[], from: number) => {
+    let last = -1;
+    shares.forEach((share, i) => {
+      if (share > 0.9) last = i;
+    });
+    const partly = Math.min(1, Math.max(0, shares[last + 1] ?? 0));
+    return last < 0 ? null : from + last + 1 + partly;
+  };
+  return {
+    filled: rows.filter((share) => share > 0.9).length,
+    foot: edge(rows, top),
+    right: edge(columns, left),
+  };
+}
+
+test('draws a channel’s, an Arrow marker’s and an Arrow mark’s text on a text field’s baseline, as a line’s', async ({
+  page,
+  market,
+}) => {
+  // Every drawing's text is drawn by one rule, its lines at a text field's baseline: the lines'
+  // since typing on lines (7 December), and now a channel's, an Arrow marker's and an Arrow mark's,
+  // which TradingView doesn't type on (docs/SPEC.md §11 item 302). At 20 px the rule before, from
+  // the top of the font's letter box, put them a px higher, with Inter here and SF Pro on the Mac.
+  // Along their lines they stay where they were: each text's right edge is checked too.
+  const look = (more: Partial<DrawingText> = {}) =>
+    withText({ value: 'HI', size: 20, color: '#FF9800', ...more });
+  const level = (from: number, to: number, at: number): [number, number][] => [
+    [from, at],
+    [to, at],
+  ];
+  await withDrawings(page, market, async ({ bar, price }) => [
+    // Two trend lines, drawn from their fields before too: the measures, plain and bold.
+    await stored(
+      page,
+      'line',
+      'trend-line',
+      level(bar(0.08), bar(0.28), price(0.85)),
+      'HI',
+      look(),
+    ),
+    await stored(
+      page,
+      'bold',
+      'trend-line',
+      level(bar(0.08), bar(0.28), price(0.6)),
+      'HI',
+      look({ bold: true }),
+    ),
+    await stored(
+      page,
+      'channel',
+      'parallel-channel',
+      [...level(bar(0.36), bar(0.56), price(0.7)), [bar(0.46), price(0.55)]],
+      'HI',
+      look(),
+    ),
+    await stored(
+      page,
+      'over',
+      'parallel-channel',
+      [...level(bar(0.62), bar(0.9), price(0.8)), [bar(0.76), price(0.65)]],
+      'HI',
+      look({ alignV: 'top', alignH: 'right' }),
+    ),
+    await stored(
+      page,
+      'marker',
+      'arrow-marker',
+      level(bar(0.72), bar(0.9), price(0.3)),
+      'HI',
+      look(),
+    ),
+    await stored(page, 'mark', 'arrow-mark-up', [[bar(0.2), price(0.35)]], 'HI', look()),
+  ]);
+  const line = await fieldOf(page, 'line');
+  const boldLine = await fieldOf(page, 'bold');
+  // A channel's handles: its first line's ends, then the other line's (here the lower one).
+  const [, , lower] = (await shapeOf(page, 'channel')).handles;
+  const [overStart, overEnd] = (await shapeOf(page, 'over')).handles;
+  const [tail] = (await shapeOf(page, 'marker')).handles;
+  const [tip] = (await shapeOf(page, 'mark')).handles;
+  if (!lower || !overStart || !overEnd || !tail || !tip) {
+    throw new Error('A drawing has no handles');
+  }
+  // The field's baseline, down from its top: the font's ascent and descent as the canvas gives
+  // them, whole, centred in the line, the room over them rounded down (paint.ts, fieldBaseline);
+  // and "HI"'s width, as the canvas measures it.
+  const family = darkTheme.font.family;
+  const metricsOf = (font: string) =>
+    page.evaluate(
+      ([font, height]) => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        if (!ctx) return { baseline: 0, width: 0 };
+        ctx.font = font;
+        const metrics = ctx.measureText(' ');
+        const ascent = Math.round(metrics.fontBoundingBoxAscent);
+        const descent = Math.round(metrics.fontBoundingBoxDescent);
+        const baseline = Math.floor((height - (ascent + descent)) / 2) + ascent;
+        return { baseline, width: ctx.measureText('HI').width };
+      },
+      [font, 20] as const,
+    );
+  const plain = await metricsOf(`20px ${family}`);
+  const bold = await metricsOf(`bold 20px ${family}`);
+  const pad = 20 / 3;
+  // Each text's lines' block top, the right edge of its letters' advance, and a box round its
+  // letters clear of its drawing's own parts: a line's from its field; a channel's under its
+  // lower line from its left end, a third of its size in (a new channel's: TradingView's
+  // labelVertAlign bottom, labelHorzAlign left), or over its upper line at its right end; an
+  // Arrow marker's left of its tail, centred down on it, pointing right, lined up towards it
+  // (MARKER_TEXT_GAP 10 px beside it, and the box's padding); an Arrow mark up's under its tip,
+  // centred (MARK_TEXT_GAP 20 px). The Arrow marker's is bold, as TradingView's.
+  const cases = [
+    {
+      name: 'the trend line’s',
+      bold: false,
+      top: line.top,
+      advance: line.left + line.width,
+      at: { x: line.left + line.width / 2, y: line.top + 10 },
+    },
+    {
+      name: 'the bold trend line’s',
+      bold: true,
+      top: boldLine.top,
+      advance: boldLine.left + boldLine.width,
+      at: { x: boldLine.left + boldLine.width / 2, y: boldLine.top + 10 },
+    },
+    {
+      name: 'the channel’s, under it (as a new one’s)',
+      bold: false,
+      top: lower.y + pad,
+      advance: lower.x + pad + plain.width,
+      at: { x: lower.x + pad + 10, y: lower.y + pad + 10 },
+    },
+    {
+      name: 'the channel’s, over it at its right',
+      bold: false,
+      top: overStart.y - pad - 20,
+      advance: overEnd.x - pad,
+      at: { x: overEnd.x - pad - 10, y: overStart.y - pad - 10 },
+    },
+    {
+      name: 'the Arrow marker’s',
+      bold: true,
+      top: tail.y - 10,
+      advance: tail.x - 10 - pad,
+      at: { x: tail.x - 40, y: tail.y },
+    },
+    {
+      name: 'the Arrow mark’s',
+      bold: false,
+      top: tip.y + 20 + pad,
+      advance: tip.x + plain.width / 2,
+      at: { x: tip.x, y: tip.y + 20 + pad + 12 },
+    },
+  ];
+  await page.mouse.move(2, 2);
+  await settle(page);
+  const shown = await page.screenshot({ caret: 'hide' });
+  await select(page, ['line', 'bold', 'channel', 'over', 'marker', 'mark']);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await drawingsOf(page)).length).toBe(0);
+  await settle(page);
+  const under = await page.screenshot({ caret: 'hide' });
+  const inks = cases.map(({ at }) =>
+    inkOf(shown, under, [255, 152, 0], {
+      left: at.x - 30,
+      right: at.x + 30,
+      top: at.y - 14,
+      bottom: at.y + 14,
+    }),
+  );
+  // How far the I's right side is short of its advance's edge, its side bearing, plain and bold:
+  // the trend lines', drawn from their fields before too.
+  const bearingOf = (i: number) => (inks[i]?.right ?? 0) - (cases[i]?.advance ?? 0) * 2;
+  const bearing = { plain: bearingOf(0), bold: bearingOf(1) };
+  cases.forEach(({ name, bold: isBold, top, advance }, i) => {
+    const { filled, foot, right } = inks[i] ?? { filled: 0, foot: null, right: null };
+    const want = (top + (isBold ? bold : plain).baseline) * 2;
+    const across = (right ?? 0) - advance * 2 - (isBold ? bearing.bold : bearing.plain);
+    test.info().annotations.push({
+      type: 'ink',
+      description: JSON.stringify({
+        name,
+        filled,
+        foot,
+        want,
+        right,
+        advance: advance * 2,
+        across,
+      }),
+    });
+    // The letters' height filled (over 12 px of their 14), their feet on the field's baseline
+    // within the rows a pixel's edge can fall on, and their right edge where it was; every case
+    // checked, each reported.
+    expect.soft(filled, name).toBeGreaterThan(24);
+    expect
+      .soft(Math.abs((foot ?? 0) - want), `${name}: ${foot} for ${want}`)
+      .toBeLessThanOrEqual(0.75);
+    expect
+      .soft(Math.abs(across), `${name}: its right edge ${across} px off`)
+      .toBeLessThanOrEqual(0.75);
+  });
+  test.info().annotations.push({ type: 'bearing', description: JSON.stringify(bearing) });
 });
 
 test('shows the T between the line color and the thickness on all eight lines, and colors the text typed', async ({

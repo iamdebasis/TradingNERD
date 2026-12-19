@@ -29,11 +29,18 @@ import {
   TextColorIcon,
   TrashIcon,
 } from './icons';
-import { anchoredAs, hasWidth, sizedText, withFill, withTextColor } from './severalStyle';
+import {
+  anchoredAs,
+  hasLineStyle,
+  hasWidth,
+  sizedText,
+  withFill,
+  withTextColor,
+} from './severalStyle';
 import { templateEntries } from './TemplateMenu';
 import { useTemplates } from './templateStore';
 import { textSizeChoices } from './textSizes';
-import { hasToolbarLineStyle, toolbarButtons } from './toolbarButtons';
+import { toolbarButtons } from './toolbarButtons';
 
 /** Where the floating toolbar was dragged to, kept in this browser. */
 export const FLOATING_TOOLBAR_KEY = 'tn.drawings.floatingToolbar';
@@ -178,10 +185,10 @@ export function FloatingToolbar({
     handle.addEventListener('pointercancel', up);
   };
 
-  // The thickness on each whose line has one; the style on each whose toolbar offers it.
+  // The thickness on each whose line has one; the style on each whose line has a style.
   const change = (next: { width: number } | { lineStyle: DrawingLineStyle }) =>
     drawingStore.updateMany(ids, (current) =>
-      ('width' in next ? hasWidth(current.tool) : hasToolbarLineStyle(current.tool))
+      ('width' in next ? hasWidth(current.tool) : hasLineStyle(current.tool))
         ? { ...current, style: { ...current.style, ...next } }
         : current,
     );

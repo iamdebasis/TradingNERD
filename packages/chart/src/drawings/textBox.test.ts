@@ -1,9 +1,10 @@
 import { type DrawingText, defaultDrawingStyle, type HAlign, type VAlign } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import type { Pt } from './geometry';
-import { layoutText, type TextSide } from './paint';
+import { fontOf, type TextSide } from './paint';
 import type { TextFrame } from './parts';
 import {
+  blockTextField,
   borderWidth,
   H_TEXT_INSET,
   LEVEL_TEXT_OFF,
@@ -25,13 +26,48 @@ import {
 /** 6 px a character, whatever the font, as the tests need no more. */
 const measure: Measure = (text) => text.length * 6;
 
-/** A canvas context measuring the same way, for paint.ts's layouts. */
-const ctx = {
-  font: '',
-  save() {},
-  restore() {},
-  measureText: (text: string) => ({ width: text.length * 6 }),
-} as unknown as CanvasRenderingContext2D;
+/**
+ * Where the drawings' text went before it was laid out as fields: the capture's layout, as
+ * paint.ts's layoutText had it until every drawing's text was drawn from a field (§11 item 302),
+ * kept here so the fields are checked against it. Along the line read left to right, turned to
+ * it, at its left, centre or right end `inset` in from it, over it, on it or under it a third of
+ * its size away, its lines its size apart, rounded up, wrapped to `wrap` (as `wrapLines` does,
+ * tested on its own); on the line, the line left out round its middle row, a third of its size
+ * past it. Its block's top left is `origin` turned by `angle`, then `x` along and `top` across.
+ */
+function captureLayout(
+  from: Pt,
+  to: Pt,
+  look: DrawingText,
+  along: HAlign,
+  side: TextSide,
+  inset = look.size / 3,
+  wrap: number | null = null,
+) {
+  const given = look.value.split('\n');
+  if (given.every((line) => line.trim() === '')) return null;
+  const [l, r] = to.x < from.x ? [to, from] : [from, to];
+  const length = Math.hypot(r.x - l.x, r.y - l.y);
+  const angle = length > 0 ? Math.atan2(r.y - l.y, r.x - l.x) : 0;
+  const font = fontOf(look.size, 'X', look.bold, look.italic);
+  const lines = wrap === null ? given : wrapLines(given, wrap, font, measure);
+  const width = Math.max(...lines.map((line) => measure(line, font)));
+  const lineHeight = Math.ceil(look.size);
+  const height = lines.length * lineHeight;
+  const pad = look.size / 3;
+  const x =
+    along === 'left' ? inset : along === 'right' ? length - inset - width : (length - width) / 2;
+  const top = side === 'above' ? -pad - height : side === 'below' ? pad : -height / 2;
+  const middle = lines.length % 2 === 1 ? lines[(lines.length - 1) / 2] : undefined;
+  let gap: [Pt, Pt] | null = null;
+  if (side === 'on' && middle !== undefined && middle.trim() !== '' && length > 0) {
+    const ux = (r.x - l.x) / length;
+    const uy = (r.y - l.y) / length;
+    const at = (s: number): Pt => ({ x: l.x + ux * s, y: l.y + uy * s });
+    gap = [at(x - pad), at(x + width + pad)];
+  }
+  return { origin: l, angle, x, top, lines, lineHeight, font, gap };
+}
 
 /** The Text's text, its defaults but what's given. */
 const text = (over: Partial<DrawingText> = {}): DrawingText => ({
@@ -160,7 +196,7 @@ describe('shapeTextField (D5a)', () => {
         const line = LINES[alignV];
         // Inside it, wrapped to its width less a third of the size at each end (D4a's layout).
         const wrap = side === 'on' ? 200 - 8 : null;
-        const old = layoutText(ctx, line[0], line[1], look, 'X', alignH, side, 4, wrap);
+        const old = captureLayout(line[0], line[1], look, alignH, side, 4, wrap);
         expect(field?.lines).toEqual(old?.lines);
         expect(field?.left).toBeCloseTo((old?.origin.x ?? 0) + (old?.x ?? 0), 9);
         expect(field?.top).toBeCloseTo((old?.origin.y ?? 0) + (old?.top ?? 0), 9);
@@ -281,7 +317,7 @@ describe('lineTextField (typing on lines)', () => {
             const side = SIDE_OF[alignV];
             for (const inset of [4, H_TEXT_INSET]) {
               const field = lineTextField(from, to, look, alignH, side, 'X', measure, inset);
-              const old = layoutText(ctx, from, to, look, 'X', alignH, side, inset);
+              const old = captureLayout(from, to, look, alignH, side, inset);
               const where = `${name}, ${alignV} ${alignH}, ${JSON.stringify(value)}`;
               expect(field, where).not.toBeNull();
               if (!field || !old) continue;
@@ -304,6 +340,21 @@ describe('lineTextField (typing on lines)', () => {
         }
       }
     }
+  });
+
+  it('reads left to right whichever way it was drawn, a third of its size in from its end and off it', () => {
+    const [from, to] = LINES.flat as [Pt, Pt];
+    const look = lineText({ value: 'Hello' });
+    // Drawn right to left: its pivot still the left end; its block a third of its size (4 px) in
+    // from it, its bottom 4 px over the line.
+    const over = lineTextField(to, from, look, 'left', 'above', 'X', measure);
+    expect([over?.pivot, over?.angle, over?.left, over?.top]).toEqual([from, 0, 104, 184]);
+    // Centred along it ("Hello" 30 px), its top 4 px under it, the line whole.
+    const under = lineTextField(from, to, look, 'center', 'below', 'X', measure);
+    expect([under?.left, under?.top, under?.gap]).toEqual([185, 204, null]);
+    // Turned with the line.
+    const up = lineTextField(from, { x: 200, y: 100 }, look, 'left', 'above', 'X', measure);
+    expect(up?.angle).toBeCloseTo(-Math.PI / 4, 12);
   });
 
   it('leaves the line out round its middle row while it sits on it, a third of its size past it', () => {
@@ -350,6 +401,69 @@ describe('lineTextField (typing on lines)', () => {
     const typed = lineTextField(from, to, blank, 'center', 'on', 'X', measure, 4, '\n', true);
     expect(typed?.lines).toEqual(['', '']);
     expect(lineTextField(from, to, blank, 'center', 'on', 'X', measure, 4, '', true)).toBeNull();
+  });
+});
+
+describe('blockTextField (D4c; drawn on a field’s baseline, §11 item 302)', () => {
+  const at = { x: 400, y: 300 };
+  /** An Arrow mark's text: "Hello" (30 px at 6 px a character), 12 px, its box padded 4 px. */
+  const look = (over: Partial<DrawingText> = {}): DrawingText => ({
+    ...defaultDrawingStyle('arrow-mark-up').text,
+    value: 'Hello',
+    size: 12,
+    ...over,
+  });
+
+  it('centres a block over a point, its padded box’s bottom the gap above it', () => {
+    const field = blockTextField(at, 'above', 8, look(), 'X', measure);
+    expect(field).toMatchObject({ left: 400 - 15, top: 300 - 8 - 12 - 4, width: 30, height: 12 });
+    expect([field?.align, field?.lineHeight, field?.angle, field?.gap]).toEqual([
+      'center',
+      12,
+      0,
+      null,
+    ]);
+    expect([field?.box, field?.wrapWidth, field?.placeholder]).toEqual([null, null, false]);
+  });
+
+  it('centres one under a point, its box’s top the gap below it', () => {
+    const field = blockTextField(at, 'below', 20, look(), 'X', measure);
+    expect([field?.left, field?.top, field?.align]).toEqual([385, 300 + 20 + 4, 'center']);
+  });
+
+  it('puts one left or right of a point, centred down, lined up towards it', () => {
+    const left = blockTextField(at, 'left', 10, look(), 'X', measure);
+    expect([left?.left, left?.top, left?.align]).toEqual([
+      400 - 10 - 38 + 4,
+      300 - 10 + 4,
+      'right',
+    ]);
+    const right = blockTextField(at, 'right', 10, look(), 'X', measure);
+    expect([right?.left, right?.top, right?.align]).toEqual([400 + 10 + 4, 300 - 10 + 4, 'left']);
+    // Two lines: as tall again, the widest line setting its width.
+    const two = blockTextField(at, 'right', 10, look({ value: 'Hi\nHello' }), 'X', measure);
+    expect([two?.top, two?.width, two?.height, two?.lines]).toEqual([
+      300 - 16 + 4,
+      30,
+      24,
+      ['Hi', 'Hello'],
+    ]);
+  });
+
+  it('writes its font as the canvas does, bold as an Arrow marker’s, in its color', () => {
+    const field = blockTextField(
+      at,
+      'left',
+      10,
+      look({ bold: true, color: '#F23645' }),
+      'X',
+      measure,
+    );
+    expect([field?.font, field?.size, field?.color]).toEqual(['bold 12px X', 12, '#F23645']);
+  });
+
+  it('has nothing to lay out for blank text', () => {
+    expect(blockTextField(at, 'above', 8, look({ value: ' \n ' }), 'X', measure)).toBeNull();
   });
 });
 
