@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MAX_LIBRARIES, parseLibrariesIndex, parseSavedLibrary } from '@tradingnerd/core';
@@ -87,15 +87,27 @@ describe('Libraries, kept in data/libraries.json', () => {
   });
 
   it('keeps up to its limit of libraries', async () => {
-    const { libraries } = store();
-    for (let version = 1; version <= MAX_LIBRARIES; version++) {
-      await libraries.put({ ...ref, version: String(version) }, { source: HLM });
-    }
+    // A file one short of the limit, written once: adding all 500 one at a time wrote the whole
+    // file 500 times, up to 5.6 s under load (docs/SPEC.md §11 item 333).
+    const dataDir = freshDir();
+    mkdirSync(dataDir, { recursive: true });
+    const kept = Array.from({ length: MAX_LIBRARIES - 1 }, (_, i) => ({
+      ...ref,
+      version: i + 1,
+      source: HLM,
+      addedAt: 1_700_000_000_000,
+    }));
+    writeFileSync(join(dataDir, 'libraries.json'), JSON.stringify({ version: 1, libraries: kept }));
+    const { libraries } = store(dataDir);
+    await libraries.put({ ...ref, version: String(MAX_LIBRARIES) }, { source: HLM });
     await expect(
       libraries.put({ ...ref, version: String(MAX_LIBRARIES + 1) }, { source: HLM }),
     ).rejects.toMatchObject({ code: 'bad_request' });
     // Replacing one that's there is still fine.
     await libraries.put(ref, { source: HLM_2 });
+    const { libraries: all } = await libraries.index();
+    expect(all).toHaveLength(MAX_LIBRARIES);
+    expect(all.find((item) => item.version === 1)?.source).toBe(HLM_2);
   });
 
   it('runs changes one at a time, so two at once keep both', async () => {

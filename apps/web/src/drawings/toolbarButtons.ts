@@ -1,12 +1,6 @@
 import { isBlank } from '@tradingnerd/chart';
-import {
-  canAdd,
-  type Drawing,
-  type DrawingLineStyle,
-  type DrawingTool,
-  TOOL_OPTIONS,
-} from '@tradingnerd/core';
-import { hasWidth, type SeveralStyle, type Shared, severalStyle, shared } from './severalStyle';
+import { canAdd, type Drawing, type DrawingLineStyle, TOOL_OPTIONS } from '@tradingnerd/core';
+import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
 
 /**
  * The floating toolbar's buttons for the drawings selected (docs/SPEC.md §5.27, §7.8), in
@@ -58,17 +52,13 @@ export interface ToolbarButtons {
   /** The thickness, of those whose line has one (not a highlighter's or an arrow mark's). */
   width: Shared<number> | null;
   /**
-   * The line style, of those whose toolbar has one (a rectangle's, not a circle's, ellipse's,
-   * triangle's, arc's or brush's).
+   * The line style, of those whose line has one (a rectangle's, not a circle's, ellipse's,
+   * triangle's, arc's or brush's: severalStyle's hasLineStyle).
    */
   lineStyle: Shared<DrawingLineStyle> | null;
   /** A Text's anchor (D5a), pressed while they're all anchored; null for any other tool. */
   anchor: { pressed: boolean } | null;
 }
-
-/** A line with a thickness whose style the toolbar offers (TOOL_OPTIONS' toolbarLineStyle). */
-export const hasToolbarLineStyle = (tool: DrawingTool) =>
-  hasWidth(tool) && TOOL_OPTIONS[tool].toolbarLineStyle;
 
 /**
  * The buttons for `drawings`, one at least, in drawing order; `typing`, the drawing whose text
@@ -82,7 +72,6 @@ export function toolbarButtons(
   const first = drawings[0];
   const oneTool = first !== undefined && drawings.every((drawing) => drawing.tool === first.tool);
   const options = first ? TOOL_OPTIONS[first.tool] : null;
-  const styled = drawings.filter((drawing) => hasToolbarLineStyle(drawing.tool));
   const table = drawings.length === 1 && first?.table ? first.table : null;
   const editable = first ? !first.locked : false;
   return {
@@ -98,7 +87,7 @@ export function toolbarButtons(
     text: oneTool && !showsText(drawings, typing) ? null : look.text,
     size: oneTool && options?.toolbarSize && first ? first.style.text.size : null,
     width: look.line?.width ?? null,
-    lineStyle: shared(styled.map((drawing) => drawing.style.lineStyle)),
+    lineStyle: look.line?.lineStyle ?? null,
     anchor:
       oneTool && options?.anchor
         ? { pressed: drawings.every((drawing) => drawing.anchored !== null) }

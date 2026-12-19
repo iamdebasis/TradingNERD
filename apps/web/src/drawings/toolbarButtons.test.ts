@@ -7,7 +7,8 @@ import {
   TOOL_POINTS,
 } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
-import { hasToolbarLineStyle, toolbarButtons } from './toolbarButtons';
+import { hasLineStyle } from './severalStyle';
+import { toolbarButtons } from './toolbarButtons';
 
 const make = (id: string, tool: DrawingTool, text = ''): Drawing => {
   const points = Array.from({ length: TOOL_POINTS[tool] }, (_, i) => ({
@@ -277,15 +278,25 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     ]);
   });
 
-  it('offers the line style on a tool’s toolbar only with a thickness', () => {
-    expect(hasToolbarLineStyle('trend-line')).toBe(true);
-    expect(hasToolbarLineStyle('polyline')).toBe(true);
-    expect(hasToolbarLineStyle('rectangle')).toBe(true);
-    expect(hasToolbarLineStyle('ellipse')).toBe(false);
-    expect(hasToolbarLineStyle('brush')).toBe(false);
-    expect(hasToolbarLineStyle('highlighter')).toBe(false);
-    expect(hasToolbarLineStyle('arrow-mark-up')).toBe(false);
-    expect(hasToolbarLineStyle('text')).toBe(false);
-    expect(hasToolbarLineStyle('callout')).toBe(false);
+  it('offers the line style on a tool’s toolbar only with a thickness, and not for a circle, ellipse, triangle, arc or brush', () => {
+    expect(hasLineStyle('trend-line')).toBe(true);
+    expect(hasLineStyle('polyline')).toBe(true);
+    expect(hasLineStyle('rectangle')).toBe(true);
+    for (const tool of ['circle', 'ellipse', 'triangle', 'arc', 'brush'] as const) {
+      expect(hasLineStyle(tool), tool).toBe(false);
+    }
+    expect(hasLineStyle('highlighter')).toBe(false);
+    expect(hasLineStyle('arrow-mark-up')).toBe(false);
+    expect(hasLineStyle('text')).toBe(false);
+    expect(hasLineStyle('callout')).toBe(false);
+    // A rectangle and a circle: the rectangle's style.
+    const box = make('b', 'rectangle');
+    const circle = make('c', 'circle');
+    box.style.lineStyle = 'dashed';
+    expect(toolbarButtons([circle, box], null).lineStyle).toEqual({
+      value: 'dashed',
+      mixed: false,
+    });
+    expect(toolbarButtons([circle], null).lineStyle).toBeNull();
   });
 });

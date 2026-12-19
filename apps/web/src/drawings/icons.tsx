@@ -448,13 +448,14 @@ export function ArrowMarkDownIcon() {
 }
 
 /**
- * The Text (D5a): a T, its bar's ends turned down and its stem on a foot, as TradingView's menu
- * image of 2025 draws it at 2.5x (ours, traced; docs/SPEC.md §11).
+ * The Text: a T, its bar's ends turned down and its stem on a foot, 14 units wide on a 17-unit
+ * stem with flat ends, as TradingView's Annotation menu of spring 2026 draws it at 2×: a mean
+ * difference of 0.19% at 2× (D5a's smaller T was 10.2% off; docs/SPEC.md §11 item 331).
  */
 export function TextIcon() {
   return (
     <Icon>
-      <path d="M8.5 9.5v-3h12v3M14.5 6.5v15M12.5 21.5h4" />
+      <path d="M8.5 9v-3.5h14V9M15.5 5.5v17M13 22.5h5" strokeLinecap="butt" />
     </Icon>
   );
 }

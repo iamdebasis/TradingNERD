@@ -1,4 +1,4 @@
-import type { DrawingLineStyle, HAlign } from '@tradingnerd/core';
+import type { DrawingLineStyle } from '@tradingnerd/core';
 import { luminance } from '../plugins/ValueLabelsPrimitive';
 import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt, type Rect } from './geometry';
 import type { StatsIcon, StatsRow } from './stats';
@@ -357,128 +357,6 @@ export function drawTrendAngle(
 /** Which side of its line a text sits on: above, on (with a gap in the line), or below. */
 export type TextSide = 'above' | 'on' | 'below';
 
-export interface TextLayout {
-  /** Where the text's line starts, and its angle there (radians). */
-  origin: Pt;
-  angle: number;
-  /** Along the line and across it (y down), in the text's own frame. */
-  x: number;
-  top: number;
-  lines: string[];
-  lineHeight: number;
-  font: string;
-  color: string;
-  /** Where the line is left out for the text (it sits on the line), or null. */
-  gap: [Pt, Pt] | null;
-  /**
-   * How its lines line up in its block `width` wide from `x`: at its left (as when not given),
-   * centred, or at its right (an Arrow marker's and an Arrow mark's text, D4c).
-   */
-  align?: 'left' | 'center' | 'right';
-  width?: number;
-}
-
-export interface TextLook {
-  value: string;
-  color: string;
-  size: number;
-  bold: boolean;
-  italic: boolean;
-}
-
-/**
- * Where a drawing's text goes along its line from `from` to `to` (as the capture lays it out):
- * read left to right, turned to the line, at its left, centre or right end (`inset` in from the
- * end), above it, on it or below it, a third of its size away. Null for no text.
- */
-export function layoutText(
-  ctx: CanvasRenderingContext2D,
-  from: Pt,
-  to: Pt,
-  look: TextLook,
-  family: string,
-  along: HAlign,
-  side: TextSide,
-  inset = look.size / 3,
-  wrap: number | null = null,
-): TextLayout | null {
-  const given = look.value.split('\n');
-  if (given.every((line) => line.trim() === '')) return null;
-  // Left to right on screen; straight up (a vertical line's) from the first point given.
-  const [l, r] = to.x < from.x ? [to, from] : [from, to];
-  const length = Math.hypot(r.x - l.x, r.y - l.y);
-  const angle = length > 0 ? Math.atan2(r.y - l.y, r.x - l.x) : 0;
-  const font = fontOf(look.size, family, look.bold, look.italic);
-  ctx.save();
-  ctx.font = font;
-  // Wrapped at spaces to fit `wrap` px, where given (a rectangle's text inside it); a word longer
-  // than that stays whole.
-  const lines = wrap === null ? given : given.flatMap((line) => wrapLine(ctx, line, wrap));
-  const width = Math.max(...lines.map((line) => ctx.measureText(line).width));
-  ctx.restore();
-  const lineHeight = Math.ceil(look.size);
-  const height = lines.length * lineHeight;
-  const pad = look.size / 3;
-  const x =
-    along === 'left' ? inset : along === 'right' ? length - inset - width : (length - width) / 2;
-  const top = side === 'above' ? -pad - height : side === 'below' ? pad : -height / 2;
-  // On the line, the line makes room for the text's middle row (the capture's rule: only when
-  // it has a middle row with something in it).
-  const middle = lines.length % 2 === 1 ? lines[(lines.length - 1) / 2] : undefined;
-  let gap: [Pt, Pt] | null = null;
-  if (side === 'on' && middle !== undefined && middle.trim() !== '' && length > 0) {
-    const ux = (r.x - l.x) / length;
-    const uy = (r.y - l.y) / length;
-    const at = (s: number): Pt => ({ x: l.x + ux * s, y: l.y + uy * s });
-    gap = [at(x - pad), at(x + width + pad)];
-  }
-  return {
-    origin: l,
-    angle,
-    x,
-    top,
-    lines,
-    lineHeight,
-    font,
-    color: look.color,
-    gap,
-  };
-}
-
-/** One line of text broken at its spaces into lines no wider than `width`, in the font set. */
-function wrapLine(ctx: CanvasRenderingContext2D, line: string, width: number): string[] {
-  const words = line.split(' ');
-  const out: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const next = current === '' ? word : `${current} ${word}`;
-    if (current !== '' && ctx.measureText(next).width > width) {
-      out.push(current);
-      current = word;
-    } else current = next;
-  }
-  out.push(current);
-  return out;
-}
-
-export function drawText(ctx: CanvasRenderingContext2D, layout: TextLayout): void {
-  const align = layout.align ?? 'left';
-  const width = layout.width ?? 0;
-  const x =
-    align === 'center' ? layout.x + width / 2 : align === 'right' ? layout.x + width : layout.x;
-  ctx.save();
-  ctx.translate(layout.origin.x, layout.origin.y);
-  ctx.rotate(layout.angle);
-  ctx.font = layout.font;
-  ctx.fillStyle = layout.color;
-  ctx.textAlign = align;
-  ctx.textBaseline = 'top';
-  layout.lines.forEach((line, i) => {
-    ctx.fillText(line, x, layout.top + i * layout.lineHeight);
-  });
-  ctx.restore();
-}
-
 /**
  * Where a box text's line puts its baseline, down from the line's top (D5a): as a text field lays
  * it out, so the text painted here and the same text typed in the app's field over it line up.
@@ -499,9 +377,10 @@ export function fieldBaseline(
 
 /**
  * A text field's lines (D5a): one under the other, each at the field's left, or centred in its
- * width or at its right by its alignment (a Table's cells, a Signpost's label: D5c), a
- * placeholder's at half its color (TradingView's "Add text" and "+ Add text", its GIFs of
- * November 2024); a line's turned with it round its pivot (typing on lines).
+ * width or at its right by its alignment (a Table's cells, a Signpost's label: D5c; an Arrow
+ * marker's and an Arrow mark's text), a placeholder's at half its color (TradingView's "Add text"
+ * and "+ Add text", its GIFs of November 2024); a line's turned with it round its pivot (typing
+ * on lines). Every drawing's text is drawn here, on the field's baseline (§11 item 302).
  */
 export function drawField(ctx: CanvasRenderingContext2D, field: TextField, opacity: number): void {
   ctx.save();
@@ -583,55 +462,6 @@ export function frameBox(
 export type BlockSide = 'above' | 'below' | 'left' | 'right';
 
 /**
- * A block of text beside a point, in a box padded by a third of its size, lines of its size
- * rounded up (TradingView's text renderer, as the third-party capture has it): the box's edge
- * `gap` px from the point; over or under it, centred, its lines centred; left or right of it,
- * centred down, its lines lined up on the side towards the point (an Arrow marker's text, an
- * Arrow mark's, D4c). Null for no text.
- */
-export function layoutBlock(
-  ctx: CanvasRenderingContext2D,
-  at: Pt,
-  side: BlockSide,
-  gap: number,
-  look: TextLook,
-  family: string,
-): TextLayout | null {
-  const lines = look.value.split('\n');
-  if (lines.every((line) => line.trim() === '')) return null;
-  const font = fontOf(look.size, family, look.bold, look.italic);
-  ctx.save();
-  ctx.font = font;
-  const width = Math.max(...lines.map((line) => ctx.measureText(line).width));
-  ctx.restore();
-  const lineHeight = Math.ceil(look.size);
-  const pad = look.size / 3;
-  const boxWidth = width + 2 * pad;
-  const boxHeight = lines.length * lineHeight + 2 * pad;
-  const left =
-    side === 'left' ? at.x - gap - boxWidth : side === 'right' ? at.x + gap : at.x - boxWidth / 2;
-  const top =
-    side === 'above'
-      ? at.y - gap - boxHeight
-      : side === 'below'
-        ? at.y + gap
-        : at.y - boxHeight / 2;
-  return {
-    origin: { x: left + pad, y: top + pad },
-    angle: 0,
-    x: 0,
-    top: 0,
-    lines,
-    lineHeight,
-    font,
-    color: look.color,
-    gap: null,
-    align: side === 'left' ? 'right' : side === 'right' ? 'left' : 'center',
-    width,
-  };
-}
-
-/**
  * Which side of an Arrow marker's tail its text goes, away from where it points (TradingView's,
  * as the capture has it, and its image of two markers, 2026): over the tail when it points
  * mostly down the screen, under it when mostly up, else left of it when it points right and
@@ -650,9 +480,10 @@ export function markerTextSide(tail: Pt, tip: Pt): BlockSide {
 
 /**
  * An Arrow marker's text box: this far over or under its tail, and this far beside it (the
- * capture's 8 and 10 px). With the box's padding, a 16 px text sits 16.5 px over the tail and 16
- * px beside it, where TradingView's image of two markers shows 17.8 and 16.6 (2026; D4c,
- * provisional §11).
+ * capture's 8 and 10 px; `blockTextField`). With the box's padding, a 16 px text's foot sits
+ * about 16.3 px over the tail by SF Pro's ascent and descent (not yet measured on the Mac; 15.3 by
+ * Inter's) and 16 px beside it, where TradingView's image of two markers shows 17.8 and 16.6
+ * (2026; D4c, provisional §11 item 261).
  */
 export const MARKER_TEXT_GAP = { vertical: 8, horizontal: 10 } as const;
 

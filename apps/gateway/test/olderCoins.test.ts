@@ -241,9 +241,18 @@ interface Setup {
   status?: (path: string) => number | null;
   credits?: () => number;
   onRequest?: (path: string, body: Record<string, unknown>) => void;
+  giveUpAfter?: number;
 }
 
-async function setup({ coins, key = true, dataDir, status, credits, onRequest }: Setup) {
+async function setup({
+  coins,
+  key = true,
+  dataDir,
+  status,
+  credits,
+  onRequest,
+  giveUpAfter,
+}: Setup) {
   const dir = dataDir ?? mkdtempSync(join(tmpdir(), 'tn-older-coins-'));
   const secrets = new SecretStore(dir, {});
   if (key) await secrets.saveLiveCoinWatch(KEY);
@@ -262,6 +271,7 @@ async function setup({ coins, key = true, dataDir, status, credits, onRequest }:
     universe: () => [{ id: 'bitcoin', symbol: 'btc', name: 'Bitcoin', price: 2 }],
     client: new LiveCoinWatchClient({ url: 'http://lcw.test', fetch: fake.fetch }),
     gapMs: 0,
+    ...(giveUpAfter ? { giveUpAfter } : {}),
     sleep: async (ms) => {
       waits.push(ms);
     },
@@ -393,18 +403,49 @@ describe('older coins: the download', () => {
     expect((await older.contents()).listed.map(([code]) => code)).toEqual(['BTC']);
   });
 
-  it(`stops looking at a group once ${GIVE_UP_AFTER} in a row never came near the largest`, async () => {
-    const big = Array.from({ length: 250 }, (_, i) =>
+  /** 250 coins that fill every month's largest, then `small` that never come near them. */
+  const crowded = (small: number) => [
+    ...Array.from({ length: 250 }, (_, i) =>
       coin(`B${String(i).padStart(3, '0')}`, 1e10 - i * 1e6),
-    );
-    const small = Array.from({ length: GIVE_UP_AFTER + 50 }, (_, i) =>
+    ),
+    ...Array.from({ length: small }, (_, i) =>
       coin(`S${String(i).padStart(4, '0')}`, 1e3, { ath: 1e3, supply: 1e6 - i }),
-    );
-    const { older, fake } = await setup({ coins: [...big, ...small] });
-    await older.start();
-    await older.idle();
-    // Every big coin, then the small ones until 1,000 in a row came nowhere near.
-    expect(fake.requests.filter(isCoarse).length).toBe(250 + GIVE_UP_AFTER);
+    ),
+  ];
+
+  /**
+   * How many coins the download looked at month by month: it's stopped at its first request for
+   * days, when the looking is over (the days of the 200 chosen would be 400 more requests).
+   */
+  async function looked(coins: FakeListedCoin[], giveUpAfter?: number): Promise<number> {
+    let closing: Promise<void> | null = null;
+    const run = await setup({
+      coins,
+      ...(giveUpAfter ? { giveUpAfter } : {}),
+      onRequest: (path, body) => {
+        if (!closing && isDaily({ path, body })) closing = run.older.close();
+      },
+    });
+    await run.older.start();
+    await run.older.idle();
+    await closing;
+    expect(run.fake.requests.filter(isDaily)).toHaveLength(1);
+    return run.fake.requests.filter(isCoarse).length;
+  }
+
+  // 20 in a row rather than the download's 1,000, and no days: looking at 1,250 coins and
+  // downloading the days of 200 took up to 5.5 s under load (docs/SPEC.md §11 item 333).
+  it('stops looking at a group once its number in a row never came near the largest', async () => {
+    // Every big coin, then the small ones until 20 in a row came nowhere near.
+    expect(await looked(crowded(70), 20)).toBe(250 + 20);
+    // One that comes near, looked at after 15 small ones, starts the count again: 20 more.
+    const late = coin('LATE', 1e11, { ath: 1e3, supply: 1e6 - 14.5 });
+    expect(await looked([...crowded(70), late], 20)).toBe(250 + 15 + 1 + 20);
+  });
+
+  it(`looks at a group's coins until ${GIVE_UP_AFTER.toLocaleString('en-US')} in a row miss, unless told otherwise`, async () => {
+    expect(GIVE_UP_AFTER).toBe(1_000);
+    expect(await looked(crowded(70))).toBe(250 + 70);
   });
 
   it('waits when asked to slow down, and for the day when its requests are used up', async () => {

@@ -608,6 +608,17 @@ describe('what shows', () => {
     expect(onRsi?.handles).toEqual([{ x: 105, y: 180, point: 0, square: true }]);
   });
 
+  it('keeps a vertical line on its own pane while its Extend is off, as TradingView', () => {
+    // Its Help Center images (2025): "Extend off" in its own pane (docs/SPEC.md §11 item 304).
+    const line = { ...given('v', 'vertical-line', [[10, 50]]), pane: 'rsi' };
+    line.style.extendPanes = false;
+    engine.setDrawings([line]);
+    expect(engine.shapes(0)).toEqual([]);
+    expect(engine.shapes(1).map((shape) => shape.own)).toEqual([true]);
+    expect(engine.hitTest(0, 105, 100)).toBeNull();
+    expect(engine.hitTest(1, 105, 100)?.id).toBe('v');
+  });
+
   it('shows nothing of a drawing whose indicator pane is gone', () => {
     engine.setDrawings([{ ...given('m', 'vertical-line', [[10, 50]]), pane: 'macd' }]);
     expect(engine.shapes(0)).toEqual([]);

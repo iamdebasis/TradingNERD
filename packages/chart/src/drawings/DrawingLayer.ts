@@ -19,21 +19,17 @@ import {
   drawHandle,
   drawLabel,
   drawStatsBox,
-  drawText,
   drawTimeLabel,
   drawTrendAngle,
   fillArea,
   fillBox,
   fontOf,
   frameBox,
-  layoutBlock,
-  layoutText,
   MARK_TEXT_GAP,
   MARKER_TEXT_GAP,
   markerTextSide,
   strokePath,
   strokeSegments,
-  type TextLayout,
   type TextSide,
   textOn,
   withAlpha,
@@ -41,7 +37,14 @@ import {
 import { statsRows } from './stats';
 import type { TableLayout } from './table';
 import { drawTable } from './tablePaint';
-import { borderWidth, PLACEHOLDER_ALPHA, type TextField } from './textBox';
+import {
+  blockTextField,
+  borderWidth,
+  lineTextField,
+  type Measure,
+  PLACEHOLDER_ALPHA,
+  type TextField,
+} from './textBox';
 
 /** What a pane's drawing layer needs of the chart around it. */
 export interface DrawingLayerHost {
@@ -383,10 +386,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         strokePath(ctx, body.points, true, edge);
       }
     }
-    const text = !field && options.text ? this.textLayout(ctx, shape) : null;
+    const own = !field && options.text ? this.ownTextField(ctx, shape) : null;
     // Text sitting on a line leaves room in it: a rectangle's middle line (the capture's clip),
     // else the drawing's own line (a line's, round its text or its placeholder).
-    const gap = field?.gap ?? text?.gap ?? null;
+    const gap = field?.gap ?? own?.gap ?? null;
     const looks =
       gap && options.middleLine
         ? shape.looks.flatMap((look) =>
@@ -428,7 +431,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       ctx.stroke();
       ctx.restore();
     }
-    if (text) drawText(ctx, text);
+    if (own) drawField(ctx, own, 1);
     // While it's typed in, the app's field over the chart shows its text.
     if (field && engine.typingId() !== drawing.id) {
       drawField(ctx, field, field.placeholder ? PLACEHOLDER_ALPHA : 1);
@@ -534,15 +537,25 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   }
 
   /**
-   * Where a channel's, an Arrow marker's or an Arrow mark's text goes (the capture's layouts;
-   * provisional, §11). A shape's, a line's and a Text's are the engine's to lay out, as fields
-   * the app's typing lines up with (D5a, typing on lines).
+   * A channel's, an Arrow marker's or an Arrow mark's text field (the capture's layouts;
+   * provisional, §11), only drawn, as TradingView types on none of them; drawn as every
+   * drawing's text is, its lines on a text field's baseline (§11 item 302). A shape's, a line's
+   * and a Text's are the engine's to lay out, as fields the app's typing lines up with (D5a,
+   * typing on lines).
    */
-  private textLayout(ctx: CanvasRenderingContext2D, shape: PlacedShape): TextLayout | null {
+  private ownTextField(ctx: CanvasRenderingContext2D, shape: PlacedShape): TextField | null {
     const { drawing, frame } = shape;
     const { text } = drawing.style;
     if (!text.value || !shape.own) return null;
     const family = this.host.fontFamily;
+    // Its lines' widths as this canvas draws them.
+    const measure: Measure = (line, font) => {
+      ctx.save();
+      ctx.font = font;
+      const { width } = ctx.measureText(line);
+      ctx.restore();
+      return width;
+    };
     const [point] = shape.points;
     const place = TOOL_OPTIONS[drawing.tool].textPlace;
     // An Arrow marker's at its tail, away from where it points; an Arrow mark's under it when it
@@ -555,12 +568,12 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         side === 'above' || side === 'below'
           ? MARKER_TEXT_GAP.vertical
           : MARKER_TEXT_GAP.horizontal;
-      return layoutBlock(ctx, tail, side, gap, text, family);
+      return blockTextField(tail, side, gap, text, family, measure);
     }
     if (place === 'mark') {
       if (!point) return null;
       const side = drawing.tool === 'arrow-mark-up' ? 'below' : 'above';
-      return layoutBlock(ctx, point, side, MARK_TEXT_GAP, text, family);
+      return blockTextField(point, side, MARK_TEXT_GAP, text, family, measure);
     }
     if (frame) {
       // A channel's text (TradingView's blog, 21 August 2023: Top, Inside or Bottom; left,
@@ -575,8 +588,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
           : text.alignV === 'middle'
             ? [inside, 'on']
             : [lower, 'below'];
-      const layout = layoutText(ctx, line[0], line[1], text, family, text.alignH, side);
-      return layout ? { ...layout, gap: null } : null;
+      const field = lineTextField(line[0], line[1], text, text.alignH, side, family, measure);
+      return field ? { ...field, gap: null } : null;
     }
     return null;
   }

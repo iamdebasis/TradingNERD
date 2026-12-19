@@ -551,6 +551,48 @@ test.describe('drawings kept per symbol and pane', () => {
     await expect.poll(async () => (await drawingsOf(page)).length).toBe(0);
     await expect.poll(() => market.drawings.get(SYMBOL)?.length ?? 0).toBe(0);
   });
+
+  test('a vertical line crosses every pane with its Extend on, its own pane alone with it off', async ({
+    page,
+    market,
+  }) => {
+    // TradingView's Help Center images (2025): "Extend on", through the RSI's pane, and "Extend
+    // off", in its own; its dialog's Style tab: Line, then Extend, then Time label (docs/SPEC.md
+    // §11 item 304).
+    await openChart(page);
+    await page.getByRole('banner').getByRole('button', { name: 'Indicators', exact: true }).click();
+    const indicators = page.getByRole('dialog', { name: 'Indicators, metrics, and strategies' });
+    await indicators.getByRole('option', { name: 'Relative Strength Index' }).click();
+    await indicators.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(async () => (await chartState(page)).panes.length).toBe(2);
+    const state = await chartState(page);
+    const origin = await paneOrigin(page);
+    const rsiMiddle =
+      origin.y + (state.panes[0]?.height ?? 0) + 1 + (state.panes[1]?.height ?? 0) / 2;
+    await chooseLineTool(page, 'Vertical line');
+    await page.mouse.click(origin.x + 200, rsiMiddle);
+    const [line] = await drawingsOf(page);
+    expect(line?.pane).toBe('rsi-1');
+    expect(line?.style.extendPanes).toBe(true);
+    const panes = async () =>
+      (await drawingsState(page)).shapes.filter((s) => s.id === line?.id).map((s) => s.pane);
+    await expect.poll(panes).toEqual([0, 1]);
+    await floatingOf(page).getByRole('button', { name: 'Settings' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Vertical line' });
+    await expect(dialog).toBeVisible();
+    const panel = dialog.getByRole('tabpanel');
+    expect(
+      await panel
+        .getByRole('checkbox')
+        .evaluateAll((boxes) => boxes.map((box) => box.closest('label')?.textContent?.trim())),
+    ).toEqual(['Extend', 'Time label']);
+    const extend = panel.getByRole('checkbox', { name: 'Extend' });
+    await expect(extend).toBeChecked();
+    await extend.uncheck();
+    await dialog.getByRole('button', { name: 'Ok' }).click();
+    await expect.poll(panes).toEqual([1]);
+    await expect.poll(() => market.drawings.get(SYMBOL)?.[0]?.style.extendPanes).toBe(false);
+  });
 });
 
 test.describe('the floating toolbar and the settings dialog', () => {
