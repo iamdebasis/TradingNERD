@@ -1,3 +1,15 @@
+import {
+  DEFAULT_EMOJI,
+  DEFAULT_ICON,
+  GLYPH_ANGLE,
+  GLYPH_SIZE,
+  glyphAngle,
+  isEmoji,
+  isIcon,
+  MAX_GLYPH_SIZE,
+  MIN_GLYPH_SIZE,
+  PIN_EMOJI,
+} from './drawingGlyphs.ts';
 import type { Resolution } from './resolution.ts';
 
 /**
@@ -130,14 +142,25 @@ export const ANNOTATION_TOOLS = [
   'flag-mark',
 ] as const;
 
+/**
+ * TradingView's Icons group, the toolbar's group after its Annotation group (its Help Center,
+ * Drawing tools available, its image of August 2026; How to chart with emojis, its images of
+ * September 2025): an emoji and an icon, each placed from its panel's Emojis or Icons tab, a
+ * point at its centre with a size and an angle (`DrawingGlyph`; docs/SPEC.md §5.27, D5d1). Its
+ * Stickers are TradingView's own artwork, left out (docs/SPEC.md §3).
+ */
+export const ICON_TOOLS = ['emoji', 'icon'] as const;
+
 /** Every tool a drawing can be made with (a later milestone adds measuring). */
 export const DRAWING_TOOLS = [
   ...TREND_LINE_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
+  ...ICON_TOOLS,
 ] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
 export type AnnotationTool = (typeof ANNOTATION_TOOLS)[number];
+export type IconTool = (typeof ICON_TOOLS)[number];
 export type NoteTool = (typeof NOTE_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
 export type ShapeTool = (typeof SHAPE_TOOLS)[number];
@@ -199,6 +222,11 @@ export function isGeometricTool(value: unknown): value is GeometricTool {
 /** In TradingView's Annotation group: its toolbar button and menu (D5a). */
 export function isAnnotationTool(value: unknown): value is AnnotationTool {
   return typeof value === 'string' && (ANNOTATION_TOOLS as readonly string[]).includes(value);
+}
+
+/** In TradingView's Icons group: an emoji or an icon (D5d1). */
+export function isIconTool(value: unknown): value is IconTool {
+  return typeof value === 'string' && (ICON_TOOLS as readonly string[]).includes(value);
 }
 
 /** One of the notes: the Note, Price note, Pin, Callout, Comment, Price label, Flag mark (D5b). */
@@ -273,6 +301,10 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'flag-mark': 'Flag mark',
   table: 'Table',
   signpost: 'Signpost',
+  // The Object tree's rows for an emoji, "Emoji" (TradingView's blog image of 2022); an icon's,
+  // its Charting Library tool's name (no image shows one; provisional §11).
+  emoji: 'Emoji',
+  icon: 'Icon',
 };
 
 /**
@@ -307,7 +339,9 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * points at, then its box's middle (its GIF of November 2024); a Pin's tip, a Comment's corner,
  * a Price label's tip and a Flag mark's pole's foot, their one point (D5b). A Table's top left
  * (TradingView's image of a selected one, September 2025: its time and price marks at its top
- * left corner); a Signpost's bar, its price only where there's no bar (D5c).
+ * left corner); a Signpost's bar, its price only where there's no bar (D5c). An emoji's and an
+ * icon's centre, which they're turned and sized round (the Charting Library's Emoji and Icon
+ * tools, one point each; D5d1).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -353,6 +387,8 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'flag-mark': 1,
   table: 1,
   signpost: 1,
+  emoji: 1,
+  icon: 1,
 };
 
 /** Whether a drawing of this tool may keep this many points. */
@@ -844,9 +880,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     toolbarText: 'always',
     styledLine: false,
   },
-  // The Signpost: Style (its Emoji pin, a later milestone's), Text (its size, Bold, Italic, the
-  // text: no color), Coordinates ("a vertical position % and bar"), Visibility (its Help Center,
-  // Signpost drawing tool, August 2026; its image of its Style tab, 2025); typed on the chart at
+  // The Signpost: Style (its Emoji pin: on or off, its emoji and its plate's color; D5d1), Text
+  // (its size, Bold, Italic, the text: no color), Coordinates ("a vertical position % and
+  // bar"), Visibility (its Help Center, Signpost drawing tool, August 2026; its image of its
+  // Style tab, 2025; How to chart with emojis: "the emoji pin checkbox"); typed on the chart at
   // once, as a Note is (ours: no source shows it typed; provisional §11). Its label's colors are
   // the theme's. Its floating toolbar isn't seen: Templates and its Font size, as a Pin's
   // (provisional §11).
@@ -856,11 +893,16 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     textPlace: 'note',
     colorOnly: true,
     typing: true,
-    styleTab: false,
     toolbarSize: true,
     styledLine: false,
     textColor: false,
   },
+  // D5d1. An emoji: Coordinates and Visibility, nothing to color (its picture is Twemoji's); an
+  // icon: Style (its color), Coordinates and Visibility, its color on its floating toolbar (the
+  // Charting Library's Emoji and Icon tools: an emoji, or an icon and its color, with a size
+  // and an angle; their dialogs and toolbars aren't seen anywhere: provisional §11).
+  emoji: { ...NO_OPTIONS, colorOnly: true, styleTab: false, styledLine: false },
+  icon: { ...NO_OPTIONS, colorOnly: true, toolbarLine: true, styledLine: false },
 };
 
 /** A drawing's anchor: a bar's time (UTC seconds) and a price, on its pane's scale. */
@@ -942,6 +984,22 @@ export interface DrawingLabel {
   /** "#RRGGBB" or "#RRGGBBAA". */
   background: string;
   border: string;
+}
+
+/**
+ * A Signpost's Emoji pin (D5d1; protocol 28): a plate of a color with an emoji on it, between
+ * its label and its bar ("A circle ... with the selected emoji will be displayed below the
+ * tool's text box": TradingView's blog, 2021), shown when its Style tab's "Emoji pin" is ticked
+ * (its Help Center, How to chart with emojis). Off, 🙂 on blue at first (the Charting Library's
+ * SignpostLineToolOverrides: showImage false, emoji 🙂, plateColor #2962FF). Every other tool's
+ * is off and unused.
+ */
+export interface DrawingPin {
+  on: boolean;
+  /** One of the Emojis tab's (`isEmoji`). */
+  emoji: string;
+  /** Its plate's color, "#RRGGBB" or "#RRGGBBAA". */
+  plate: string;
 }
 
 /**
@@ -1048,6 +1106,8 @@ export interface DrawingStyle {
   middleLine: DrawingLine;
   /** A Price note's label (D5b; protocol 25). */
   label: DrawingLabel;
+  /** A Signpost's Emoji pin (D5d1; protocol 28). */
+  pin: DrawingPin;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -1178,6 +1238,7 @@ const BASE_STYLE: DrawingStyle = {
     background: DRAWING_BLUE,
     border: DRAWING_BLUE,
   },
+  pin: { on: false, emoji: PIN_EMOJI, plate: DRAWING_BLUE },
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -1199,6 +1260,7 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
     },
     middleLine: { ...style.middleLine },
     label: { ...style.label },
+    pin: { ...style.pin },
   };
 }
 
@@ -1446,8 +1508,7 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
     case 'signpost':
       // Its text 12 px, not bold or italic (the Charting Library docs, SignpostLineToolOverrides:
       // fontSize 12, bold false, italic false), centred in its label; the label's and the pole's
-      // colors are the theme's (signpost.ts). Its color is its emoji pin's plate, blue
-      // (plateColor), for a later milestone.
+      // colors are the theme's (signpost.ts). Its Emoji pin BASE_STYLE's: off, 🙂 on blue.
       style.text.size = 12;
       style.text.color = NOTE_GREY;
       style.text.alignH = 'center';
@@ -1736,6 +1797,31 @@ export interface Drawing {
    * for every other tool. Protocol 26.
    */
   position: number | null;
+  /** An emoji's or an icon's look (D5d1; see `DrawingGlyph`); null for every other tool. Protocol 28. */
+  glyph: DrawingGlyph | null;
+}
+
+/**
+ * An emoji's or an icon's look (D5d1; protocol 28), as the Charting Library's Emoji and Icon
+ * tools keep it: the emoji, or the icon's code (its color the style's `color`), drawn in a box
+ * `size` CSS px across round its point, whatever the chart's zoom, and turned so that `angle`
+ * (radians on the screen: 0 rightwards, π/2 upwards) points from its centre to its top, where its
+ * one handle is. Each tool keeps the other's field at its default, unused.
+ */
+export interface DrawingGlyph {
+  /** One of the Emojis tab's (`isEmoji`). */
+  emoji: string;
+  /** One of the Icons tab's codes (`isIcon`). */
+  icon: number;
+  /** MIN_GLYPH_SIZE to MAX_GLYPH_SIZE. */
+  size: number;
+  /** In (−π, π] (`glyphAngle`). */
+  angle: number;
+}
+
+/** A new emoji's or icon's look: 😀 or a smile, 40 px, upright (both tools' defaults). */
+export function newGlyph(): DrawingGlyph {
+  return { emoji: DEFAULT_EMOJI, icon: DEFAULT_ICON, size: GLYPH_SIZE, angle: GLYPH_ANGLE };
 }
 
 /**
@@ -1818,6 +1904,7 @@ export function newDrawing(
     anchored: null,
     table: tool === 'table' ? newTable() : null,
     position: tool === 'signpost' ? SIGNPOST_POSITION : null,
+    glyph: isIconTool(tool) ? newGlyph() : null,
   };
 }
 
@@ -1991,6 +2078,17 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     regression: parseRegression(value.regression, base.regression),
     middleLine: parseLine(value.middleLine, base.middleLine),
     label: parseLabel(value.label, base.label),
+    pin: parsePin(value.pin, base.pin),
+  };
+}
+
+/** A Signpost's Emoji pin as stored (protocol 28: an older file's takes the defaults). */
+function parsePin(value: unknown, base: DrawingPin): DrawingPin {
+  if (!isRecord(value)) return { ...base };
+  return {
+    on: bool(value.on, base.on),
+    emoji: isEmoji(value.emoji) ? value.emoji : base.emoji,
+    plate: color(value.plate, base.plate),
   };
 }
 
@@ -2072,6 +2170,20 @@ export function parseDrawing(value: unknown): Drawing | null {
     anchored: parseAnchored(value.anchored, tool),
     table: tool === 'table' ? parseTable(value.table) : null,
     position: tool === 'signpost' ? number(value.position, -100, 100, SIGNPOST_POSITION) : null,
+    glyph: isIconTool(tool) ? parseGlyph(value.glyph) : null,
+  };
+}
+
+/** An emoji's or an icon's look as stored, each part that's missing or wrong its default. */
+function parseGlyph(value: unknown): DrawingGlyph {
+  const base = newGlyph();
+  if (!isRecord(value)) return base;
+  const { angle } = value;
+  return {
+    emoji: isEmoji(value.emoji) ? value.emoji : base.emoji,
+    icon: isIcon(value.icon) ? value.icon : base.icon,
+    size: number(value.size, MIN_GLYPH_SIZE, MAX_GLYPH_SIZE, base.size),
+    angle: typeof angle === 'number' && Number.isFinite(angle) ? glyphAngle(angle) : base.angle,
   };
 }
 

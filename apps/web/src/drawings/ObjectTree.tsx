@@ -29,6 +29,7 @@ import { drawingEntries, groupEntries } from './DrawingMenu';
 import { drawingStore, useDrawings } from './drawingStore';
 import {
   CloneIcon,
+  DrawingIcon,
   FolderIcon,
   FolderPlusIcon,
   FoldIcon,
@@ -39,7 +40,6 @@ import {
   SeriesIcon,
   SettingsIcon,
   ShowIcon,
-  TOOL_ICONS,
   TrashIcon,
 } from './icons';
 import { ManageDrawingsDialog } from './ManageDrawingsDialog';
@@ -744,8 +744,8 @@ function RowIcon({ row }: { row: TreeRow }) {
   if (row.kind === 'symbol') return <SeriesIcon />;
   if (row.kind === 'indicator') return <IndicatorRowIcon />;
   if (row.kind === 'group') return <FolderIcon />;
-  const Icon = TOOL_ICONS[row.drawing.tool];
-  return <Icon />;
+  // An emoji's own picture, an icon's own glyph (D5d1).
+  return <DrawingIcon drawing={row.drawing} />;
 }
 
 /**

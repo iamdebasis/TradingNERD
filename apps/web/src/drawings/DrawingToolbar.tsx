@@ -7,6 +7,7 @@ import {
   type DrawingTool,
   isAnnotationTool,
   isGeometricTool,
+  isIconTool,
   LINE_TOOLS,
   PITCHFORK_TOOLS,
   SHAPE_TOOLS,
@@ -14,6 +15,7 @@ import {
   TREND_LINE_TOOLS,
 } from '@tradingnerd/core';
 import {
+  type CSSProperties,
   Fragment,
   type ReactNode,
   type RefObject,
@@ -34,10 +36,12 @@ import {
   type ToolbarPrefs,
   useDrawings,
 } from './drawingStore';
+import { IconsPanel } from './IconsPanel';
 import {
   CURSOR_ICONS,
   GroupArrowIcon,
   HideButtonIcon,
+  IconsGroupIcon,
   KeepDrawingIcon,
   LockAllIcon,
   MagnetIcon,
@@ -106,7 +110,15 @@ export function hideTitle(prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): str
   return `${prefs.hideOn ? 'Show' : 'Hide'} ${what} (${hideShortcut()})`;
 }
 
-type MenuName = 'cursors' | 'lines' | 'shapes' | 'annotation' | 'magnet' | 'hide' | 'remove';
+type MenuName =
+  | 'cursors'
+  | 'lines'
+  | 'shapes'
+  | 'annotation'
+  | 'icons'
+  | 'magnet'
+  | 'hide'
+  | 'remove';
 
 /** A tool menu's section: its heading and its tools, in order. */
 type ToolSection = { name: string; tools: readonly DrawingTool[] };
@@ -141,10 +153,12 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
  * (Lines, D1; Channels and Pitchforks, D2), the geometric shapes (Brushes, Arrows and Shapes,
- * D4a to D4c) and the annotation tools (the Text, D5a), each group's button holding its last
- * choice and a tab opening its menu; then the magnet (weak or strong), Keep drawing, Lock all
- * drawings, the Hide button with its menu (Hide drawings, Hide indicators, Hide all: D3c3) and
- * Remove objects. Later milestones add their groups (icons, measuring).
+ * D4a to D4c) and the annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost,
+ * D5c), each group's button holding its last choice and a tab opening its menu; the Icons group
+ * (D5d1), its button placing the emoji or icon last picked and its tab opening its panel; then
+ * the magnet (weak or strong), Keep drawing, Lock all drawings, the Hide button with its menu
+ * (Hide drawings, Hide indicators, Hide all: D3c3) and Remove objects. A later milestone adds
+ * measuring.
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
@@ -157,6 +171,7 @@ export function DrawingToolbar() {
     lines: useRef<HTMLDivElement>(null),
     shapes: useRef<HTMLDivElement>(null),
     annotation: useRef<HTMLDivElement>(null),
+    icons: useRef<HTMLDivElement>(null),
     magnet: useRef<HTMLDivElement>(null),
     hide: useRef<HTMLDivElement>(null),
     remove: useRef<HTMLDivElement>(null),
@@ -172,6 +187,8 @@ export function DrawingToolbar() {
   const annotationTool = prefs.annotationTool;
   const drawingAnnotation = isAnnotationTool(tool);
   const AnnotationIcon = TOOL_ICONS[annotationTool];
+  const iconTool = prefs.iconTool;
+  const drawingIcon = isIconTool(tool);
   const close = () => setMenu(null);
   /** A tool menu's sections, each tool's row with its shortcut and star; a row takes its tool. */
   const sections = (list: readonly ToolSection[]) =>
@@ -262,6 +279,22 @@ export function DrawingToolbar() {
         onMenu={() => toggle('annotation')}
       >
         <AnnotationIcon />
+      </Group>
+      {/*
+       * The Icons group: a smiley whatever was picked (TradingView's images of 2022 and 2025),
+       * its button placing the last emoji or icon again, its tab opening the panel (D5d1).
+       */}
+      <Group
+        anchor={anchors.icons}
+        label={TOOL_NAMES[iconTool]}
+        menuLabel="Icons"
+        popup="dialog"
+        pressed={drawingIcon}
+        menuOpen={menu === 'icons'}
+        onClick={() => drawingStore.setTool(drawingIcon ? null : iconTool)}
+        onMenu={() => toggle('icons')}
+      >
+        <IconsGroupIcon />
       </Group>
       <span className={styles.separator} />
       <Group
@@ -372,6 +405,19 @@ export function DrawingToolbar() {
           onClose={close}
         >
           {sections(ANNOTATION_SECTIONS)}
+        </ToolMenu>
+      )}
+      {menu === 'icons' && (
+        <ToolMenu
+          anchor={anchors.icons}
+          toolbar={toolbar}
+          label="Icons"
+          role="dialog"
+          width="icons"
+          focusOnShow={'[data-index][tabindex="0"]'}
+          onClose={close}
+        >
+          <IconsPanel onClose={close} />
         </ToolMenu>
       )}
       {menu === 'magnet' && (
@@ -512,6 +558,7 @@ function Group({
   menuLabel,
   pressed,
   lit = false,
+  popup = 'menu',
   menuOpen,
   onClick,
   onMenu,
@@ -523,6 +570,8 @@ function Group({
   pressed: boolean;
   /** Pressed, it lights up in the accent blue rather than gray (the Hide button). */
   lit?: boolean;
+  /** What its tab opens: a menu, or the Icons panel, a dialog (D5d1). */
+  popup?: 'menu' | 'dialog';
   menuOpen: boolean;
   onClick(): void;
   onMenu(): void;
@@ -546,7 +595,7 @@ function Group({
         className={styles.tab}
         aria-label={menuLabel}
         title={menuLabel}
-        aria-haspopup="menu"
+        aria-haspopup={popup}
         aria-expanded={menuOpen}
         onClick={onMenu}
       >
@@ -591,18 +640,28 @@ function ToolMenu({
   anchor,
   toolbar,
   label,
+  role = 'menu',
   width,
+  focusOnShow,
   onClose,
   children,
 }: {
   anchor: RefObject<HTMLDivElement | null>;
   toolbar: RefObject<HTMLElement | null>;
   label: string;
+  /** A menu, or the Icons panel, whose tabs and lists make it a dialog that doesn't block. */
+  role?: 'menu' | 'dialog';
   /**
    * Remove objects' menu is wider, for its switch's row; the Hide menu narrower, its words
-   * alone (TradingView's, measured). The tools' menus have neither.
+   * alone (TradingView's, measured); the Icons panel its own (D5d1). The trend line tools'
+   * menu has none.
    */
-  width?: 'wide' | 'narrow' | 'shapes' | 'annotation';
+  width?: 'wide' | 'narrow' | 'shapes' | 'annotation' | 'icons';
+  /**
+   * What takes the keys once it's shown: the Icons panel's first emoji or icon (D5d1). A menu's
+   * own focus, below, runs while it's still hidden and doesn't take (docs/SPEC.md §11).
+   */
+  focusOnShow?: string;
   onClose(): void;
   children: ReactNode;
 }) {
@@ -641,17 +700,35 @@ function ToolMenu({
     };
   }, [anchor]);
 
+  useEffect(() => {
+    if (position && focusOnShow) menu.current?.querySelector<HTMLElement>(focusOnShow)?.focus();
+  }, [position, focusOnShow]);
+
+  const style = position ? { left: position.left, top: position.top } : { visibility: 'hidden' };
   return createPortal(
-    <div
-      ref={menu}
-      className={styles.menu}
-      role="menu"
-      aria-label={label}
-      data-width={width}
-      style={position ? { left: position.left, top: position.top } : { visibility: 'hidden' }}
-    >
-      {children}
-    </div>,
+    role === 'dialog' ? (
+      <div
+        ref={menu}
+        className={styles.menu}
+        role="dialog"
+        aria-label={label}
+        data-width={width}
+        style={style as CSSProperties}
+      >
+        {children}
+      </div>
+    ) : (
+      <div
+        ref={menu}
+        className={styles.menu}
+        role="menu"
+        aria-label={label}
+        data-width={width}
+        style={style as CSSProperties}
+      >
+        {children}
+      </div>
+    ),
     document.body,
   );
 }

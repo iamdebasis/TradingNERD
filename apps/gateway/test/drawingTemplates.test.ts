@@ -180,8 +180,10 @@ describe('the drawing templates routes', () => {
       style: defaultDrawingStyle('pitchfork'),
     }));
     const payload = JSON.stringify({ tool: 'pitchfork', templates });
-    // 333 kB (measured 2026-11-26), well under Fastify's 1 MiB.
-    expect(payload.length).toBeLessThan(400 * 1024);
+    // Every style carries every tool's fields, so each new field makes it bigger: 333 kB on
+    // 2026-11-26, 402 kB on 2026-12-19 and 413 kB with D5d1's Emoji pin (2026-12-20), in bytes.
+    // Half of Fastify's 1 MiB, the route's limit, at most, so later fields still fit.
+    expect(Buffer.byteLength(payload)).toBeLessThan(512 * 1024);
     const put = await app.inject({
       method: 'PUT',
       url: '/api/drawing-templates',

@@ -1,5 +1,6 @@
 import { type DrawingText, defaultDrawingStyle } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
+import type { EmojiPictures } from './emojiPictures';
 import { drawNoteBody, drawNoteDot, drawSignpost, noteShift, traceOutline } from './notePaint';
 import { circleOutline, type NoteBody, pinOutline, roundedRect } from './notes';
 import { type BarSpan, SIGNPOST, signpostParts } from './signpost';
@@ -257,7 +258,13 @@ function signpostOf(
     x = 200,
     position = 50,
     exact = false,
-  }: { x?: number; position?: number; exact?: boolean } = {},
+    pin = null,
+  }: {
+    x?: number;
+    position?: number;
+    exact?: boolean;
+    pin?: { emoji: string; plate: string } | null;
+  } = {},
 ) {
   const text: DrawingText = { ...defaultDrawingStyle('signpost').text, value };
   return signpostParts({
@@ -269,6 +276,7 @@ function signpostOf(
     family: 'sans-serif',
     measure,
     exact,
+    pin,
   });
 }
 
@@ -323,6 +331,39 @@ describe('drawSignpost (D5c)', () => {
     drawSignpost(asContext(recorder), signpostOf(''), false);
     const text = recorder.calls.find((c) => c.startsWith('fillText'));
     expect(text).toMatch(/^fillText Add text 200 [\d.]+ rgba\(219, 219, 219, 0\.5\) center$/);
+  });
+
+  it('draws its Emoji pin over the pole: a ring in the chart’s background, its plate, its emoji', () => {
+    const recorder = new Recorder();
+    const drawn: string[] = [];
+    const pictures = {
+      draw: (_: unknown, emoji: string, at: { x: number; y: number }, size: number, turn: number) =>
+        drawn.push(`${emoji} ${at.x} ${at.y} ${size} ${turn}`),
+    } as unknown as EmojiPictures;
+    const parts = signpostOf('Buy the dip', { pin: { emoji: '🙂', plate: '#2962FF' } });
+    drawSignpost(asContext(recorder), parts, false, '#131722', pictures);
+    const { calls } = recorder;
+    // Half way up from the high (300): the label's far edge at 150, its near one at 176, the
+    // plate's centre 8 + 1 + 35 under it. The pole first, the pin over it, then the label.
+    expect(calls[1]).toBe(`fillRect 199.5 175 1 122 ${SIGNPOST.pole}`);
+    expect(calls.slice(2, 8)).toEqual([
+      'beginPath',
+      `arc 200 220 36 0 ${round(2 * Math.PI)}`,
+      'fill nonzero #131722 shadow none 0 0',
+      'beginPath',
+      `arc 200 220 35 0 ${round(2 * Math.PI)}`,
+      'fill nonzero rgba(41, 98, 255, 1) shadow none 0 0',
+    ]);
+    expect(drawn).toEqual(['🙂 200 220 32 0']);
+    expect(calls.findIndex((c) => c.startsWith('fill evenodd'))).toBeGreaterThan(8);
+  });
+
+  it('draws no pin while it’s off', () => {
+    const recorder = new Recorder();
+    drawSignpost(asContext(recorder), signpostOf('Buy the dip'), false, '#131722');
+    // Its label's corners are arcs too: no ring and no plate.
+    expect(recorder.calls.some((c) => c.includes('#131722'))).toBe(false);
+    expect(recorder.calls.some((c) => / 3[56] 0 /.test(c))).toBe(false);
   });
 
   it('restores the canvas as it was', () => {

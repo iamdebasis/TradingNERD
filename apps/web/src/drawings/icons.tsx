@@ -1,5 +1,5 @@
 import type { CursorMode } from '@tradingnerd/chart';
-import type { DrawingTool } from '@tradingnerd/core';
+import { type Drawing, type DrawingTool, iconOf, twemojiName } from '@tradingnerd/core';
 import { type JSX, type ReactNode, useId } from 'react';
 
 /**
@@ -571,6 +571,176 @@ export function FlagMarkIcon() {
   );
 }
 
+/**
+ * The Icons group's button (D5d1): a smiley, traced from TradingView's Help Center image of its
+ * toolbar (How to chart with emojis, September 2025, at 2.5×): a ring 23 px across, two eyes and
+ * a smile, centred as the other tools' icons. Its image of August 2026 has a heart there instead.
+ */
+export function IconsGroupIcon() {
+  return (
+    <Icon>
+      <circle cx="14.5" cy="14.5" r="11" />
+      <circle cx="12" cy="12.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="17" cy="12.5" r="1" fill="currentColor" stroke="none" />
+      <path d="M11 16.5a4 4 0 0 0 7 0" />
+    </Icon>
+  );
+}
+
+/** An emoji's picture (D5d1): its Twemoji file, which the app serves itself. */
+export function emojiSrc(emoji: string): string {
+  return `/twemoji/${twemojiName(emoji)}.svg`;
+}
+
+/**
+ * An emoji drawn as its picture, `size` px square; its own character shows while the picture
+ * loads or if it can't (`alt`). Off screen in a long list, it loads only once scrolled near.
+ */
+export function EmojiPicture({ emoji, size }: { emoji: string; size: number }) {
+  return (
+    <img
+      src={emojiSrc(emoji)}
+      alt={emoji}
+      width={size}
+      height={size}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+    />
+  );
+}
+
+/**
+ * An icon of the Icons panel drawn as its Font Awesome outline, `size` px tall and as wide as
+ * its own box (its em is 512 units), in currentColor; nothing for a code not in the panel.
+ */
+export function IconGlyph({ code, size }: { code: number; size: number }) {
+  const entry = iconOf(code);
+  if (!entry) return null;
+  const [, , , width, path] = entry;
+  return (
+    <svg width={(size * width) / 512} height={size} viewBox={`0 0 ${width} 512`} aria-hidden>
+      <path d={path} fill="currentColor" />
+    </svg>
+  );
+}
+
+/**
+ * A drawing's own icon where it's listed (the Object tree): an emoji's picture or an icon's
+ * glyph, as TradingView's Object tree shows an emoji (its blog's image, 2022), in a 28 px box as
+ * the other tools' icons; any other tool's icon.
+ */
+export function DrawingIcon({ drawing }: { drawing: Pick<Drawing, 'tool' | 'glyph'> }) {
+  const { tool, glyph } = drawing;
+  if (tool === 'emoji' && glyph) {
+    return (
+      <span style={GLYPH_BOX}>
+        <EmojiPicture emoji={glyph.emoji} size={18} />
+      </span>
+    );
+  }
+  if (tool === 'icon' && glyph) {
+    return (
+      <span style={GLYPH_BOX}>
+        <IconGlyph code={glyph.icon} size={16} />
+      </span>
+    );
+  }
+  const Tool = TOOL_ICONS[tool];
+  return <Tool />;
+}
+
+/** The 28 px box an emoji or icon is centred in, as the tools' icons fill theirs. */
+const GLYPH_BOX = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: 28,
+  height: 28,
+} as const;
+
+/**
+ * The Icons panel's category tabs' icons (D5d1): 20 px, 1 px lines, after TradingView's (its
+ * Help Center image, September 2025: a clock, a smiley, a unicorn, a burger and a drink, a ball,
+ * a rocket, a light bulb, a heart and a flag; theirs measured about 19 px across). Provisional
+ * until compared side by side (docs/SPEC.md §11).
+ */
+function TabIcon({ children }: { children: ReactNode }) {
+  return (
+    <svg width={20} height={20} viewBox="0 0 20 20" {...line} aria-hidden>
+      {children}
+    </svg>
+  );
+}
+
+const Dot = ({ x, y }: { x: number; y: number }) => (
+  <circle cx={x} cy={y} r="0.9" fill="currentColor" stroke="none" />
+);
+
+export const EMOJI_TAB_ICONS: Record<string, () => JSX.Element> = {
+  recent: () => (
+    <TabIcon>
+      <circle cx="10" cy="10" r="8.5" />
+      <path d="M10 5v5h3.5" />
+    </TabIcon>
+  ),
+  people: () => (
+    <TabIcon>
+      <circle cx="10" cy="10" r="8.5" />
+      <Dot x={7.5} y={8} />
+      <Dot x={12.5} y={8} />
+      <path d="M6.75 11.75a3.75 3.75 0 0 0 6.5 0" />
+    </TabIcon>
+  ),
+  nature: () => (
+    <TabIcon>
+      <path d="M8.5 6 4 1.5l1.2 5.6" />
+      <path d="M5.2 7.1 2.6 12.4c-.4.9.2 1.8 1.1 1.8h1.6l1.3-1.6 1.2.4-.6 2.6 1.3 2.9h7.4l-1-4.2c1.9-1.4 2.4-4.1 1.4-6.6l1.2-1.4-2.4-.5-1.3-2.6-1.1 1.7c-2-.4-4 .4-5.3 1.9" />
+      <path d="M14.5 6.5c1.3 1.6 1.3 4-.2 5.6M12.6 8.2c.8 1.2.7 2.8-.4 3.9" />
+      <Dot x={7} y={9} />
+    </TabIcon>
+  ),
+  food: () => (
+    <TabIcon>
+      <path d="M12.5 8.5h5.5l-1 10h-3.5z" />
+      <path d="M15.5 8.5 16.5 3.5h2" />
+      <path d="M12.5 11.5h-9.5a4.25 3.5 0 0 1 8 0" />
+      <path d="M2.5 14h9M3 16.5h8.5v2h-8.5z" />
+    </TabIcon>
+  ),
+  activity: () => (
+    <TabIcon>
+      <circle cx="10" cy="10" r="8.5" />
+      <path d="M4 4c2.9 3.3 3.4 8.2 1.3 12.3M16 4c-2.9 3.3-3.4 8.2-1.3 12.3M1.5 10h17M10 1.5v17" />
+    </TabIcon>
+  ),
+  travel: () => (
+    <TabIcon>
+      <path d="M8 14.5 5.5 12c2-5.5 6.5-9.5 13-10.5-1 6.5-5 11-10.5 13z" />
+      <circle cx="12.75" cy="7.25" r="1.75" />
+      <path d="M6.6 9.4 3.5 9.5 2 11.5l3.5.5M10.6 13.4l-.1 3.1-2 1.5-.5-3.5" />
+      <path d="M4.5 15.5l-3 3M6 17l-1.5 1.5M3 14l-1.5 1.5" />
+    </TabIcon>
+  ),
+  objects: () => (
+    <TabIcon>
+      <path d="M7.5 14c0-2-3-3.2-3-6.5a5.5 5.5 0 0 1 11 0c0 3.3-3 4.5-3 6.5z" />
+      <path d="M7.5 16h5M8.5 18.5h3M8.75 14v-4.25l1.25 1 1.25-1V14" />
+    </TabIcon>
+  ),
+  symbols: () => (
+    <TabIcon>
+      <path d="M10 17.5S1.5 12.4 1.5 6.9A4.4 4.4 0 0 1 10 5.2a4.4 4.4 0 0 1 8.5 1.7c0 5.5-8.5 10.6-8.5 10.6z" />
+    </TabIcon>
+  ),
+  flags: () => (
+    <TabIcon>
+      <path d="M4.5 18.5v-16" />
+      <path d="M4.5 3c2.5-1.3 4.7-.4 6.6.5 1.8.9 3.6 1.4 5.4.4v8.4c-1.8 1-3.6.5-5.4-.4-1.9-.9-4.1-1.8-6.6-.5" />
+    </TabIcon>
+  ),
+};
+
 export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'trend-line': TrendLineIcon,
   ray: RayIcon,
@@ -615,6 +785,8 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'flag-mark': FlagMarkIcon,
   table: TableIcon,
   signpost: SignpostIcon,
+  emoji: IconsGroupIcon,
+  icon: IconsGroupIcon,
 };
 
 /** The magnet: a horseshoe, its poles banded; the strong one's poles filled. */

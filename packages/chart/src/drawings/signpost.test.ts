@@ -42,6 +42,7 @@ function partsOf(
     family: 'sans-serif',
     measure,
     exact: false,
+    pin: null,
     ...change,
   });
 }
@@ -239,5 +240,73 @@ describe('the Signpost’s look (D5c)', () => {
     expect(signpostTouches(parts, { left: 330, top: 90, right: 400, bottom: 110 })).toBe(true);
     expect(signpostTouches(parts, { left: 280, top: 105, right: 320, bottom: 120 })).toBe(true);
     expect(signpostTouches(parts, { left: 350, top: 90, right: 400, bottom: 110 })).toBe(false);
+  });
+});
+
+describe('the Signpost’s Emoji pin (D5d1)', () => {
+  const PIN = { emoji: '🙂', plate: '#2962FF' };
+
+  it('has none while it’s off', () => {
+    expect(partsOf().pin).toBeNull();
+  });
+
+  it('puts it under its label over the bar: 8 px of pole, a 35 px plate ringed 1 px, its emoji 32', () => {
+    // At 80, the label's far edge 160 px up from the high (200), at 40; its near edge at 66.
+    const parts = partsOf({ position: 80, pin: PIN });
+    expect(parts.handle.y).toBe(40);
+    expect(parts.pin).toEqual({
+      centre: { x: 300, y: 66 + 8 + 1 + 35 },
+      radius: 35,
+      ring: 1,
+      plate: '#2962FF',
+      emoji: '🙂',
+      size: 32,
+    });
+    // The pole runs on whole from its bar to the label, under the plate.
+    expect(parts.pole).toEqual([
+      { x: 300, y: 197 },
+      { x: 300, y: 66 },
+    ]);
+  });
+
+  it('keeps its label clear of its bar by the pin too: 80 px more', () => {
+    // At 10 the label would stand 26 px over the pole's start (197): with its pin, 80 px higher.
+    expect(partsOf({ position: 10 }).handle.y).toBe(197 - 26);
+    const parts = partsOf({ position: 10, pin: PIN });
+    expect(parts.handle.y).toBe(197 - 26 - 80);
+    // The ring's far side on the pole's start.
+    expect((parts.pin?.centre.y ?? 0) + 35 + 1).toBe(197);
+  });
+
+  it('puts it over its label under the bar, mirrored', () => {
+    // At -50 the label's far edge half way from the low (260) to the bottom (500), at 380; its
+    // near edge at 354.
+    const parts = partsOf({ position: -50, pin: PIN });
+    expect(parts.pin?.centre).toEqual({ x: 300, y: 354 - 44 });
+    // Close to the bar, its ring's far side on the pole's start, 3 px under the low.
+    const near = partsOf({ position: -5, pin: PIN });
+    expect((near.pin?.centre.y ?? 0) - 35 - 1).toBe(263);
+  });
+
+  it('takes the pointer on its plate and ring, not beside them', () => {
+    const parts = partsOf({ position: 80, pin: PIN });
+    const centre = parts.pin?.centre ?? { x: 0, y: 0 };
+    expect(onSignpost(parts, { x: centre.x + 30, y: centre.y })).toBe(true);
+    expect(onSignpost(parts, { x: centre.x, y: centre.y + 35.5 })).toBe(true);
+    expect(onSignpost(parts, { x: centre.x + 37, y: centre.y })).toBe(false);
+    expect(onSignpost(partsOf({ position: 80 }), { x: centre.x + 30, y: centre.y })).toBe(false);
+  });
+
+  it('is in a box that touches its plate, its pole and label aside', () => {
+    const parts = partsOf({ position: 80, pin: PIN });
+    const { x, y } = parts.pin?.centre ?? { x: 0, y: 0 };
+    const beside = (left: number) => ({ left, top: y - 5, right: left + 10, bottom: y + 5 });
+    expect(signpostTouches(parts, beside(x + 30))).toBe(true);
+    expect(signpostTouches(parts, beside(x + 37))).toBe(false);
+    // By its edge at 45°, within its ring, and just past it.
+    const reach = 35.5 / Math.SQRT2;
+    const corner = (d: number) => ({ left: x + d, top: y + d, right: x + 50, bottom: y + 50 });
+    expect(signpostTouches(parts, corner(reach))).toBe(true);
+    expect(signpostTouches(parts, corner(36.5 / Math.SQRT2))).toBe(false);
   });
 });

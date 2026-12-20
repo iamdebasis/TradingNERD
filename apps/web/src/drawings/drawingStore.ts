@@ -4,6 +4,8 @@ import {
   addedTo,
   applyDrawingStyle,
   createGroup,
+  DEFAULT_EMOJI,
+  DEFAULT_ICON,
   DRAWING_TOOLS,
   type Drawing,
   type DrawingGroup,
@@ -14,11 +16,15 @@ import {
   type GeometricTool,
   type GroupItem,
   groupMembers,
+  type IconTool,
   type IntervalPreset,
   intervalVisibility,
   isAnnotationTool,
   isDrawingTool,
+  isEmoji,
   isGeometricTool,
+  isIcon,
+  isIconTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
@@ -131,7 +137,32 @@ export interface ToolbarPrefs {
    * drawings" switch, off at first: its Help Center; D3c).
    */
   removeLocked: boolean;
+  /**
+   * The Icons group's button (D5d1): the kind last picked in its panel, an emoji or an icon,
+   * which the button takes up again with the one last picked.
+   */
+  iconTool: IconTool;
+  /** The emoji last picked in the Icons panel, which the Emoji tool places (😀 at first). */
+  emoji: string;
+  /** The icon last picked there, by its code, which the Icon tool places (a smile at first). */
+  icon: number;
+  /** The panel's Recently used emojis, the latest first: at most RECENT_LIMIT. */
+  recentEmojis: readonly string[];
+  /** Its Recently used icons, the latest first: at most RECENT_LIMIT. */
+  recentIcons: readonly number[];
+  /** The panel's tab, Emojis or Icons: the one last open. */
+  iconsTab: IconsTab;
 }
+
+/** The Icons panel's tabs at its foot (TradingView's: Emojis, Stickers, Icons; no Stickers). */
+export const ICONS_TABS = ['emojis', 'icons'] as const;
+export type IconsTab = (typeof ICONS_TABS)[number];
+
+/**
+ * The Recently used emojis or icons the Icons panel keeps: a row of them (TradingView's images
+ * show one row, 8 of 2025 and 6 of 2022; how many it keeps isn't said: provisional, §11).
+ */
+export const RECENT_LIMIT = 9;
 
 export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   cursor: 'cross',
@@ -147,6 +178,12 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   toolbarShown: true,
   favorites: Object.freeze([]),
   removeLocked: false,
+  iconTool: 'emoji',
+  emoji: DEFAULT_EMOJI,
+  icon: DEFAULT_ICON,
+  recentEmojis: Object.freeze([]),
+  recentIcons: Object.freeze([]),
+  iconsTab: 'emojis',
 });
 
 export function sanitizeToolbar(value: unknown): ToolbarPrefs {
@@ -178,7 +215,27 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
     toolbarShown: bool('toolbarShown'),
     favorites: favoritesOf(raw.favorites),
     removeLocked: bool('removeLocked'),
+    iconTool: isIconTool(raw.iconTool) ? raw.iconTool : DEFAULT_TOOLBAR.iconTool,
+    emoji: isEmoji(raw.emoji) ? raw.emoji : DEFAULT_TOOLBAR.emoji,
+    icon: isIcon(raw.icon) ? raw.icon : DEFAULT_TOOLBAR.icon,
+    recentEmojis: recentOf(raw.recentEmojis, isEmoji),
+    recentIcons: recentOf(raw.recentIcons, isIcon),
+    iconsTab: ICONS_TABS.includes(raw.iconsTab as IconsTab)
+      ? (raw.iconsTab as IconsTab)
+      : DEFAULT_TOOLBAR.iconsTab,
   };
+}
+
+/** A Recently used list as kept: each known one once, the latest first, at most RECENT_LIMIT. */
+function recentOf<T>(value: unknown, known: (item: unknown) => item is T): T[] {
+  if (!Array.isArray(value)) return [];
+  const items = value.filter(known);
+  return items.filter((item, i) => items.indexOf(item) === i).slice(0, RECENT_LIMIT);
+}
+
+/** A Recently used list with `item` put first, once. */
+export function usedFirst<T>(list: readonly T[], item: T): T[] {
+  return [item, ...list.filter((other) => other !== item)].slice(0, RECENT_LIMIT);
 }
 
 /** The drawings are hidden by the left toolbar: Hide drawings or Hide all, on. */
@@ -902,7 +959,7 @@ export class DrawingStore {
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
     // A trend line tool becomes its group's button, a shape or brush the geometric shapes' (D4a,
-    // D4b), the Text the Annotation group's (D5a).
+    // D4b), the Text the Annotation group's (D5a), an emoji or icon the Icons group's (D5d1).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
@@ -910,13 +967,44 @@ export class DrawingStore {
           ? { ...current, shapeTool: tool }
           : isAnnotationTool(tool) && tool !== current.annotationTool
             ? { ...current, annotationTool: tool }
-            : current;
+            : isIconTool(tool) && tool !== current.iconTool
+              ? { ...current, iconTool: tool }
+              : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
     if (tool === null) this.joining = [];
     else if (this.value.tool === null) {
       this.joining = joinPath(this.value.drawings, this.pickedItems());
     }
     this.commit({ ...this.value, tool, prefs });
+  }
+
+  /**
+   * An emoji picked in the Icons panel (D5d1): the Emoji tool taken up to place it with a click
+   * on the chart, the emoji first in its Recently used, and the group's button placing it again.
+   */
+  pickEmoji(emoji: string): void {
+    if (!isEmoji(emoji)) return;
+    const { recentEmojis } = this.value.prefs;
+    this.setPrefs({ emoji, iconTool: 'emoji', recentEmojis: usedFirst(recentEmojis, emoji) });
+    this.setTool('emoji');
+  }
+
+  /** An icon picked in the Icons panel, by its code: as an emoji is (D5d1). */
+  pickIcon(icon: number): void {
+    if (!isIcon(icon)) return;
+    const { recentIcons } = this.value.prefs;
+    this.setPrefs({ icon, iconTool: 'icon', recentIcons: usedFirst(recentIcons, icon) });
+    this.setTool('icon');
+  }
+
+  /**
+   * An emoji picked for a Signpost's Emoji pin (D5d1): first in the Icons panel's Recently used,
+   * which its list shares (TradingView's image of a Signpost's Style tab, 2025: its list has
+   * Recently used, the pin's emoji first); no tool taken up.
+   */
+  rememberEmoji(emoji: string): void {
+    if (!isEmoji(emoji)) return;
+    this.setPrefs({ recentEmojis: usedFirst(this.value.prefs.recentEmojis, emoji) });
   }
 
   /** A drawing was finished (Keep drawing off) or let go: the cursor comes back. */

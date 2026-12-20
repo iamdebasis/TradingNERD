@@ -384,3 +384,15 @@
   background: #ffffff;
   transform: translateX(20px);
 }
+
+/*
+ * The Icons panel (D5d1; IconsPanel.module.css): 354 px wide and 680 px tall, TradingView's in
+ * its image of September 2025 (its panel kept within the window there, its foot at the window's
+ * foot), its own parts laid out inside it.
+ */
+.menu[data-width="icons"] {
+  width: 354px;
+  height: min(680px, calc(100vh - 8px));
+  padding: 0;
+  overflow: hidden;
+}
