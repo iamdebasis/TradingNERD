@@ -17,9 +17,9 @@ import {
  * bar with a click and its label's height with a second (or a drag), straight over the bar or
  * under it, typed in at once and dropped when nothing is typed; its label moved up or down by its
  * square, along the bars by its body, and by the arrow keys; typed in again where its label is
- * clicked; its floating toolbar and settings (Text, Coordinates as "a vertical position % and
- * bar", Visibility); drawn at TradingView's sizes (docs/SPEC.md §7.8); many signposts while one
- * is typed in. The emoji pin (its Style tab) is D5d's.
+ * clicked; its floating toolbar and settings (Style, Text, Coordinates as "a vertical position %
+ * and bar", Visibility); drawn at TradingView's sizes (docs/SPEC.md §7.8); many signposts while
+ * one is typed in. The Emoji pin, on its Style tab, is D5d1's (emojis.spec.ts).
  *
  * TradingView's own: its Help Center, "Signpost drawing tool", its blog, "Signposts in the Chart
  * Window" (2020), the Charting Library's defaults, and its image of a Signpost (2026). Rules they
@@ -466,8 +466,11 @@ test('gives the Signpost its floating toolbar and settings, as TradingView’s',
   await floating(page).getByRole('button', { name: 'Settings' }).click();
   const dialog = page.getByRole('dialog', { name: 'Signpost' });
   await expect(dialog).toBeVisible();
-  // Its Text tab first (its Style tab, the emoji pin, is D5d's), then Coordinates and Visibility.
-  await expect(dialog.getByRole('tab')).toHaveText(['Text', 'Coordinates', 'Visibility']);
+  // Its Style tab first and open (its Emoji pin, emojis.spec.ts), then Text, Coordinates and
+  // Visibility.
+  await expect(dialog.getByRole('tab')).toHaveText(['Style', 'Text', 'Coordinates', 'Visibility']);
+  await expect(dialog.getByRole('tab', { selected: true })).toHaveText('Style');
+  await dialog.getByRole('tab', { name: 'Text', exact: true }).click();
   const panel = dialog.getByRole('tabpanel');
   // Its text's size, Bold and Italic, and no color ("Text: Allows you to change the font size and
   // apply Bold and Italic formatting": TradingView's Help Center).

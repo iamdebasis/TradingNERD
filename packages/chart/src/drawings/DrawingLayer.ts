@@ -9,7 +9,10 @@ import type {
 } from 'lightweight-charts';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
 import type { AxisPoint, DrawingEngine, PlacedShape } from './DrawingEngine';
+import type { EmojiPictures } from './emojiPictures';
 import { along, type Pt, type Rect } from './geometry';
+import type { GlyphParts } from './glyph';
+import { drawIcon } from './glyphPaint';
 import { drawNoteBody, drawNoteDot, drawSignpost, noteShift } from './notePaint';
 import type { NoteBody, NoteParts } from './notes';
 import {
@@ -64,6 +67,8 @@ export interface DrawingLayerHost {
   tickYs(pane: number): readonly number[];
   /** The price axis' background. */
   axisBackground: string;
+  /** The emojis' pictures (D5d1); without them an emoji isn't drawn (a test's host). */
+  pictures?: EmojiPictures;
 }
 
 /**
@@ -314,12 +319,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const { engine } = this.host;
     // Each shape as the engine worked it out: a new one whenever its drawing, the view or the
     // bars change (DrawingEngine.shapes), so its number stands for everything about it, however
-    // many points it has (a stroke's thousand, D4b).
+    // many points it has (a stroke's thousand, D4b); and the emojis' pictures come in since,
+    // which an emoji drawn before its picture lacks (D5d1).
     const key = [
       size.width,
       size.height,
       h,
       v,
+      this.host.pictures?.version ?? 0,
       ...shapes.map((shape) => {
         const { drawing } = shape;
         const state = `${engine.isSelected(drawing.id) ? 's' : ''}${engine.isHovered(drawing.id) ? 'h' : ''}`;
@@ -360,7 +367,13 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       return;
     }
     if (shape.signpost) {
-      drawSignpost(ctx, shape.signpost, this.host.engine.typingId() === shape.drawing.id);
+      const typed = this.host.engine.typingId() === shape.drawing.id;
+      const { background, pictures } = this.host;
+      drawSignpost(ctx, shape.signpost, typed, background, pictures ?? null);
+      return;
+    }
+    if (shape.glyph) {
+      this.drawGlyph(ctx, shape, shape.glyph);
       return;
     }
     const { drawing, segment } = shape;
@@ -441,6 +454,21 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       drawLabel(ctx, at, value, color, fontOf(size, this.host.fontFamily));
     }
     if (options.stats && segment) this.drawStats(ctx, shape, segment);
+  }
+
+  /**
+   * An emoji's picture, or an icon's outline in its color, its picture's size in its box, turned
+   * round its centre (D5d1).
+   */
+  private drawGlyph(ctx: CanvasRenderingContext2D, shape: PlacedShape, parts: GlyphParts): void {
+    const { drawing } = shape;
+    const { glyph } = drawing;
+    if (!glyph) return;
+    if (drawing.tool === 'emoji') {
+      this.host.pictures?.draw(ctx, glyph.emoji, parts.centre, parts.picture, parts.turn);
+      return;
+    }
+    drawIcon(ctx, glyph.icon, parts, drawing.style.color);
   }
 
   /**

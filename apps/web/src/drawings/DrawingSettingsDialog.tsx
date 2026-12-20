@@ -36,6 +36,7 @@ import {
   TEXT_ORIENTATIONS,
   type TextOrientation,
   TOOL_OPTIONS,
+  type ToolOptions,
   V_ALIGNS,
   type VAlign,
   VISIBILITY_LIMITS,
@@ -52,6 +53,7 @@ import { ColorField } from './ColorEditor';
 import { joinColor, splitColor } from './color';
 import styles from './Drawings.module.css';
 import { drawingStore, useDrawings } from './drawingStore';
+import { EmojiField } from './IconsPanel';
 import { RenameIcon } from './icons';
 import { LineEndField, StatsField } from './LineFields';
 import { groupLabel } from './objectTreeModel';
@@ -153,13 +155,12 @@ export function DrawingSettingsDialog({
   const { drawings } = useDrawings();
   const drawing = drawings.find((item) => item.id === id);
   const [before] = useState(() => drawingStore.get().drawings);
-  // A regression trend opens on its Inputs, as TradingView's studies do (provisional, §11); a
-  // Text on its Text tab, its only one but Visibility (TradingView's image of it, 2025; D5a).
-  const [tab, setTab] = useState<Tab>(() => {
-    const options = drawing ? TOOL_OPTIONS[drawing.tool] : null;
-    if (options?.regression) return 'inputs';
-    return options && !options.styleTab ? 'text' : 'style';
-  });
+  // It opens on its first tab: a regression trend on its Inputs, as TradingView's studies do
+  // (provisional, §11); a Text on its Text tab, having no Style (TradingView's image of it, 2025;
+  // D5a); an emoji on its Coordinates, having neither (D5d1).
+  const [tab, setTab] = useState<Tab>(() =>
+    drawing ? (tabsOf(TOOL_OPTIONS[drawing.tool])[0]?.tab ?? 'visibility') : 'style',
+  );
   const dialog = useRef<HTMLDivElement>(null);
   const templates = useTemplates();
   /** The Template menu, open at this place in the window. */
@@ -210,15 +211,7 @@ export function DrawingSettingsDialog({
   const set = (next: Drawing) => drawingStore.preview(next);
   const setStyle = (change: Partial<DrawingStyle>) =>
     set({ ...drawing, style: { ...drawing.style, ...change } });
-  const tabs: { tab: Tab; name: string }[] = [
-    ...(options.regression ? [{ tab: 'inputs' as const, name: 'Inputs' }] : []),
-    // A Text's whole look is on its Text tab (TradingView's image of its dialog, 2025; D5a).
-    ...(options.styleTab ? [{ tab: 'style' as const, name: 'Style' }] : []),
-    ...(options.text ? [{ tab: 'text' as const, name: 'Text' }] : []),
-    // A rotated rectangle's, an ellipse's and an arc's dialogs have none (TradingView's, D4a).
-    ...(options.coordinates ? [{ tab: 'coordinates' as const, name: 'Coordinates' }] : []),
-    { tab: 'visibility', name: 'Visibility' },
-  ];
+  const tabs = tabsOf(options);
 
   return createPortal(
     <div className={frame.backdrop}>
@@ -332,6 +325,20 @@ export function DrawingSettingsDialog({
     </div>,
     document.body,
   );
+}
+
+/** A tool's tabs in its dialog, in TradingView's order. */
+function tabsOf(options: ToolOptions): { tab: Tab; name: string }[] {
+  return [
+    ...(options.regression ? [{ tab: 'inputs' as const, name: 'Inputs' }] : []),
+    // A Text's whole look is on its Text tab (TradingView's image of its dialog, 2025; D5a); an
+    // emoji has none to set (D5d1).
+    ...(options.styleTab ? [{ tab: 'style' as const, name: 'Style' }] : []),
+    ...(options.text ? [{ tab: 'text' as const, name: 'Text' }] : []),
+    // A rotated rectangle's, an ellipse's and an arc's dialogs have none (TradingView's, D4a).
+    ...(options.coordinates ? [{ tab: 'coordinates' as const, name: 'Coordinates' }] : []),
+    { tab: 'visibility', name: 'Visibility' },
+  ];
 }
 
 /** The Template menu over the dialogs (their z-index is 200). */
@@ -799,6 +806,17 @@ function StyleTab({
   if (drawing.tool === 'parallel-channel') {
     return <ParallelChannelStyle style={style} onStyle={onStyle} />;
   }
+  if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
+  // An icon's color (the Charting Library's Icon tool has a color; TradingView's dialog for one
+  // isn't seen: provisional §11; D5d1).
+  if (drawing.tool === 'icon') {
+    return (
+      <div className={frame.row}>
+        <span className={frame.label}>Color</span>
+        <ColorField label="Color" color={style.color} onChange={(color) => onStyle({ color })} />
+      </div>
+    );
+  }
   // The Arrow's Style is the trend line's, below (D4c).
   if (isGeometricTool(drawing.tool) && !isLineTool(drawing.tool)) {
     return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
@@ -874,6 +892,42 @@ function StyleTab({
         </>
       )}
     </>
+  );
+}
+
+/**
+ * A Signpost's Style tab: its Emoji pin, ticked to show it, then its emoji and its plate's color,
+ * 8 px apart (TradingView's image of it, 2025, at 1.2 image px a CSS px: both boxes 34 px; its
+ * Help Center, How to chart with emojis: "the emoji pin checkbox"; D5d1). The emoji's list is
+ * the Icons panel's Emojis tab, sharing its Recently used.
+ */
+function SignpostStyle({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { pin } = drawing.style;
+  return (
+    <CheckRow
+      label="Emoji pin"
+      checked={pin.on}
+      onChecked={(on) => onStyle({ pin: { ...pin, on } })}
+    >
+      <div className={styles.lineRow}>
+        <EmojiField
+          label="Emoji"
+          emoji={pin.emoji}
+          onChange={(emoji) => onStyle({ pin: { ...pin, emoji } })}
+        />
+        <ColorField
+          label="Plate color"
+          color={pin.plate}
+          onChange={(plate) => onStyle({ pin: { ...pin, plate } })}
+        />
+      </div>
+    </CheckRow>
   );
 }
 

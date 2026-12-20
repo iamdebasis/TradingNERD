@@ -47,6 +47,7 @@ import {
   type PointerInput,
 } from './drawings/DrawingEngine';
 import { DrawingLayer, type DrawingLayerHost } from './drawings/DrawingLayer';
+import { EmojiPictures, type EmojiUrl } from './drawings/emojiPictures';
 import type { Pt } from './drawings/geometry';
 import { moveField, type TextField } from './drawings/textBox';
 import { formatCountdown, formatCrosshairTime, formatTickMark, formatValue } from './format';
@@ -211,6 +212,11 @@ export interface ChartControllerOptions {
    * saves them, and gives them back with setDrawings), the selection, and a tool's end.
    */
   drawings?: DrawingEvents;
+  /**
+   * Where an emoji's picture is, for the Emoji tool and the Signpost's Emoji pin (D5d1): the
+   * app's own files; without it, emojis are written in the system's emoji font.
+   */
+  emojiUrl?: EmojiUrl;
 }
 
 /** A snapshot of the chart's state for tests and diagnostics. */
@@ -447,8 +453,13 @@ export class ChartController {
       onScripts: () => this.scriptsChanged(),
     });
     this.drawings = new DrawingEngine(this.drawingHost(), options.drawings ?? {});
+    // Each emoji's picture comes in once: the drawings are painted again with it.
+    const pictures = new EmojiPictures(options.emojiUrl ?? null, () => {
+      for (const layer of this.drawingLayers.values()) layer.requestUpdate();
+    });
     this.drawingLayerHost = {
       engine: this.drawings,
+      pictures,
       background: theme.background,
       fontFamily: theme.fontFamily,
       fontSize: theme.fontSize,
@@ -1126,7 +1137,14 @@ export class ChartController {
         placeholder: boolean;
         handle: Pt;
         above: boolean;
+        /** Its Emoji pin's plate: its centre, radius and ring (D5d1); null while it's off. */
+        pin: { centre: Pt; radius: number; ring: number } | null;
       } | null;
+      /**
+       * An emoji or an icon as painted now (D5d1): its centre, its box's corners (turned with it,
+       * from its top left round) and its picture's size across; null for any other drawing.
+       */
+      glyph: { centre: Pt; corners: Pt[]; picture: number } | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1203,6 +1221,16 @@ export class ChartController {
             placeholder: signpost.field.placeholder,
             handle: move(signpost.handle),
             above: signpost.above,
+            pin: signpost.pin && {
+              centre: move(signpost.pin.centre),
+              radius: signpost.pin.radius,
+              ring: signpost.pin.ring,
+            },
+          },
+          glyph: shape.glyph && {
+            centre: move(shape.glyph.centre),
+            corners: shape.glyph.corners.map(move),
+            picture: shape.glyph.picture,
           },
         };
       }),

@@ -1,3 +1,4 @@
+import type { EmojiPictures } from './emojiPictures';
 import type { Pt } from './geometry';
 import {
   isArc,
@@ -115,14 +116,18 @@ export function noteShift(ctx: CanvasRenderingContext2D, bodies: readonly NoteBo
  * A Signpost (D5c): its pole, a line on whole device pixels from by its bar into its label's
  * border, so no gap shows between them, then its label over it, on whole device pixels as a
  * note's box (`noteShift`), and its text in it, but while it's typed in, which the app's field
- * shows. The pole is under the label's middle, moved with it.
+ * shows. The pole is under the label's middle, moved with it. Its Emoji pin over the pole, on its
+ * middle: its plate ringed in the chart's `background`, which cuts the pole, and its emoji's
+ * picture on it from `pictures` (D5d1).
  */
 export function drawSignpost(
   ctx: CanvasRenderingContext2D,
   parts: SignpostParts,
   typed: boolean,
+  background: string = SIGNPOST.fill,
+  pictures: EmojiPictures | null = null,
 ): void {
-  const { pole, label, field, above } = parts;
+  const { pole, label, field, above, pin } = parts;
   const shift = noteShift(ctx, [label]);
   const { a: sx, d: sy } = ctx.getTransform();
   const [start, end] = pole;
@@ -134,6 +139,18 @@ export function drawSignpost(
   ctx.save();
   ctx.fillStyle = SIGNPOST.pole;
   ctx.fillRect(middle - width / 2, Math.min(from, to), width, Math.abs(to - from));
+  if (pin) {
+    const centre = { x: middle, y: pin.centre.y + shift.y };
+    ctx.fillStyle = background;
+    ctx.beginPath();
+    ctx.arc(centre.x, centre.y, pin.radius + pin.ring, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = withAlpha(pin.plate, 1);
+    ctx.beginPath();
+    ctx.arc(centre.x, centre.y, pin.radius, 0, 2 * Math.PI);
+    ctx.fill();
+    pictures?.draw(ctx, pin.emoji, centre, pin.size, 0);
+  }
   ctx.translate(shift.x, shift.y);
   drawNoteBody(ctx, label);
   if (!typed) drawField(ctx, field, field.placeholder ? PLACEHOLDER_ALPHA : 1);

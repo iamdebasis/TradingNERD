@@ -122,6 +122,9 @@ export function FloatingToolbar({
   const ids = drawings.map((item) => item.id);
   const { style, tool } = drawing;
   const allLocked = drawings.every((item) => item.locked);
+  // An icon's color is its whole look, no line (D5d1; TradingView's toolbar for one isn't seen:
+  // provisional §11).
+  const colorName = drawings.every((item) => item.tool === 'icon') ? 'Color' : 'Line color';
   const removable = !lockAll && !allLocked;
   const {
     templates: oneTool,
@@ -288,8 +291,8 @@ export function FloatingToolbar({
           type="button"
           className={styles.tool}
           data-color-opener
-          aria-label="Line color"
-          title="Line color"
+          aria-label={colorName}
+          title={colorName}
           aria-expanded={popup === 'color'}
           onClick={() => openColor('color')}
         >
@@ -462,7 +465,7 @@ export function FloatingToolbar({
       )}
       {popup === 'color' && (
         <ColorEditor
-          label="Line color"
+          label={colorName}
           color={style.color}
           // Each drawing takes the color whole: a channel's levels and background, a
           // pitchfork's levels, a regression's bands too (core's recolorDrawing; §11).

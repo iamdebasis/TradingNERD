@@ -1,6 +1,9 @@
 import {
   type Bar,
+  DEFAULT_EMOJI,
+  DEFAULT_ICON,
   type Drawing,
+  type DrawingGlyph,
   type DrawingPoint,
   type DrawingStyle,
   type DrawingTool,
@@ -8,7 +11,10 @@ import {
   hasAnyPoints,
   isBrushTool,
   isClickTool,
+  isEmoji,
   isGeometricTool,
+  isIcon,
+  isIconTool,
   isLineTool,
   isNoteTool,
   isPitchforkTool,
@@ -19,6 +25,7 @@ import {
   nearestCell,
   newDrawing,
   newDrawingId,
+  newGlyph,
   newTable,
   type Resolution,
   SIGNPOST_POSITION,
@@ -51,6 +58,7 @@ import {
   segmentTouchesRect,
   snap45,
 } from './geometry';
+import { type GlyphParts, glyphHandled, glyphParts, glyphTouches, onGlyph } from './glyph';
 import { type MagnetMode, magnetPrice } from './magnet';
 import { type NoteBody, type NoteParts, noteParts, noteTouches, onBody, onNote } from './notes';
 import type {
@@ -142,6 +150,10 @@ export interface DrawingSettings {
   lockAll: boolean;
   /** Hide all drawings. */
   hideAll: boolean;
+  /** The emoji the Emoji tool places: the one last picked in the Icons panel (D5d1). */
+  emoji: string;
+  /** The icon the Icon tool places, by its code: the one last picked there (D5d1). */
+  icon: number;
 }
 
 export const DEFAULT_DRAWING_SETTINGS: Readonly<DrawingSettings> = Object.freeze({
@@ -152,6 +164,8 @@ export const DEFAULT_DRAWING_SETTINGS: Readonly<DrawingSettings> = Object.freeze
   keepDrawing: false,
   lockAll: false,
   hideAll: false,
+  emoji: DEFAULT_EMOJI,
+  icon: DEFAULT_ICON,
 });
 
 /** What the engine needs of the chart; ChartController gives it, the tests a fake. */
@@ -293,6 +307,8 @@ export interface PlacedShape {
   table: TableLayout | null;
   /** A Signpost's pole, label and text (D5c); null for any other drawing. */
   signpost: SignpostParts | null;
+  /** An emoji's or an icon's box, turned, and its handle (D5d1); null for any other drawing. */
+  glyph: GlyphParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -1237,7 +1253,8 @@ export class DrawingEngine {
     // MOVEPOINT_BACKGROUND, D4a; provisional, §11). A drawing's text ranks with its lines: a
     // Text's box is its body, a shape's text (or its "+ Add text") is clicked to type (D5a). A
     // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b),
-    // a Table's grid, its background shown or not, and a Signpost's pole and label (D5c).
+    // a Table's grid, its background shown or not, and a Signpost's pole and label (D5c), and
+    // its Emoji pin; an emoji's or an icon's box, the whole of it (D5d1).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1245,7 +1262,8 @@ export class DrawingEngine {
         this.onTextOf(shape, at) ||
         this.onNoteOf(shape, at) ||
         (shape.table !== null && onTable(shape.table, at)) ||
-        (shape.signpost !== null && onSignpost(shape.signpost, at))
+        (shape.signpost !== null && onSignpost(shape.signpost, at)) ||
+        (shape.glyph !== null && onGlyph(shape.glyph, at))
       ) {
         return { id: shape.drawing.id, handle: null };
       }
@@ -1309,7 +1327,8 @@ export class DrawingEngine {
 
   /**
    * A new drawing of a tool, in the style the app gives it (its last, D3b) or its defaults, with
-   * the text its tool starts with (a Comment's "Text", D5b): a style keeps none.
+   * the text its tool starts with (a Comment's "Text", D5b): a style keeps none. An emoji or an
+   * icon is the one last picked in the Icons panel, at its tool's size, upright (D5d1).
    */
   private newOf(
     id: string,
@@ -1317,12 +1336,21 @@ export class DrawingEngine {
     points: DrawingPoint[],
     key: string | null,
   ): Drawing {
-    const drawing = newDrawing(id, tool, points, key);
+    const made = newDrawing(id, tool, points, key);
+    const drawing = made.glyph ? { ...made, glyph: this.pickedGlyph(tool, made.glyph) } : made;
     const given = this.events.styleOf?.(tool);
     if (!given) return drawing;
     const style = styleWithoutText(given);
     style.text.value = drawing.style.text.value;
     return { ...drawing, style };
+  }
+
+  /** A new emoji's or icon's glyph: the one last picked, if the lists have it. */
+  private pickedGlyph(tool: DrawingTool, glyph: DrawingGlyph): DrawingGlyph {
+    const { emoji, icon } = this.settings;
+    if (tool === 'emoji' && isEmoji(emoji)) return { ...glyph, emoji };
+    if (tool === 'icon' && isIcon(icon)) return { ...glyph, icon };
+    return glyph;
   }
 
   /** The drawings selected, in drawing order. */
@@ -1362,6 +1390,8 @@ export class DrawingEngine {
       // A Table's grid, a Signpost's pole and label (D5c).
       (shape.table ? rectsMeet(shape.table.box, rect) : false) ||
       (shape.signpost ? signpostTouches(shape.signpost, rect) : false) ||
+      // An emoji's or an icon's box (D5d1).
+      (shape.glyph ? glyphTouches(shape.glyph, rect) : false) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -1658,6 +1688,7 @@ export class DrawingEngine {
       note: null,
       table: null,
       signpost: null,
+      glyph: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -1674,6 +1705,7 @@ export class DrawingEngine {
     if (tool === 'text') return own ? this.textShape(shape) : null;
     if (tool === 'table') return own ? this.tableShape(shape) : null;
     if (tool === 'signpost') return own ? this.signpostShape(shape) : null;
+    if (isIconTool(tool)) return own ? this.glyphShape(shape) : null;
     if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -1959,6 +1991,7 @@ export class DrawingEngine {
       family: this.family(),
       measure: this.measure,
       exact: this.typing === drawing.id,
+      pin: drawing.style.pin.on ? drawing.style.pin : null,
     });
     shape.signpost = parts;
     shape.handles = [parts.handle];
@@ -1966,6 +1999,38 @@ export class DrawingEngine {
     shape.points = [{ x: at.x, y: parts.handle.y }];
     shape.axis = [{ x: at.x, y: null, price: point.price, time: point.time }];
     return shape;
+  }
+
+  /**
+   * An emoji or an icon on its own pane (D5d1), from glyph.ts: its box round its point, its size
+   * whatever the chart's zoom, turned by its angle, its one handle on its box's top edge. It marks
+   * its point's time and price on the axes while selected, as a drawing of one point does
+   * (TradingView's sources show none selected: provisional §11).
+   */
+  private glyphShape(shape: PlacedShape): PlacedShape | null {
+    const [at] = shape.points;
+    if (!at) return null;
+    const parts = glyphParts(at, shape.drawing.glyph ?? newGlyph());
+    shape.glyph = parts;
+    shape.handles = [parts.handle];
+    return shape;
+  }
+
+  /**
+   * An emoji or an icon with its handle dragged (D5d1): sized and turned round its centre as
+   * glyph.ts says, the handle following the pointer from where the press took it, so it doesn't
+   * jump. Null when it can't be placed now.
+   */
+  private glyphDragged(base: Drawing, input: PointerInput, start: PointerInput): Drawing | null {
+    const [point] = base.points;
+    const glyph = base.glyph;
+    const x = point ? this.timeToX(point.time) : null;
+    const y = point ? this.host.priceToY(input.pane, point.price) : null;
+    if (!glyph || x === null || y === null) return null;
+    const centre = { x, y };
+    const { handle } = glyphParts(centre, glyph);
+    const to = { x: handle.x + input.x - start.x, y: handle.y + input.y - start.y };
+    return { ...base, glyph: { ...glyph, ...glyphHandled(glyph, centre, to) } };
   }
 
   /**
@@ -2560,15 +2625,17 @@ export class DrawingEngine {
         return;
       }
       // A Table's corner sizes it, its border a row or a column; a Signpost's square sets its
-      // label's height on its bar (D5c).
-      if (base.tool === 'table' || base.tool === 'signpost') {
+      // label's height on its bar (D5c); an emoji's or an icon's handle sizes and turns it (D5d1).
+      if (base.tool === 'table' || base.tool === 'signpost' || isIconTool(base.tool)) {
         const [point] = base.points;
         const next =
           base.tool === 'table'
             ? this.dragTable(base, drag.handle, input, drag.start)
-            : point
-              ? this.signpostAt(base, input.pane, point.time, input.y)
-              : null;
+            : isIconTool(base.tool)
+              ? this.glyphDragged(base, input, drag.start)
+              : point
+                ? this.signpostAt(base, input.pane, point.time, input.y)
+                : null;
         if (!next) return;
         drag.current = [next];
         this.update();

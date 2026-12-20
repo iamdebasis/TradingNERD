@@ -54,6 +54,20 @@ describe('drawing templates (D3b)', () => {
     expect(drawing.style.stats.angle).toBe(false);
   });
 
+  it('keeps a Signpost’s Emoji pin in a template, and an emoji’s or icon’s look out of it (D5d1)', () => {
+    const signpost = newDrawing('s', 'signpost', [{ time: 1, price: 1 }]);
+    signpost.style.pin = { on: true, emoji: '🚀', plate: '#FF9800' };
+    expect(styleWithoutText(signpost.style).pin).toEqual(signpost.style.pin);
+    expect(sameStyle(signpost.style, defaultDrawingStyle('signpost'))).toBe(false);
+    // A template holds a style alone: an icon keeps its own icon, size and angle.
+    const icon = newDrawing('i', 'icon', [{ time: 1, price: 1 }]);
+    icon.glyph = { emoji: '😀', icon: 0xf053, size: 64, angle: 0 };
+    const green = defaultDrawingStyle('icon');
+    green.color = '#089981';
+    const styled = applyDrawingStyle(icon, green);
+    expect([styled.style.color, styled.glyph]).toEqual(['#089981', icon.glyph]);
+  });
+
   it('applies a style, keeping the drawing’s text, points, visibility, lock and place', () => {
     const drawing = line();
     const styled = applyDrawingStyle(drawing, red());

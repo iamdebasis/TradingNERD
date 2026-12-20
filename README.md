@@ -328,6 +328,9 @@ The full list, with every provisional choice, is in [docs/SPEC.md §11](docs/SPE
 - **Market data:** the public APIs of Binance, Bybit, OKX, Coinbase, Kraken and Bitstamp; [Alpaca](https://alpaca.markets) for US stocks; [Nasdaq Trader](https://www.nasdaqtrader.com)'s symbol directory.
 - **Coin data:** [CoinGecko](https://www.coingecko.com) and [Live Coin Watch](https://www.livecoinwatch.com), both credited in the app.
 - **Historical market caps:** Wu, Wheatley and Sornette's dataset of CoinMarketCap's daily figures ([Zenodo 4946058](https://zenodo.org/records/4946058), CC0; *Royal Society Open Science*, 2018).
+- **Emojis:** [Twemoji](https://github.com/twitter/twemoji) 13.0.2's pictures, copyright 2019 Twitter, Inc and other contributors, graphics licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/); the list of emojis from [emoji-data](https://github.com/iamcal/emoji-data) by Cal Henderson, MIT.
+- **Icons:** [Font Awesome](https://fontawesome.com) Free 5.15.4's icons, [CC BY 4.0](https://fontawesome.com/license/free), and one glyph of Font Awesome 4.7.0 by Dave Gandy, SIL OFL 1.1. The brand icons are their owners' trademarks.
+- **Their licences and the changes made** are in [NOTICE](NOTICE). The tool that makes the files is [tools/artwork](tools/artwork/README.md).
 
 Data is fetched on your machine with your own keys and isn't redistributed by this repository.
 

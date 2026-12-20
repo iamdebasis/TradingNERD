@@ -8,6 +8,7 @@ import {
   defaultDrawingStyle,
   MAX_DRAWING_POINTS,
   newDrawing,
+  newGlyph,
   type Resolution,
   removedFrom,
   withCellText,
@@ -2913,6 +2914,178 @@ describe('the Table and the Signpost (D5c)', () => {
       engine.setDrawings([signpost]);
       drag([95, 300], [115, 320], { mod: true });
       expect(engine.selection()).toEqual(['s']);
+    });
+  });
+});
+
+describe('emojis and icons (D5d1)', () => {
+  /** A drawing's shape on a pane, as the engine has it now. */
+  function shapeOn(id: string, pane = 0) {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  }
+
+  // An emoji on bar 10 at price 200: its centre at (105, 300), its box 40 px across, 85 to 125
+  // and 280 to 320, its handle on its top edge at (105, 280).
+  const emoji = given('e', 'emoji', [[10, 200]]);
+
+  it('places an emoji with one click, centred there, the one last picked, 40 px and upright', () => {
+    engine.setSettings({ tool: 'emoji', emoji: '🚀' });
+    click(105, 300);
+    const [made] = lastEdit();
+    expect(made?.tool).toBe('emoji');
+    expect(made?.points).toEqual([{ time: at(10), price: 200 }]);
+    expect(made?.glyph).toEqual({ emoji: '🚀', icon: 0xf118, size: 40, angle: Math.PI / 2 });
+    expect(engine.selection()).toEqual(['n1']);
+    expect(engine.typingId()).toBeNull();
+    expect(toolDone).toBe(1);
+    const shape = shapeOn('n1');
+    expect(shape.glyph?.picture).toBe(30);
+    expect(shape.handles).toEqual([{ x: 105, y: 280, point: 0, square: false }]);
+    // Its point on the axes while selected, as a drawing of one point's.
+    expect(shape.axis).toEqual([{ x: 105, y: 300, price: 200, time: at(10) }]);
+  });
+
+  it('places an icon with one click, the icon last picked, in its tool’s blue', () => {
+    engine.setSettings({ tool: 'icon', icon: 0xf087 });
+    click(105, 300);
+    const [made] = lastEdit();
+    expect(made?.tool).toBe('icon');
+    expect(made?.glyph).toEqual({ emoji: '😀', icon: 0xf087, size: 40, angle: Math.PI / 2 });
+    expect(made?.style.color).toBe('#2962FF');
+  });
+
+  it('places the default where the one given isn’t in the lists', () => {
+    engine.setSettings({ tool: 'emoji', emoji: 'x' });
+    click(105, 300);
+    expect(lastEdit()[0]?.glyph?.emoji).toBe('😀');
+    engine.setSettings({ tool: 'icon', icon: 1 });
+    click(205, 300);
+    expect(lastEdit()[1]?.glyph?.icon).toBe(0xf118);
+  });
+
+  it('stays chosen with Keep drawing, each click another', () => {
+    engine.setSettings({ tool: 'emoji', keepDrawing: true });
+    click(105, 300);
+    click(205, 300);
+    expect(lastEdit().map((drawing) => drawing.tool)).toEqual(['emoji', 'emoji']);
+    expect(toolDone).toBe(0);
+  });
+
+  it('takes the pointer anywhere in its box, its handle first once selected', () => {
+    engine.setDrawings([emoji]);
+    expect(engine.hitTest(0, 105, 300)).toEqual({ id: 'e', handle: null });
+    expect(engine.hitTest(0, 87, 282)).toEqual({ id: 'e', handle: null });
+    expect(engine.hitTest(0, 128, 300)).toBeNull();
+    expect(engine.hitTest(0, 105, 279)).toBeNull();
+    engine.select(['e']);
+    expect(engine.hitTest(0, 105, 279)).toEqual({ id: 'e', handle: 0 });
+  });
+
+  it('sizes and turns it by its handle, round its centre', () => {
+    engine.setDrawings([emoji]);
+    engine.select(['e']);
+    // Up 30 px: 50 from its centre, so 100 across, still upright.
+    drag([105, 280], [105, 250]);
+    expect(lastEdit()[0]?.glyph).toMatchObject({ size: 100, angle: Math.PI / 2 });
+    expect(lastEdit()[0]?.points).toEqual(emoji.points);
+    // Its handle now at (105, 250): to the right of its centre, 30 px from it.
+    engine.setDrawings(lastEdit());
+    drag([105, 250], [135, 300]);
+    expect(lastEdit()[0]?.glyph).toMatchObject({ size: 60, angle: 0 });
+    expect(shapeOn('e').handles[0]).toMatchObject({ x: 135, y: 300 });
+  });
+
+  it('keeps its handle where the press took it, so it doesn’t jump', () => {
+    engine.setDrawings([emoji]);
+    engine.select(['e']);
+    // Pressed 3 px right and 2 down of the handle, then up 20 px: the handle 40 px from the
+    // centre, not the pointer's 40.1.
+    drag([108, 282], [108, 262]);
+    expect(lastEdit()[0]?.glyph?.size).toBe(80);
+    expect(lastEdit()[0]?.glyph?.angle).toBe(Math.PI / 2);
+  });
+
+  it('keeps it within its sizes, 10 to 2,000 px', () => {
+    engine.setDrawings([emoji]);
+    engine.select(['e']);
+    drag([105, 280], [105, 298]);
+    expect(lastEdit()[0]?.glyph?.size).toBe(10);
+  });
+
+  it('moves it by its body, its size and angle kept', () => {
+    const turned = { ...emoji, glyph: { ...newGlyph(), size: 60, angle: 1 } };
+    engine.setDrawings([turned]);
+    drag([105, 300], [125, 290]);
+    expect(lastEdit()[0]?.points).toEqual([{ time: at(12), price: 210 }]);
+    expect(lastEdit()[0]?.glyph).toEqual(turned.glyph);
+  });
+
+  it('takes the pointer in its turned box', () => {
+    // At 45° its box is a diamond: its tips 28.3 px from its centre, its upright corners outside.
+    engine.setDrawings([{ ...emoji, glyph: { ...newGlyph(), angle: Math.PI / 4 } }]);
+    expect(engine.hitTest(0, 105, 273)).toEqual({ id: 'e', handle: null });
+    expect(engine.hitTest(0, 123, 282)).toBeNull();
+  });
+
+  it('is in a box that touches it', () => {
+    engine.setDrawings([emoji]);
+    drag([60, 250], [90, 290], { mod: true });
+    expect(engine.selection()).toEqual(['e']);
+    expect(edits).toHaveLength(0);
+  });
+
+  it('is on its own pane only, as an indicator’s drawings are', () => {
+    engine.setDrawings([{ ...emoji, pane: 'rsi' }]);
+    expect(engine.shapes(0).some((shape) => shape.drawing.id === 'e')).toBe(false);
+    expect(shapeOn('e', 1).glyph?.centre).toEqual({ x: 105, y: -200 });
+  });
+
+  describe('the Signpost’s Emoji pin', () => {
+    // A Signpost on bar 10 (its high 120 at y = 380), its label "Hi" 26 px tall, its far edge at
+    // 50% of the way from the high to the pane's top, 190, unless the pin keeps it higher.
+    const signpost = given('s', 'signpost', [[10, 310]], { position: 50 });
+    const pinned = (drawing: Drawing): Drawing => ({
+      ...drawing,
+      style: { ...drawing.style, pin: { on: true, emoji: '🚀', plate: '#F23645' } },
+    });
+
+    it('shows on its pole under its label when it’s on, its label as far from the bar', () => {
+      engine.setDrawings([pinned(signpost)]);
+      const pin = shapeOn('s').signpost?.pin;
+      // Its label's near edge at 216: the plate's centre 8 + 1 + 35 under it.
+      expect(pin).toEqual({
+        centre: { x: 105, y: 260 },
+        radius: 35,
+        ring: 1,
+        plate: '#F23645',
+        emoji: '🚀',
+        size: 32,
+      });
+      engine.setDrawings([signpost]);
+      expect(shapeOn('s').signpost?.pin).toBeNull();
+    });
+
+    it('keeps its label 80 px further from the bar while it’s on', () => {
+      engine.setDrawings([pinned({ ...signpost, position: 1 })]);
+      // 3 px over the high (377), less the label's 26 and the pin's 80.
+      expect(shapeOn('s').handles[0]?.y).toBe(377 - 26 - 80);
+    });
+
+    it('takes the pointer on its plate', () => {
+      engine.setDrawings([pinned(signpost)]);
+      expect(engine.hitTest(0, 135, 260)).toEqual({ id: 's', handle: null });
+      engine.setDrawings([signpost]);
+      expect(engine.hitTest(0, 135, 260)).toBeNull();
+    });
+
+    it('is in a box that touches its plate only', () => {
+      engine.setDrawings([pinned(signpost)]);
+      // From off it (a Ctrl/⌘ + drag from on it clones it) to 30 px right of the plate's centre.
+      drag([150, 250], [135, 270], { mod: true });
+      expect(engine.selection()).toEqual(['s']);
+      expect(edits).toHaveLength(0);
     });
   });
 });

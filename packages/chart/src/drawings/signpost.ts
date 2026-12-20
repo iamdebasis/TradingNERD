@@ -1,4 +1,4 @@
-import type { DrawingText } from '@tradingnerd/core';
+import type { DrawingPin, DrawingText } from '@tradingnerd/core';
 import {
   distanceToSegment,
   insideRect,
@@ -55,6 +55,19 @@ export const SIGNPOST = {
   edge: '#2E2E2E',
 } as const;
 
+/**
+ * The Signpost's Emoji pin (D5d1), measured in TradingView's image of a Signpost with its pin
+ * (light theme, 2.5 device px a CSS px; 19 December 2026), from its label down: 8 px of pole, a
+ * ring of the chart's background about 1.2 px, a plate 69.6 px across in its color (#2962FF),
+ * its emoji about 32 px across inside it, then the pole on down to its bar. In whole px here: 8,
+ * 1, a radius of 35 and 32 (provisional §11).
+ */
+export const SIGNPOST_PIN = { gap: 8, ring: 1, radius: 35, emoji: 32 } as const;
+/** From the label's near edge to the plate's centre: its gap, its ring and its radius. */
+const PIN_CENTRE = SIGNPOST_PIN.gap + SIGNPOST_PIN.ring + SIGNPOST_PIN.radius;
+/** From the label's near edge to the ring's far side, which the label keeps from its bar. */
+const PIN_SPAN = PIN_CENTRE + SIGNPOST_PIN.radius + SIGNPOST_PIN.ring;
+
 /** A bar's high and low on the pane, CSS px down. */
 export interface BarSpan {
   high: number;
@@ -75,6 +88,20 @@ export interface SignpostInput {
   measure: Measure;
   /** Its text is typed on the chart now (as a Note's: notes.ts). */
   exact: boolean;
+  /** Its Emoji pin's emoji and plate color, or null while it's off (D5d1). */
+  pin: Pick<DrawingPin, 'emoji' | 'plate'> | null;
+}
+
+/** A Signpost's Emoji pin on its pane (D5d1). */
+export interface SignpostPin {
+  centre: Pt;
+  /** Its plate's radius, and the ring round it in the chart's background, CSS px. */
+  radius: number;
+  ring: number;
+  plate: string;
+  emoji: string;
+  /** Its emoji's size across, CSS px. */
+  size: number;
 }
 
 /** What a Signpost shows on its pane. */
@@ -88,6 +115,8 @@ export interface SignpostParts {
   handle: PartHandle;
   /** Over its bar, or under it. */
   above: boolean;
+  /** Its Emoji pin, on its pole between its label and its bar; null while it's off (D5d1). */
+  pin: SignpostPin | null;
 }
 
 /** Where a Signpost's height is measured from: its bar's high over it, its low under it, or the pane's middle off the bars. */
@@ -137,10 +166,12 @@ const even = (value: number) => (value % 2 === 0 ? value : value + 1);
  * edge never past where its pole starts: the capture's), its pole from 3 px over its bar's high,
  * or under its low, to the label (off the bars, from the pane's bottom, or its top under the
  * middle: ours, the capture's always the bottom; §11). Its text centred, its lines broken to fit
- * 134 px; with no text an "Add text", drawn faint (the capture's), as a Note's.
+ * 134 px; with no text an "Add text", drawn faint (the capture's), as a Note's. Its Emoji pin, when
+ * it's on, under its label over the bar (TradingView's image), over it under the bar (mirrored:
+ * ours, §11), the label kept clear of the bar by the pin too (D5d1).
  */
 export function signpostParts(input: SignpostInput): SignpostParts {
-  const { x, bar, position, size, text, family, measure, exact } = input;
+  const { x, bar, position, size, text, family, measure, exact, pin } = input;
   const above = position >= 0;
   const font = fontOf(text.size, family, text.bold, text.italic);
   const lineHeight = text.size + SIGNPOST.spacing;
@@ -163,9 +194,8 @@ export function signpostParts(input: SignpostInput): SignpostParts {
       ? size.height
       : 0;
   const wanted = edgeOfPosition(position, bar, size.height);
-  const far = above
-    ? Math.min(wanted, start - outer.height)
-    : Math.max(wanted, start + outer.height);
+  const clear = outer.height + (pin ? PIN_SPAN : 0);
+  const far = above ? Math.min(wanted, start - clear) : Math.max(wanted, start + clear);
   const near = above ? far + outer.height : far - outer.height;
   const top = Math.min(far, near);
   const left = x - outer.width / 2;
@@ -222,19 +252,46 @@ export function signpostParts(input: SignpostInput): SignpostParts {
     },
     handle: { x, y: far, point: 0, square: true },
     above,
+    pin: pin
+      ? {
+          centre: { x, y: above ? near + PIN_CENTRE : near - PIN_CENTRE },
+          radius: SIGNPOST_PIN.radius,
+          ring: SIGNPOST_PIN.ring,
+          plate: pin.plate,
+          emoji: pin.emoji,
+          size: SIGNPOST_PIN.emoji,
+        }
+      : null,
   };
 }
 
-/** Whether a place on the pane is on a Signpost: on its label, or within reach of its pole. */
+/**
+ * Whether a place on the pane is on a Signpost: on its label, within reach of its pole, or on its
+ * Emoji pin's plate or ring.
+ */
 export function onSignpost(parts: SignpostParts, at: Pt): boolean {
   const [a, b] = parts.pole;
   if (distanceToSegment(at, a, b) <= LINE_HIT + SIGNPOST.poleWidth / 2) return true;
+  const { pin } = parts;
+  if (pin && Math.hypot(at.x - pin.centre.x, at.y - pin.centre.y) <= pin.radius + pin.ring) {
+    return true;
+  }
   return onBody(parts.label, at);
 }
 
-/** Whether a box on the pane touches a Signpost: its pole through it, or its label in it. */
+/**
+ * Whether a box on the pane touches a Signpost: its pole through it, its label in it, or its
+ * Emoji pin's plate (the box's nearest point to its centre within its ring).
+ */
 export function signpostTouches(parts: SignpostParts, rect: Rect): boolean {
   const [a, b] = parts.pole;
   if (segmentTouchesRect(a, b, rect) || insideRect(parts.handle, rect)) return true;
+  const { pin } = parts;
+  if (pin) {
+    const { x, y } = pin.centre;
+    const dx = Math.max(rect.left - x, 0, x - rect.right);
+    const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+    if (Math.hypot(dx, dy) <= pin.radius + pin.ring) return true;
+  }
   return noteTouches({ leader: null, bodies: [parts.label], dot: null }, rect);
 }

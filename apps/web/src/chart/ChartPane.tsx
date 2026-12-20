@@ -1,5 +1,5 @@
 import { ChartController } from '@tradingnerd/chart';
-import { parseResolution, type SymbolInfo, type TableCell } from '@tradingnerd/core';
+import { isEmoji, parseResolution, type SymbolInfo, type TableCell } from '@tradingnerd/core';
 import type { SymbolContext } from '@tradingnerd/indicators';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { marketApi, searchApi } from '../data/api';
@@ -17,6 +17,7 @@ import {
 } from '../drawings/drawingStore';
 import { FavoritesToolbar } from '../drawings/FavoritesToolbar';
 import { FloatingToolbar } from '../drawings/FloatingToolbar';
+import { emojiSrc } from '../drawings/icons';
 import { useObjectTree } from '../drawings/objectTreeStore';
 import { TemplateDialogsHost } from '../drawings/TemplateMenu';
 import { templateStore } from '../drawings/templateStore';
@@ -206,6 +207,8 @@ export function ChartPane({
       onLayout: () => setPanes(created.paneLayout()),
       scriptRunner: workerScripts,
       onScripts: scriptsChanged,
+      // The emojis' pictures, which the app serves itself (D5d1).
+      emojiUrl: (emoji) => (isEmoji(emoji) ? emojiSrc(emoji) : null),
       drawings: {
         onEdit: (list) => drawingStore.edit(list),
         onSelect: (ids) => drawingStore.setSelection(ids),
@@ -434,6 +437,9 @@ export function ChartPane({
       keepDrawing: prefs.keepDrawing,
       lockAll: prefs.lockAll,
       hideAll: drawingsHidden(prefs),
+      // What the Emoji and Icon tools place: the last picked in the Icons panel (D5d1).
+      emoji: prefs.emoji,
+      icon: prefs.icon,
     });
   }, [chart, tool, prefs]);
 

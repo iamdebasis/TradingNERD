@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_GLYPH_SIZE, MIN_GLYPH_SIZE } from './drawingGlyphs.ts';
 import {
   ANNOTATION_TOOLS,
   ARROW_DOWN_RED,
@@ -24,6 +25,7 @@ import {
   GEOMETRIC_TOOLS,
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
+  ICON_TOOLS,
   intervalVisibility,
   isAnnotationTool,
   isArrowMark,
@@ -31,6 +33,7 @@ import {
   isBrushTool,
   isClickTool,
   isGeometricTool,
+  isIconTool,
   isLineTool,
   isNoteTool,
   isShapeTool,
@@ -45,6 +48,7 @@ import {
   newDrawing,
   newDrawingId,
   newDrawingText,
+  newGlyph,
   PITCHFORK_TOOLS,
   parseDrawing,
   parseDrawingStyle,
@@ -655,7 +659,12 @@ describe('the geometric shapes (D4a)', () => {
       'curve',
       'double-curve',
     ]);
-    expect(DRAWING_TOOLS).toEqual([...TREND_LINE_TOOLS, ...GEOMETRIC_TOOLS, ...ANNOTATION_TOOLS]);
+    expect(DRAWING_TOOLS).toEqual([
+      ...TREND_LINE_TOOLS,
+      ...GEOMETRIC_TOOLS,
+      ...ANNOTATION_TOOLS,
+      ...ICON_TOOLS,
+    ]);
     expect(D4A_SHAPES.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Rectangle',
       'Rotated rectangle',
@@ -1053,7 +1062,8 @@ describe('the Text (D5a)', () => {
 
   it('is the Annotation group’s first tool, after the Geometric shapes, as TradingView’s menu', () => {
     expect(ANNOTATION_TOOLS[0]).toBe('text');
-    expect(DRAWING_TOOLS.slice(-ANNOTATION_TOOLS.length - 1)).toEqual([
+    const first = DRAWING_TOOLS.indexOf('text');
+    expect(DRAWING_TOOLS.slice(first - 1, first + ANNOTATION_TOOLS.length)).toEqual([
       'double-curve',
       ...ANNOTATION_TOOLS,
     ]);
@@ -1115,12 +1125,12 @@ describe('the Text (D5a)', () => {
       'pin',
       'table',
     ]);
-    // The Signpost's Style tab holds its Emoji pin alone, a later milestone's (D5c).
+    // The Signpost's Style tab holds its Emoji pin (D5d1); an emoji has nothing to style.
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styleTab)).toEqual([
       'text',
       'callout',
       'comment',
-      'signpost',
+      'emoji',
     ]);
   });
 
@@ -1155,7 +1165,7 @@ describe('the Text (D5a)', () => {
     // blog, 5 February 2025) and the rotated rectangle's. No article for the triangle; the
     // Charting Library's properties have no style for the five.
     // Nor any of D5b's notes: a line, marker, border or flag of one look; nor D5c's Table, whose
-    // lines are a color alone, nor its Signpost.
+    // lines are a color alone, nor its Signpost; nor D5d1's emoji and icon, which have no line.
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'brush',
       'circle',
@@ -1163,6 +1173,7 @@ describe('the Text (D5a)', () => {
       'triangle',
       'arc',
       ...ANNOTATION_TOOLS.filter((tool) => tool !== 'text'),
+      ...ICON_TOOLS,
     ]);
   });
 
@@ -1402,7 +1413,8 @@ describe('the notes (D5b)', () => {
       'pin',
       'flag-mark',
     ]);
-    // And D5c's Table's lines (its pencil, TradingView's images of September 2025).
+    // And D5c's Table's lines (its pencil, TradingView's images of September 2025), and D5d1's
+    // icon's color (provisional §11).
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
       'note',
       'price-note',
@@ -1410,6 +1422,7 @@ describe('the notes (D5b)', () => {
       'table',
       'callout',
       'flag-mark',
+      'icon',
     ]);
   });
 
@@ -1552,13 +1565,14 @@ describe('the Table and the Signpost (D5c)', () => {
     expect(newDrawingText('table')).toBe('');
   });
 
-  it('offer a Table’s Style and Visibility, a Signpost’s Text, Coordinates and Visibility', () => {
+  it('offer a Table’s Style and Visibility, a Signpost’s Style, Text, Coordinates and Visibility', () => {
     const tabs = (tool: 'table' | 'signpost') => {
       const o = TOOL_OPTIONS[tool];
       return [o.styleTab, o.text, o.coordinates];
     };
     expect(tabs('table')).toEqual([true, false, false]);
-    expect(tabs('signpost')).toEqual([false, true, true]);
+    // Its Style tab, its Emoji pin, since D5d1.
+    expect(tabs('signpost')).toEqual([true, true, true]);
     const table = TOOL_OPTIONS.table;
     expect([table.lineName, table.fill, table.colorOnly, table.anchor, table.typing]).toEqual([
       'Border',
@@ -1752,7 +1766,121 @@ describe('a vertical line’s Extend (protocol 27)', () => {
     expect(parseDrawing(older)?.style.extendPanes).toBe(true);
     line.style.extendPanes = false;
     expect(parseDrawing(JSON.parse(JSON.stringify(line)))?.style.extendPanes).toBe(false);
-    expect(PROTOCOL_VERSION).toBe(27);
+  });
+});
+
+describe('emojis, icons and the Signpost’s Emoji pin (D5d1)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+  const one = [at(1_700_000_000, 2.5)];
+
+  it('are TradingView’s Icons group, after its Annotation group, one point each', () => {
+    expect(ICON_TOOLS).toEqual(['emoji', 'icon']);
+    expect(DRAWING_TOOLS.slice(-3)).toEqual(['flag-mark', 'emoji', 'icon']);
+    expect(
+      ICON_TOOLS.map((tool) => [TOOL_NAMES[tool], TOOL_POINTS[tool], toolClicks(tool)]),
+    ).toEqual([
+      ['Emoji', 1, 1],
+      ['Icon', 1, 1],
+    ]);
+    expect([
+      isIconTool('emoji'),
+      isIconTool('icon'),
+      isIconTool('text'),
+      isAnnotationTool('emoji'),
+      isGeometricTool('icon'),
+    ]).toEqual([true, true, false, false, false]);
+    expect([0, 1, 2].map((n) => pointsFit('emoji', n))).toEqual([false, true, false]);
+    expect([0, 1, 2].map((n) => pointsFit('icon', n))).toEqual([false, true, false]);
+  });
+
+  it('start as the Charting Library’s Emoji and Icon tools: 😀 or a smile, 40 px, upright, an icon blue', () => {
+    const emoji = newDrawing('e', 'emoji', one);
+    const icon = newDrawing('i', 'icon', one);
+    const look = { emoji: '😀', icon: 0xf118, size: 40, angle: Math.PI / 2 };
+    expect([emoji.glyph, icon.glyph]).toEqual([look, look]);
+    expect(emoji.glyph).not.toBe(icon.glyph);
+    expect(icon.style.color).toBe(DRAWING_BLUE);
+    for (const tool of DRAWING_TOOLS.filter((t) => !isIconTool(t))) {
+      const points = Array.from({ length: TOOL_POINTS[tool] }, (_, i) => at(i * 60, 1 + i));
+      expect(newDrawing('x', tool, points).glyph, tool).toBeNull();
+    }
+  });
+
+  it('offer an emoji’s Coordinates and Visibility, an icon’s Style too, its color on its toolbar', () => {
+    const tabs = (tool: 'emoji' | 'icon') => {
+      const o = TOOL_OPTIONS[tool];
+      return [o.styleTab, o.text, o.coordinates, o.typing, o.anchor];
+    };
+    expect(tabs('emoji')).toEqual([false, false, true, false, false]);
+    expect(tabs('icon')).toEqual([true, false, true, false, false]);
+    expect([TOOL_OPTIONS.emoji.toolbarLine, TOOL_OPTIONS.icon.toolbarLine]).toEqual([false, true]);
+    const icon = TOOL_OPTIONS.icon;
+    expect([icon.colorOnly, icon.styledLine, icon.fill, icon.toolbarText]).toEqual([
+      true,
+      false,
+      'none',
+      'none',
+    ]);
+    // Its toolbar's color is its alone: nothing else of it changes.
+    const recolored = recolorDrawing(newDrawing('i', 'icon', one), '#F23645');
+    expect([recolored.style.color, recolored.glyph]).toEqual(['#F23645', newGlyph()]);
+  });
+
+  it('read back as written', () => {
+    const emoji = newDrawing('e', 'emoji', one);
+    emoji.glyph = { emoji: '🚀', icon: 0xf118, size: 72.5, angle: -0.25 };
+    expect(parseDrawing(JSON.parse(JSON.stringify(emoji)))).toEqual(emoji);
+    const icon = newDrawing('i', 'icon', one);
+    icon.glyph = { emoji: '😀', icon: 0xf053, size: 12, angle: Math.PI };
+    icon.style.color = '#089981';
+    expect(parseDrawing(JSON.parse(JSON.stringify(icon)))).toEqual(icon);
+  });
+
+  it('read a part that’s missing or wrong as its default, a size within its limits, an angle in (−π, π]', () => {
+    const stored = (glyph: unknown) => {
+      const drawing = JSON.parse(JSON.stringify(newDrawing('e', 'emoji', one)));
+      drawing.glyph = glyph;
+      return parseDrawing(drawing)?.glyph;
+    };
+    // A file of before protocol 28 can't have one.
+    expect(stored(undefined)).toEqual(newGlyph());
+    expect(stored({ emoji: '☺', icon: 1, size: '40', angle: 'up' })).toEqual(newGlyph());
+    expect(stored({ size: 1e9 })?.size).toBe(MAX_GLYPH_SIZE);
+    expect(stored({ size: 0 })?.size).toBe(MIN_GLYPH_SIZE);
+    expect(stored({ size: Number.NaN })?.size).toBe(40);
+    expect(stored({ angle: 3 * Math.PI })?.angle).toBeCloseTo(Math.PI, 12);
+    expect(stored({ angle: -Math.PI })?.angle).toBe(Math.PI);
+    expect(stored({ angle: Number.POSITIVE_INFINITY })?.angle).toBe(Math.PI / 2);
+    // Another tool's is dropped.
+    const line = JSON.parse(JSON.stringify(newDrawing('l', 'trend-line', [at(1, 1), at(2, 2)])));
+    line.glyph = newGlyph();
+    expect(parseDrawing(line)?.glyph).toBeNull();
+  });
+
+  it('give a Signpost an Emoji pin, off, 🙂 on blue, as the Charting Library’s', () => {
+    const style = defaultDrawingStyle('signpost');
+    expect(style.pin).toEqual({ on: false, emoji: '🙂', plate: DRAWING_BLUE });
+    const signpost = newDrawing('s', 'signpost', one);
+    signpost.style.pin = { on: true, emoji: '🚀', plate: '#FF9800' };
+    expect(parseDrawing(JSON.parse(JSON.stringify(signpost)))?.style.pin).toEqual({
+      on: true,
+      emoji: '🚀',
+      plate: '#FF9800',
+    });
+    // A file of before protocol 28: the defaults; a part that's wrong: its default.
+    const older = JSON.parse(JSON.stringify(signpost));
+    delete older.style.pin;
+    expect(parseDrawing(older)?.style.pin).toEqual(style.pin);
+    older.style.pin = { on: 'yes', emoji: 'x', plate: 'blue' };
+    expect(parseDrawing(older)?.style.pin).toEqual(style.pin);
+    // A copied style's pin is its own.
+    const copy = copyStyle(signpost.style);
+    copy.pin.on = false;
+    expect(signpost.style.pin.on).toBe(true);
+  });
+
+  it('is protocol 28', () => {
+    expect(PROTOCOL_VERSION).toBe(28);
   });
 });
 

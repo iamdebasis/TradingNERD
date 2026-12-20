@@ -44,8 +44,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     widths and its rows' heights) and a Signpost's height (`position`) in every drawing.
  * 27: a vertical line's Extend (`extendPanes` in every drawing's style): through every pane, an
  *     older file's as before, or in its own alone.
+ * 28: emojis and icons (D5d1): the Emoji and Icon tools, an emoji's or icon's look (`glyph`: its
+ *     emoji or icon, size and angle) in every drawing, and a Signpost's Emoji pin (`pin` in every
+ *     drawing's style).
  */
-export const PROTOCOL_VERSION = 27;
+export const PROTOCOL_VERSION = 28;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

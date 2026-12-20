@@ -1,4 +1,6 @@
 import {
+  DEFAULT_EMOJI,
+  DEFAULT_ICON,
   type Drawing,
   type DrawingsRemoved,
   type DrawingTool,
@@ -22,8 +24,10 @@ import {
   drawingStore,
   drawingsHidden,
   indicatorsHidden,
+  RECENT_LIMIT,
   sanitizeToolbar,
   UNDO_LIMIT,
+  usedFirst,
 } from './drawingStore';
 import { ToolStyles } from './toolStyles';
 
@@ -1522,5 +1526,110 @@ describe('a Table typed in, and its rows and columns (D5c)', () => {
     store.setSelection([]);
     await store.whenSaved();
     expect(gateway.held.get(SYMBOL)?.map((drawing) => drawing.id)).toEqual(['t', 'g']);
+  });
+});
+
+describe('the Icons panel’s picks (D5d1)', () => {
+  it('takes up the Emoji tool with the emoji picked, first in Recently used, kept in this browser', () => {
+    const store = new DrawingStore(new FakeGateway());
+    expect(store.get().prefs).toMatchObject({
+      iconTool: 'emoji',
+      emoji: DEFAULT_EMOJI,
+      icon: DEFAULT_ICON,
+      recentEmojis: [],
+      recentIcons: [],
+      iconsTab: 'emojis',
+    });
+    store.pickEmoji('🚀');
+    store.pickEmoji('😂');
+    store.pickEmoji('🚀');
+    expect(store.get().tool).toBe('emoji');
+    expect(store.get().prefs).toMatchObject({
+      iconTool: 'emoji',
+      emoji: '🚀',
+      recentEmojis: ['🚀', '😂'],
+    });
+    const again = new DrawingStore(new FakeGateway()).get();
+    expect(again.prefs).toMatchObject({ emoji: '🚀', recentEmojis: ['🚀', '😂'] });
+    expect(again.tool).toBeNull();
+  });
+
+  it('takes up the Icon tool with the icon picked, the group’s button then placing icons', () => {
+    const store = new DrawingStore(new FakeGateway());
+    store.pickIcon(0xf062);
+    store.pickIcon(0xf061);
+    expect(store.get().tool).toBe('icon');
+    expect(store.get().prefs).toMatchObject({
+      iconTool: 'icon',
+      icon: 0xf061,
+      recentIcons: [0xf061, 0xf062],
+      // The emojis' own are as they were.
+      emoji: DEFAULT_EMOJI,
+      recentEmojis: [],
+    });
+    store.toolDone();
+    expect(new DrawingStore(new FakeGateway()).get().prefs.iconTool).toBe('icon');
+    // The tool taken from elsewhere (a favorite, a shortcut) is the group's choice too.
+    store.setTool('emoji');
+    expect(store.get().prefs.iconTool).toBe('emoji');
+  });
+
+  it('takes nothing that isn’t in the panel', () => {
+    const store = new DrawingStore(new FakeGateway());
+    const before = store.get();
+    store.pickEmoji('a');
+    store.pickEmoji('🙂🙂');
+    store.pickIcon(0xf000 - 1);
+    store.pickIcon(Number.NaN);
+    store.rememberEmoji('x');
+    expect(store.get()).toBe(before);
+  });
+
+  it(`keeps a row of Recently used, ${RECENT_LIMIT}, the latest first`, () => {
+    const store = new DrawingStore(new FakeGateway());
+    const emojis = ['😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '🙃', '😉'];
+    for (const emoji of emojis) store.pickEmoji(emoji);
+    expect(store.get().prefs.recentEmojis).toEqual(emojis.slice(-RECENT_LIMIT).reverse());
+    expect(usedFirst([1, 2, 3], 2)).toEqual([2, 1, 3]);
+    expect(usedFirst([1, 2, 3], 4)).toEqual([4, 1, 2, 3]);
+    expect(usedFirst([...Array(RECENT_LIMIT).keys()], 99)).toHaveLength(RECENT_LIMIT);
+  });
+
+  it('puts a Signpost pin’s emoji first in Recently used, taking up no tool', () => {
+    const store = new DrawingStore(new FakeGateway());
+    store.pickEmoji('😂');
+    store.toolDone();
+    store.rememberEmoji('🚀');
+    expect(store.get().tool).toBeNull();
+    expect(store.get().prefs).toMatchObject({ emoji: '😂', recentEmojis: ['🚀', '😂'] });
+  });
+
+  it('reads what was kept for the panel, leaving out what it doesn’t know', () => {
+    expect(
+      sanitizeToolbar({
+        iconTool: 'ray',
+        emoji: 'x',
+        icon: 7,
+        recentEmojis: ['🚀', 'x', '🚀', 3, '😂'],
+        recentIcons: [0xf118, 'f118', 0xf118, 1],
+        iconsTab: 'stickers',
+      }),
+    ).toMatchObject({
+      iconTool: 'emoji',
+      emoji: DEFAULT_EMOJI,
+      icon: DEFAULT_ICON,
+      recentEmojis: ['🚀', '😂'],
+      recentIcons: [0xf118],
+      iconsTab: 'emojis',
+    });
+    expect(
+      sanitizeToolbar({ iconTool: 'icon', emoji: '🚀', icon: 0xf062, iconsTab: 'icons' }),
+    ).toMatchObject({ iconTool: 'icon', emoji: '🚀', icon: 0xf062, iconsTab: 'icons' });
+    expect(sanitizeToolbar({ recentEmojis: 'nope', recentIcons: {} })).toMatchObject({
+      recentEmojis: [],
+      recentIcons: [],
+    });
+    const long = sanitizeToolbar({ recentIcons: [0xf053, 0xf054, 0xf060, 0xf061, 0xf062] });
+    expect(long.recentIcons).toEqual([0xf053, 0xf054, 0xf060, 0xf061, 0xf062]);
   });
 });
