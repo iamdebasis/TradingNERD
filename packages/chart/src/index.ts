@@ -14,6 +14,9 @@ export {
   DEFAULT_DRAWING_SETTINGS,
   type DrawingEvents,
   type DrawingSettings,
+  type MeasureState,
+  type PointerMode,
+  type ZoomArea,
 } from './drawings/DrawingEngine';
 export type { ImageUrl } from './drawings/imagePictures';
 export type { MagnetMode } from './drawings/magnet';

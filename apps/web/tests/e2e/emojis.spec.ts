@@ -398,12 +398,13 @@ test('puts the Icons group after the Annotation group, its tab opening the panel
     .getByRole('button', { includeHidden: true })
     .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')));
   // Its button, named for the tool it takes up (an emoji first), then its tab, between the
-  // Annotation group and the magnet (TradingView's Help Center, Drawing tools available).
+  // Annotation group and Measure (TradingView's Help Center, Drawing tools available; Measure's
+  // and Zoom In's places are measure.spec.ts's, D6a).
   const at = (name: string) => labels.indexOf(name);
   expect(at('Annotation tools')).toBeGreaterThan(-1);
   expect(at('Emoji')).toBe(at('Annotation tools') + 1);
   expect(at('Icons')).toBe(at('Emoji') + 1);
-  expect(at('Weak magnet')).toBe(at('Icons') + 1);
+  expect(at('Measure')).toBe(at('Icons') + 1);
   await expect(groupButton(page, 'Emoji')).toHaveAttribute('aria-pressed', 'false');
   const tab = iconsTab(page);
   await expect(tab).toHaveAttribute('aria-haspopup', 'dialog');

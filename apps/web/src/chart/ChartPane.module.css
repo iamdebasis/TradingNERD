@@ -4,6 +4,17 @@
   inset: 0;
 }
 
+/* The price pane's legend and the indicator panes': no box of its own, so they sit as they
+   would without it; hidden while a measurement shows (TradingView's Measure GIF, January 2025;
+   D6a). */
+.legends {
+  display: contents;
+}
+
+.legends[data-measuring="true"] {
+  visibility: hidden;
+}
+
 /* A Pine Logs entry's bar, brought into view: its date and time over it for a moment, as
    TradingView's pane shows them (Pine docs, Debugging, Figure 351). Its place near the top of
    the chart and its look are provisional (docs/SPEC.md §11). */

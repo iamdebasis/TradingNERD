@@ -61,6 +61,14 @@ export const PITCHFORK_TOOLS = [
 export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_TOOLS] as const;
 
 /**
+ * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
+ * after the Fibonacci and pattern tools ("With measurers, you can gauge time and date": its Help
+ * Center, Drawing tools available on TradingView; D6a). Its Forecasting and Volume-based sections
+ * aren't ours, as the user asked on 25 November (docs/SPEC.md §1).
+ */
+export const MEASURER_TOOLS = ['price-range', 'date-range', 'date-price-range'] as const;
+
+/**
  * The Brushes section of TradingView's Geometric shapes group, its first (its menu, Help Center
  * images of 2025 and 2026; D4b): strokes drawn freehand, pressed, dragged and let go.
  */
@@ -160,12 +168,10 @@ export const CONTENT_TOOLS = ['image'] as const;
  */
 export const ICON_TOOLS = ['emoji', 'icon'] as const;
 
-/**
- * Every tool a drawing can be made with, in the toolbar's order (a later milestone adds
- * measuring).
- */
+/** Every tool a drawing can be made with, in the toolbar's order. */
 export const DRAWING_TOOLS = [
   ...TREND_LINE_TOOLS,
+  ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
   ...CONTENT_TOOLS,
@@ -184,6 +190,7 @@ export type ArrowTool = (typeof ARROW_TOOLS)[number];
 export type LineTool = (typeof LINE_TOOLS)[number];
 export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
+export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -194,6 +201,11 @@ export function isPitchforkTool(value: unknown): value is PitchforkTool {
 }
 
 /** In the Geometric shapes group's Shapes section. */
+/** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
+export function isMeasurerTool(value: unknown): value is MeasurerTool {
+  return (MEASURER_TOOLS as readonly unknown[]).includes(value);
+}
+
 export function isShapeTool(value: unknown): value is ShapeTool {
   return typeof value === 'string' && (SHAPE_TOOLS as readonly string[]).includes(value);
 }
@@ -298,6 +310,9 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'schiff-pitchfork': 'Schiff pitchfork',
   'modified-schiff-pitchfork': 'Modified Schiff pitchfork',
   'inside-pitchfork': 'Inside pitchfork',
+  'price-range': 'Price range',
+  'date-range': 'Date range',
+  'date-price-range': 'Date and price range',
   // TradingView's 2026 menu writes them in sentence case, as the Lines (its Help Center image).
   brush: 'Brush',
   highlighter: 'Highlighter',
@@ -392,6 +407,9 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'schiff-pitchfork': 3,
   'modified-schiff-pitchfork': 3,
   'inside-pitchfork': 3,
+  'price-range': 2,
+  'date-range': 2,
+  'date-price-range': 2,
   brush: 2,
   highlighter: 2,
   'arrow-marker': 2,
@@ -599,6 +617,17 @@ export interface ToolOptions {
    * the Charting Library's SignpostLineToolOverrides have no text color; D5c).
    */
   textColor: boolean;
+  /**
+   * What a measurer measures (D6a): prices ('price', the Price range), time ('time', the Date
+   * range) or both ('both', the Date and price range); null for every other tool. Its Style tab
+   * then has, after Background, the Extend checkboxes (a Price range's left and right, a Date
+   * range's top and bottom; none on the Date and price range), and under INFO the Stats
+   * drop-down with that tool's own stats, Label and Label background; a Date and price range has
+   * a Border too ("The available options may vary slightly depending on which of the three tools
+   * you are using": TradingView's Help Center, Date and price range drawing tools, read
+   * 2026-12-23; the Charting Library docs, DateandpricerangeLineToolOverrides: drawBorder).
+   */
+  measures: 'price' | 'time' | 'both' | null;
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -632,6 +661,7 @@ const NO_OPTIONS: ToolOptions = {
   styleTab: true,
   toolbarLine: false,
   textColor: true,
+  measures: null,
 };
 /**
  * A line's text, along the line, typed on the chart, its Text color on the floating toolbar
@@ -682,6 +712,24 @@ const SHAPE_OPTIONS: ToolOptions = {
 };
 /** A curve's: Line with its ends, Extend, Background (Help Center, Curve and double curve). */
 const CURVE_OPTIONS: ToolOptions = { ...NO_OPTIONS, ends: true, extendMenu: true, fill: 'color' };
+/**
+ * The measurers (D6a): a Line of a color and a thickness, no style ("Line: Sets the color,
+ * thickness, and opacity level": TradingView's Help Center, Date and price range drawing tools);
+ * a Background; a Text tab of a color, a size, Bold and Italic and a text box, no alignment, the
+ * text in the box's middle (the third-party capture's, provisional §11); the floating toolbar's
+ * Templates, Line color, Background, Text color, thickness, Settings, Lock, Remove and More, no
+ * Line style (its Help Center's images of August 2026).
+ */
+const MEASURER_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  fill: 'color',
+  text: true,
+  textPlace: 'centre',
+  toolbarFill: true,
+  toolbarText: 'always',
+  toolbarLine: true,
+  styledLine: false,
+};
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -713,6 +761,9 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'schiff-pitchfork': PITCHFORK_OPTIONS,
   'modified-schiff-pitchfork': PITCHFORK_OPTIONS,
   'inside-pitchfork': PITCHFORK_OPTIONS,
+  'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
+  'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
+  'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
   // Its dialog's Style tab: Extend (one drop-down), Border, Middle line, Background; then Text,
   // Coordinates and Visibility (TradingView's images of it, September 2025).
   // Its text typed on the chart, as a circle's and an ellipse's (D5a).
@@ -978,6 +1029,12 @@ export interface DrawingStats {
   dateTimeRange: boolean;
   distance: boolean;
   angle: boolean;
+  /**
+   * A measurer's Volume: "the total accumulated trading volume that occurred strictly within the
+   * selected time range" (TradingView's Help Center, Date and price range drawing tools; D6a,
+   * protocol 30). Every other tool's is off and unused.
+   */
+  volume: boolean;
 }
 
 export interface DrawingText {
@@ -1024,6 +1081,12 @@ export interface DrawingLabel {
   /** "#RRGGBB" or "#RRGGBBAA". */
   background: string;
   border: string;
+  /**
+   * Its background shown: a measurer's "Label background" checkbox (D6a; protocol 30), on at
+   * first (the Charting Library docs, DaterangeLineToolOverrides: fillLabelBackground true). A
+   * Price note's always is, and this is unused.
+   */
+  filled: boolean;
 }
 
 /**
@@ -1115,6 +1178,15 @@ export interface DrawingStyle {
   lineVisible: boolean;
   extendLeft: boolean;
   extendRight: boolean;
+  /**
+   * A Date range's Extend top and bottom (D6a; protocol 30): its box and lines through the pane
+   * upwards and downwards ("extend the drawing vertically (for Date range)": TradingView's Help
+   * Center, Date and price range drawing tools; the Charting Library docs,
+   * DaterangeLineToolOverrides: extendTop, extendBottom, false). A Price range's are its
+   * `extendLeft` and `extendRight`. Every other tool's are off and unused.
+   */
+  extendTop: boolean;
+  extendBottom: boolean;
   /** Extend lines: a pitchfork's back from their start, a regression trend's to the right. */
   extendLines: boolean;
   /**
@@ -1144,7 +1216,14 @@ export interface DrawingStyle {
    * 2023). Protocol 20; every other tool's is off and unused.
    */
   middleLine: DrawingLine;
-  /** A Price note's label (D5b; protocol 25). */
+  /**
+   * A Date and price range's Border round its box (D6a; protocol 30): off, 1 px TradingView's
+   * blue at first (the Charting Library docs, DateandpricerangeLineToolOverrides: drawBorder
+   * false, borderWidth 1, borderColor #2962FF), with a line style ("color, thickness, and line
+   * style": its Help Center). Every other tool's is off and unused.
+   */
+  border: DrawingLine;
+  /** A Price note's label (D5b; protocol 25); a measurer's (D6a; protocol 30). */
   label: DrawingLabel;
   /** A Signpost's Emoji pin (D5d1; protocol 28). */
   pin: DrawingPin;
@@ -1182,6 +1261,7 @@ const NO_STATS: DrawingStats = {
   dateTimeRange: false,
   distance: false,
   angle: false,
+  volume: false,
 };
 
 /**
@@ -1244,6 +1324,8 @@ const BASE_STYLE: DrawingStyle = {
   lineVisible: true,
   extendLeft: false,
   extendRight: false,
+  extendTop: false,
+  extendBottom: false,
   extendLines: false,
   extendPanes: true,
   leftEnd: 'normal',
@@ -1276,6 +1358,7 @@ const BASE_STYLE: DrawingStyle = {
   fill: { on: false, color: '#2962FF33' },
   regression: DEFAULT_REGRESSION,
   middleLine: { visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed' },
+  border: { visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid' },
   // A Price note's label: white 12 px on blue, its border blue (TradingView's image of one, 2026:
   // its dialog's swatches and "12"; the third-party capture's priceLabel defaults agree).
   label: {
@@ -1285,6 +1368,7 @@ const BASE_STYLE: DrawingStyle = {
     italic: false,
     background: DRAWING_BLUE,
     border: DRAWING_BLUE,
+    filled: true,
   },
   pin: { on: false, emoji: PIN_EMOJI, plate: DRAWING_BLUE },
   transparency: 0,
@@ -1308,6 +1392,7 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
       down: { ...style.regression.down },
     },
     middleLine: { ...style.middleLine },
+    border: { ...style.border },
     label: { ...style.label },
     pin: { ...style.pin },
   };
@@ -1351,6 +1436,7 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
         dateTimeRange: true,
         distance: true,
         angle: true,
+        volume: false,
       };
       style.alwaysShowStats = true;
       style.statsPosition = 'center';
@@ -1418,6 +1504,34 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.fill = { on: true, color: '#00000033' };
       style.levels = PITCHFORK_LEVELS.map((level) => ({ ...level }));
       break;
+    // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
+    // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
+    // that blue at 15%, the label 12 px; its text blue 12 px (the Charting Library docs'
+    // customText). The label white with black text in TradingView's light theme; in the dark
+    // theme ours copies, #2E2E2E with white text (the third-party capture's; provisional §11).
+    // Each shows its own stats, every one at first (the docs: showPriceRange,
+    // showPercentPriceRange, showPipsPriceRange, showBarsRange, showDateTimeRange, showVolume).
+    case 'price-range':
+    case 'date-range':
+    case 'date-price-range': {
+      const price = tool !== 'date-range';
+      const time = tool !== 'price-range';
+      style.fill = { on: true, color: `${DRAWING_BLUE}26` };
+      style.text.size = 12;
+      style.text.alignV = 'middle';
+      style.label = { ...style.label, color: '#FFFFFF', background: '#2E2E2E', filled: true };
+      style.stats = {
+        ...NO_STATS,
+        priceRange: price,
+        percentChange: price,
+        pips: price,
+        barsRange: time,
+        dateTimeRange: time,
+        volume: time,
+      };
+      style.alwaysShowStats = true;
+      break;
+    }
     // The shapes (D4a): TradingView's own defaults (Charting Library docs, each tool's overrides,
     // read 2026-11-29), 2 px; measured on its Help Center images too (an arc's fill #E91E63 at
     // 20%, its arrow marks' greens and reds). A rectangle's text in its middle, centred
@@ -1622,7 +1736,10 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   // color is its border's alone, a brush's its line's (the Highlighter's with the opacity the
   // color editor keeps). A Table's too: the pencil its lines', the bucket its background's (its
   // images of September 2025; D5c).
-  if (isGeometricTool(drawing.tool) || drawing.tool === 'table') return { ...drawing, style };
+  // A measurer's too (its toolbar's pencil and bucket: TradingView's images of August 2026; D6a).
+  if (isGeometricTool(drawing.tool) || isMeasurerTool(drawing.tool) || drawing.tool === 'table') {
+    return { ...drawing, style };
+  }
   if (options.levels) for (const level of style.levels) level.color = color;
   if (options.regression) {
     style.regression.up.color = color;
@@ -1982,7 +2099,11 @@ export interface DrawingGroup {
 /** Groups nest without a limit on TradingView (its Help Center); this only guards the file. */
 export const MAX_GROUP_DEPTH = 32;
 
-/** A new drawing with its tool's defaults. */
+/**
+ * A new drawing with its tool's defaults. A Date range starts under the candles, its label too,
+ * as TradingView's image of August 2026 shows it (two candles' wicks cross its label); the other
+ * measurers tint the candles, over them (D6a; §11, item 400). Visual order moves any of them.
+ */
 export function newDrawing(
   id: string,
   tool: DrawingTool,
@@ -2000,7 +2121,7 @@ export function newDrawing(
     visibility: defaultVisibility(),
     locked: false,
     hidden: false,
-    below: false,
+    below: tool === 'date-range',
     name: '',
     groups: [],
     modified: null,
@@ -2157,6 +2278,9 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     lineVisible: bool(value.lineVisible, base.lineVisible),
     extendLeft: bool(value.extendLeft, base.extendLeft),
     extendRight: bool(value.extendRight, base.extendRight),
+    // Protocol 30: an older file's are off, as they were.
+    extendTop: bool(value.extendTop, base.extendTop),
+    extendBottom: bool(value.extendBottom, base.extendBottom),
     extendLines: bool(value.extendLines, base.extendLines),
     extendPanes: bool(value.extendPanes, base.extendPanes),
     leftEnd: oneOf(LINE_ENDS, value.leftEnd, base.leftEnd),
@@ -2173,6 +2297,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
       dateTimeRange: bool(stats.dateTimeRange, base.stats.dateTimeRange),
       distance: bool(stats.distance, base.stats.distance),
       angle: bool(stats.angle, base.stats.angle),
+      volume: bool(stats.volume, base.stats.volume),
     },
     alwaysShowStats: bool(value.alwaysShowStats, base.alwaysShowStats),
     statsPosition: oneOf(H_ALIGNS, value.statsPosition, base.statsPosition),
@@ -2197,6 +2322,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     fill: parseSwitch(fill, base.fill),
     regression: parseRegression(value.regression, base.regression),
     middleLine: parseLine(value.middleLine, base.middleLine),
+    border: parseLine(value.border, base.border),
     label: parseLabel(value.label, base.label),
     pin: parsePin(value.pin, base.pin),
     // Protocol 29: an older file's is 0, the picture as it is.
@@ -2224,6 +2350,7 @@ function parseLabel(value: unknown, base: DrawingLabel): DrawingLabel {
     italic: bool(value.italic, base.italic),
     background: color(value.background, base.background),
     border: color(value.border, base.border),
+    filled: bool(value.filled, base.filled),
   };
 }
 

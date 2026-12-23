@@ -1722,3 +1722,48 @@ describe('the Icons panel’s picks (D5d1)', () => {
     expect(long.recentIcons).toEqual([0xf053, 0xf054, 0xf060, 0xf061, 0xf062]);
   });
 });
+
+describe('Measure and Zoom In on the left toolbar (D6a)', () => {
+  it('puts the tool held down for the ruler or the magnifier, and either down for a tool', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.setTool('trend-line');
+    store.setMode('measure');
+    expect(store.get()).toMatchObject({ tool: null, mode: 'measure' });
+    store.setMode('zoom');
+    expect(store.get().mode).toBe('zoom');
+    store.setTool('rectangle');
+    expect(store.get()).toMatchObject({ tool: 'rectangle', mode: null });
+    store.setMode('measure');
+    store.setPrefs({ cursor: 'dot' });
+    expect(store.get()).toMatchObject({ tool: null, mode: null });
+    // Other choices leave the ruler on.
+    store.setMode('measure');
+    store.setPrefs({ magnetOn: true });
+    expect(store.get().mode).toBe('measure');
+    store.setTool('image');
+    expect(store.get()).toMatchObject({ mode: null, imageDialog: true });
+  });
+
+  it('asks the chart to let a measurement go only while there is one', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.endMeasure();
+    expect(store.get().endMeasureAsked).toBe(0);
+    store.setMeasure('measuring');
+    store.endMeasure();
+    expect(store.get()).toMatchObject({ measure: 'measuring', endMeasureAsked: 1 });
+    store.setMeasure(null);
+    expect(store.get().measure).toBeNull();
+  });
+
+  it('asks the chart to zoom out only while there is a view to go back to', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.zoomOut();
+    expect(store.get().zoomOutAsked).toBe(0);
+    store.setZoomSteps(2);
+    store.zoomOut();
+    expect(store.get()).toMatchObject({ zoomSteps: 2, zoomOutAsked: 1 });
+  });
+});

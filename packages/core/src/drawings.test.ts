@@ -39,6 +39,7 @@ import {
   isIconTool,
   isImageFile,
   isLineTool,
+  isMeasurerTool,
   isNoteTool,
   isShapeTool,
   layoutDrawingOf,
@@ -49,6 +50,7 @@ import {
   MAX_IMAGE_PIXELS,
   MAX_IMAGE_SIDE,
   MAX_WRAP_WIDTH,
+  MEASURER_TOOLS,
   MIN_IMAGE_SIDE,
   MIN_WRAP_WIDTH,
   NOTE_TOOLS,
@@ -125,7 +127,10 @@ describe('a tool starts with TradingView’s style (provisional, §11)', () => {
 
   it('shows every stat on an info line, always; none on a trendline', () => {
     const info = defaultDrawingStyle('info-line');
-    expect(Object.values(info.stats).every(Boolean)).toBe(true);
+    // Every stat of its Stats drop-down: the Volume is a measurer's alone (D6a).
+    const { volume, ...lines } = info.stats;
+    expect(Object.values(lines).every(Boolean)).toBe(true);
+    expect(volume).toBe(false);
     expect(info.alwaysShowStats).toBe(true);
     expect(Object.values(defaultDrawingStyle('trend-line').stats).some(Boolean)).toBe(false);
   });
@@ -670,6 +675,7 @@ describe('the geometric shapes (D4a)', () => {
     ]);
     expect(DRAWING_TOOLS).toEqual([
       ...TREND_LINE_TOOLS,
+      ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
       ...CONTENT_TOOLS,
@@ -1153,11 +1159,13 @@ describe('the Text (D5a)', () => {
     // D5b's notes with text: always (a Note's and a Pin's toolbars in TradingView's images of 2025
     // and 2026; the others' provisional §11), a size on a Pin's ("14", its image of 2026).
     // D5c's Table's too (its images of September 2025), not a Signpost's, whose text has no color.
+    // D6a's measurers' too (TradingView's images of August 2026).
     const noted = ['note', 'price-note', 'pin', 'table', 'callout', 'comment', 'price-label'];
-    expect(rule('always')).toEqual([...LINES_TYPED_ON, 'text', ...noted]);
+    const lines = LINES_TYPED_ON.filter((tool) => tool !== 'arrow');
+    expect(rule('always')).toEqual([...lines, ...MEASURER_TOOLS, 'arrow', 'text', ...noted]);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
     expect(rule('none')).toHaveLength(
-      DRAWING_TOOLS.length - LINES_TYPED_ON.length - 1 - noted.length - 2,
+      DRAWING_TOOLS.length - LINES_TYPED_ON.length - MEASURER_TOOLS.length - 1 - noted.length - 2,
     );
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual([
       'text',
@@ -1176,8 +1184,10 @@ describe('the Text (D5a)', () => {
     // Charting Library's properties have no style for the five.
     // Nor any of D5b's notes: a line, marker, border or flag of one look; nor D5c's Table, whose
     // lines are a color alone, nor its Signpost; nor D5d2's image and D5d1's emoji and icon,
-    // which have no line.
+    // which have no line; nor D6a's measurers (a color and a thickness: TradingView's Help
+    // Center, Date and price range drawing tools, and its images of August 2026).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
+      ...MEASURER_TOOLS,
       'brush',
       'circle',
       'ellipse',
@@ -1338,6 +1348,7 @@ describe('the notes (D5b)', () => {
       italic: false,
       background: DRAWING_BLUE,
       border: DRAWING_BLUE,
+      filled: true,
     });
     // Blue, 14 px, centred over the line (the trend line's; the third-party capture's).
     const { text } = style;
@@ -1425,9 +1436,10 @@ describe('the notes (D5b)', () => {
       'pin',
       'flag-mark',
     ]);
-    // And D5c's Table's lines (its pencil, TradingView's images of September 2025), and D5d1's
-    // icon's color (provisional §11).
+    // And D5c's Table's lines (its pencil, TradingView's images of September 2025), D5d1's
+    // icon's color (provisional §11) and D6a's measurers' lines (its images of August 2026).
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
+      ...MEASURER_TOOLS,
       'note',
       'price-note',
       'pin',
@@ -1448,6 +1460,7 @@ describe('the notes (D5b)', () => {
       italic: true,
       background: '#FFEB3B',
       border: '#F23645',
+      filled: true,
     };
     expect(parseDrawing(JSON.parse(JSON.stringify(note)))).toEqual(note);
     for (const tool of NOTE_TOOLS) {
@@ -2037,9 +2050,145 @@ describe('the Image (D5d2)', () => {
       'image/webp',
     ]);
   });
+});
 
-  it('is protocol 29', () => {
-    expect(PROTOCOL_VERSION).toBe(29);
+describe('the measurers: the Price range, the Date range and the Date and price range (D6a)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+  const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
+
+  it('come after the pitchforks, in the toolbar’s order, with TradingView’s names', () => {
+    expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
+    const from = DRAWING_TOOLS.indexOf('inside-pitchfork');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
+    expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Price range',
+      'Date range',
+      'Date and price range',
+    ]);
+    expect(MEASURER_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 2]);
+    expect(DRAWING_TOOLS.filter(isMeasurerTool)).toEqual([...MEASURER_TOOLS]);
+    expect(['trend-line', 'rectangle', 'measure', 7].some(isMeasurerTool)).toBe(false);
+  });
+
+  it('measure prices, time or both, with a background and centred text but no line style', () => {
+    expect(MEASURER_TOOLS.map((tool) => TOOL_OPTIONS[tool].measures)).toEqual([
+      'price',
+      'time',
+      'both',
+    ]);
+    for (const tool of MEASURER_TOOLS) {
+      const options = TOOL_OPTIONS[tool];
+      expect(options.fill).toBe('color');
+      expect(options.textPlace).toBe('centre');
+      expect(options.toolbarFill && options.toolbarLine).toBe(true);
+      expect(options.toolbarText).toBe('always');
+      expect(options.styledLine).toBe(false);
+      expect(options.stats || options.extend || options.typing).toBe(false);
+    }
+    expect(TOOL_OPTIONS['trend-line'].measures).toBeNull();
+  });
+
+  it('start as TradingView’s: 2 px blue lines, the box blue at 15%, each tool’s own stats', () => {
+    const price = defaultDrawingStyle('price-range');
+    expect([price.color, price.width, price.lineStyle]).toEqual([DRAWING_BLUE, 2, 'solid']);
+    expect(price.fill).toEqual({ on: true, color: '#2962FF26' });
+    expect(price.label).toMatchObject({ color: '#FFFFFF', size: 12, background: '#2E2E2E' });
+    expect(price.label.filled).toBe(true);
+    expect(price.text).toMatchObject({ color: DRAWING_BLUE, size: 12, bold: false, italic: false });
+    expect(price.alwaysShowStats).toBe(true);
+    expect(price.border).toEqual({
+      visible: false,
+      color: DRAWING_BLUE,
+      width: 1,
+      lineStyle: 'solid',
+    });
+    const shown = (tool: (typeof MEASURER_TOOLS)[number]) =>
+      Object.entries(defaultDrawingStyle(tool).stats)
+        .filter(([, on]) => on)
+        .map(([name]) => name);
+    expect(shown('price-range')).toEqual(['priceRange', 'percentChange', 'pips']);
+    expect(shown('date-range')).toEqual(['barsRange', 'dateTimeRange', 'volume']);
+    expect(shown('date-price-range')).toEqual([
+      'priceRange',
+      'percentChange',
+      'pips',
+      'barsRange',
+      'dateTimeRange',
+      'volume',
+    ]);
+    const extend = defaultDrawingStyle('date-range');
+    expect([extend.extendLeft, extend.extendRight, extend.extendTop, extend.extendBottom]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('leave every other tool’s volume, extends, border and label switch as they were', () => {
+    const line = defaultDrawingStyle('info-line');
+    expect(line.stats.volume).toBe(false);
+    expect(line.stats.distance).toBe(true);
+    expect([line.extendTop, line.extendBottom, line.border.visible]).toEqual([false, false, false]);
+    expect(defaultDrawingStyle('price-note').label.filled).toBe(true);
+  });
+
+  it('start a Date range under the candles and the others over them, as TradingView’s images', () => {
+    expect(MEASURER_TOOLS.map((tool) => newDrawing('m', tool, two).below)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(newDrawing('t', 'trend-line', two).below).toBe(false);
+  });
+
+  it('read back as written: extends, border, the label switch and the volume', () => {
+    const range = newDrawing('m1', 'date-range', two);
+    range.style.extendTop = true;
+    range.style.extendBottom = true;
+    range.style.stats.volume = false;
+    range.style.label.filled = false;
+    range.style.label.color = '#FFEB3B80';
+    range.style.text.value = 'Halving';
+    const both = newDrawing('m2', 'date-price-range', two);
+    both.style.border = { visible: true, color: '#F23645', width: 3, lineStyle: 'dashed' };
+    for (const drawing of [range, both]) {
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+    }
+  });
+
+  it('read an older file’s style (before protocol 30) with the new fields’ defaults', () => {
+    const style = JSON.parse(JSON.stringify(defaultDrawingStyle('info-line')));
+    delete style.extendTop;
+    delete style.extendBottom;
+    delete style.border;
+    delete style.label.filled;
+    delete style.stats.volume;
+    const read = parseDrawingStyle(style, 'info-line');
+    expect([read.extendTop, read.extendBottom, read.stats.volume]).toEqual([false, false, false]);
+    expect(read.border.visible).toBe(false);
+    expect(read.label.filled).toBe(true);
+    expect(read).toEqual(defaultDrawingStyle('info-line'));
+  });
+
+  it('keep each part a style of its own when copied', () => {
+    const style = defaultDrawingStyle('date-price-range');
+    const copy = copyStyle(style);
+    copy.border.width = 4;
+    copy.stats.volume = false;
+    expect(style.border.width).toBe(1);
+    expect(style.stats.volume).toBe(true);
+  });
+
+  it('take a new line color on their lines alone, their background its own (its toolbar’s bucket)', () => {
+    const range = newDrawing('m3', 'price-range', two);
+    const red = recolorDrawing(range, '#F23645');
+    expect(red.style.color).toBe('#F23645');
+    expect(red.style.fill).toEqual({ on: true, color: '#2962FF26' });
+  });
+
+  it('is protocol 30', () => {
+    expect(PROTOCOL_VERSION).toBe(30);
   });
 });
 

@@ -16,6 +16,7 @@ import {
   isIcon,
   isIconTool,
   isLineTool,
+  isMeasurerTool,
   isNoteTool,
   isPitchforkTool,
   MAX_DRAWING_POINTS,
@@ -72,6 +73,7 @@ import type {
   TextFrame,
 } from './parts';
 import { pitchfork } from './pitchforks';
+import { cutAround, type Measures, rangeParts, volumeBetween } from './ranges';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
 import {
   curveBends,
@@ -123,20 +125,58 @@ import {
 import { TimeMap } from './timeMap';
 
 /**
- * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D5c): which are drawn on
+ * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D6a): which are drawn on
  * each pane and where, the pointer's work on them (placing a tool's points, a Path's and a
  * Polyline's click by click, a Brush's and a Highlighter's stroke as the pointer goes, selecting
  * one or several, dragging a point or every drawing selected, Shift's 45° and its straight moves,
  * Ctrl/⌘ + click to add to the selection, Ctrl/⌘ + drag to clone or to draw a box that selects,
- * the eraser, typing on the chart, a Table's cell picked and its rows and columns resized), the
- * arrow keys' moves, a right-click's drawing, and the toolbar's modes (magnet,
- * keep drawing, lock and hide all). The app keeps the drawings (per symbol, saved, with undo);
- * the engine tells it of each edit and is given the new list back. A new drawing, and the one
- * being placed, take the style the app gives its tool: the last one given a drawing of it (D3b).
+ * the eraser, typing on the chart, a Table's cell picked and its rows and columns resized, and
+ * Measure's span and Zoom in's area, neither of them a drawing), the arrow keys' moves, a
+ * right-click's drawing, and the toolbar's modes (magnet, keep drawing, lock and hide all).
+ * The app keeps the drawings (per symbol, saved, with undo); the engine tells it of each edit and
+ * is given the new list back. A new drawing, and the one being placed, take the style the app
+ * gives its tool: the last one given a drawing of it (D3b).
  */
 
 /** TradingView's cursors (the left toolbar's first button). */
 export type CursorMode = 'cross' | 'dot' | 'arrow' | 'eraser';
+
+/** The left toolbar's Measure (its ruler) or Zoom in (its magnifier), on (D6a). */
+export type PointerMode = 'measure' | 'zoom';
+
+/**
+ * A measurement on the chart (D6a): being made (its end following the pointer, or a press down),
+ * or left there once its second click came.
+ */
+export type MeasureState = 'measuring' | 'shown';
+
+/**
+ * The area chosen with Zoom in (D6a), for the chart to zoom into: its pane, its bars across, as
+ * logical indexes (fractional: it's where the pointer was, between bars too), and its prices.
+ */
+export interface ZoomArea {
+  pane: number;
+  from: number;
+  to: number;
+  /** Its prices, or null when it's too flat to zoom into them: the chart keeps its own. */
+  low: number | null;
+  high: number | null;
+}
+
+/** A measurement on a pane, for painting (D6a). */
+export interface Measured {
+  from: DrawingPoint;
+  to: DrawingPoint;
+  /** Where its points show on the pane. */
+  a: Pt;
+  b: Pt;
+  /** Bars from its first point to its second (logical indexes apart). */
+  bars: number;
+  /** The volume traded from its first point's time to its second's, or null with none (§6.16). */
+  volume: number | null;
+  /** Left on the chart: its second click came. */
+  done: boolean;
+}
 
 export interface DrawingSettings {
   /** The tool being drawn with, or none (the cursor). */
@@ -155,6 +195,11 @@ export interface DrawingSettings {
   emoji: string;
   /** The icon the Icon tool places, by its code: the one last picked there (D5d1). */
   icon: number;
+  /**
+   * Measure's ruler or Zoom in's magnifier is on (D6a): a press on the chart starts measuring, or
+   * the area to zoom into, wherever it is. Never with a tool: choosing one puts it down.
+   */
+  mode: PointerMode | null;
 }
 
 export const DEFAULT_DRAWING_SETTINGS: Readonly<DrawingSettings> = Object.freeze({
@@ -167,6 +212,7 @@ export const DEFAULT_DRAWING_SETTINGS: Readonly<DrawingSettings> = Object.freeze
   hideAll: false,
   emoji: DEFAULT_EMOJI,
   icon: DEFAULT_ICON,
+  mode: null,
 });
 
 /** What the engine needs of the chart; ChartController gives it, the tests a fake. */
@@ -207,6 +253,11 @@ export interface DrawingHost {
    * fake host may leave it out (the price as JavaScript writes it, then).
    */
   formatPrice?(pane: number, price: number): string;
+  /**
+   * Whether the chart's symbol trades volume (a measurer's Vol row, D6a); a fake host may leave
+   * it out (it does, then).
+   */
+  hasVolume?(): boolean;
 }
 
 export interface DrawingEvents {
@@ -233,6 +284,19 @@ export interface DrawingEvents {
    * `textField` says, and calls `stopTyping` when it closes.
    */
   onType?(id: string, added: Drawing | null): void;
+  /**
+   * A measurement shows on the chart, being made or left there, or none does any more (D6a): the
+   * ruler is lit while one is made, and the chart's legend hides while one shows (TradingView's
+   * GIF, How to use Measure Tool quickly?, January 2025).
+   */
+  onMeasure?(state: MeasureState | null): void;
+  /** An area was chosen with Zoom in: the chart zooms into it (D6a). */
+  onZoom?(area: ZoomArea): void;
+  /**
+   * Measure's or Zoom in's button goes off (D6a): its measurement was left on the chart, its area
+   * zoomed into, or Escape let it go.
+   */
+  onModeDone?(): void;
 }
 
 /** A pointer event on a pane, in that pane's CSS px. */
@@ -312,6 +376,11 @@ export interface PlacedShape {
   glyph: GlyphParts | null;
   /** An Image's box and its corners' handles (D5d2); null for any other drawing. */
   image: ImageParts | null;
+  /**
+   * A measurer's (D6a): what it measures, and the box its two points make, which its label sits
+   * off (a box carried to the pane's edges by its Extend aside); null for any other drawing.
+   */
+  range: { measures: Measures; box: Rect } | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -419,6 +488,33 @@ interface Box {
   to: Pt;
 }
 
+/**
+ * A measurement, or the area Zoom in zooms into (D6a): from the point pressed to the one its
+ * second click or the end of its drag sets, on one pane. Neither is a drawing: nothing of either
+ * is kept or saved. Shift + click starts measuring off the drawings ("Just click on the start
+ * point and then on the end point while holding the Shift key": TradingView's Help Center, How to
+ * use Measure Tool quickly?), and so does a click with the ruler on; a drag measures as far as it
+ * goes ("Hold Shift and click on the chart from where you want to measure. Drag your measurement
+ * point": a TradingView idea of January 2020); the press after it takes a measurement left on the
+ * chart away ("To remove a measurement, simply click on the chart": TradingView's Masterclass, 13
+ * October 2023). Zoom in's area is chosen the same way ("click on the point where you want to
+ * start measuring or from where you want to zoom, and end with another click": the same).
+ */
+interface Span {
+  kind: PointerMode;
+  pane: number;
+  from: DrawingPoint;
+  to: DrawingPoint;
+  /**
+   * 'pressed': its first press is down, and a drag sets its end where it's let go; 'following':
+   * let go unmoved, its end follows the pointer; 'closing': its second press is down, its end set
+   * where it's let go; 'done': a measurement left on the chart.
+   */
+  state: 'pressed' | 'following' | 'closing' | 'done';
+  downAt: Pt;
+  dragged: boolean;
+}
+
 export class DrawingEngine {
   private readonly host: DrawingHost;
   private readonly events: DrawingEvents;
@@ -431,6 +527,10 @@ export class DrawingEngine {
   private placing: Placing | null = null;
   private drag: Drag | null = null;
   private box: Box | null = null;
+  /** A measurement, or Zoom in's area (D6a). */
+  private span: Span | null = null;
+  /** The measurement's state as the app was last told it (D6a). */
+  private measureTold: MeasureState | null = null;
   private map: TimeMap | null = null;
   private panningOff = false;
   private cursor: string | null | undefined = undefined;
@@ -526,6 +626,17 @@ export class DrawingEngine {
     // never armed.
     if (this.settings.tool === 'image') this.settings = { ...this.settings, tool: null };
     if (this.placing && this.settings.tool !== this.placing.tool) this.stopPlacing();
+    // A tool taken up, or the ruler or magnifier turned on or off, lets go of a measurement or an
+    // area being made; one left on the chart stays until the next press (D6a).
+    const span = this.span;
+    if (
+      span &&
+      span.state !== 'done' &&
+      (this.settings.tool !== null || this.settings.mode !== before.mode)
+    ) {
+      this.span = null;
+      this.resume();
+    }
     if (this.settings.hideAll && !before.hideAll) {
       this.box = null;
       this.setSelection([]);
@@ -542,6 +653,17 @@ export class DrawingEngine {
    * The bars or their interval changed: anchor times map to new places, and a regression waiting
    * on older history may have it (or know there's none).
    */
+  /**
+   * A measurement goes, its prices and times another symbol's or interval's (D6a: the chart's
+   * new bars); the ruler and the magnifier stay as they were.
+   */
+  dropMeasurement(): void {
+    if (!this.span) return;
+    this.span = null;
+    this.resume();
+    this.update();
+  }
+
   barsChanged(): void {
     this.map = null;
     this.drawnCache.clear();
@@ -565,9 +687,14 @@ export class DrawingEngine {
     return new Set(this.drawings.filter((drawing) => !drawing.hidden).map((drawing) => drawing.id));
   }
 
-  /** The pane a drawing being placed or dragged, or a box, is on: the pointer's moves are read there. */
+  /**
+   * The pane a drawing being placed or dragged, a box, or a measurement or Zoom in's area being
+   * made is on: the pointer's moves are read there.
+   */
   activePane(): number | null {
-    return this.placing?.pane ?? this.drag?.pane ?? this.box?.pane ?? null;
+    return (
+      this.placing?.pane ?? this.drag?.pane ?? this.box?.pane ?? this.makingSpan()?.pane ?? null
+    );
   }
 
   /**
@@ -577,6 +704,19 @@ export class DrawingEngine {
    * Path; the Polyline's "remain open"). True when it did something.
    */
   cancel(): boolean {
+    // A measurement, being made or left on the chart, or Zoom in's area goes, and the ruler or
+    // magnifier goes off; with neither made, the button still goes off (D6a).
+    if (this.span) {
+      this.span = null;
+      if (this.settings.mode) this.events.onModeDone?.();
+      this.resume();
+      this.update();
+      return true;
+    }
+    if (this.settings.mode) {
+      this.events.onModeDone?.();
+      return true;
+    }
     if (this.box) {
       this.box = null;
       this.resume();
@@ -666,6 +806,8 @@ export class DrawingEngine {
    * browser's either.
    */
   rightClick(): boolean {
+    // A measurement or Zoom in's area being made goes, as Escape lets it go (ours, §11; D6a).
+    if (this.makingSpan()) return this.cancel();
     const placing = this.placing;
     if (placing && isClickTool(placing.tool)) {
       this.finishPlacing();
@@ -692,7 +834,9 @@ export class DrawingEngine {
       this.box = null;
       this.resume();
     }
-    if (this.placing || this.drag || this.box || this.settings.tool) return null;
+    if (this.placing || this.drag || this.box || this.settings.tool || this.makingSpan()) {
+      return null;
+    }
     if (this.host.paneKey(input.pane) === undefined) return null;
     const hit = this.hitTest(input.pane, input.x, input.y);
     if (!hit) return null;
@@ -714,6 +858,34 @@ export class DrawingEngine {
   selectionBox(pane: number): Rect | null {
     const box = this.box;
     return box && box.pane === pane ? rectOf(box.from, box.to) : null;
+  }
+
+  /**
+   * The measurement on a pane (D6a), being made or left there, for painting: its points, where
+   * they show, the bars between them and the volume traded over them; null when there's none.
+   */
+  measured(pane: number): Measured | null {
+    const span = this.span;
+    if (span?.kind !== 'measure' || span.pane !== pane) return null;
+    const [a, b] = this.toPixels(pane, [span.from, span.to]) ?? [];
+    if (!a || !b) return null;
+    return {
+      from: span.from,
+      to: span.to,
+      a,
+      b,
+      bars: this.logicalOf(span.to.time) - this.logicalOf(span.from.time),
+      volume: this.volumeBetween(span.from.time, span.to.time),
+      done: span.state === 'done',
+    };
+  }
+
+  /** The area Zoom in is choosing on a pane, in its px, or null (D6a). */
+  zoomBox(pane: number): Rect | null {
+    const span = this.span;
+    if (span?.kind !== 'zoom' || span.pane !== pane) return null;
+    const [a, b] = this.toPixels(pane, [span.from, span.to]) ?? [];
+    return a && b ? rectOf(a, b) : null;
   }
 
   /** Delete: the selected drawings go, but locked ones (TradingView's lock). True when any went. */
@@ -882,7 +1054,21 @@ export class DrawingEngine {
   pointerDown(input: PointerInput): boolean {
     const key = this.host.paneKey(input.pane);
     if (key === undefined) return false;
-    const { tool, cursor } = this.settings;
+    const span = this.span;
+    if (span && span.state !== 'done') {
+      // A measurement's or Zoom in's second press: its end is set where it's let go (D6a).
+      if (span.state === 'following') {
+        if (input.pane === span.pane) this.moveSpan(span, input);
+        span.state = 'closing';
+      }
+      this.suspend();
+      this.update();
+      return true;
+    }
+    // A measurement left on the chart goes with the next press, which goes on as it would
+    // without it (D6a).
+    if (span) this.span = null;
+    const { tool, cursor, mode } = this.settings;
     if (tool) {
       this.press(tool, input, key);
       this.suspend();
@@ -890,6 +1076,13 @@ export class DrawingEngine {
       return true;
     }
     const hit = this.hitTest(input.pane, input.x, input.y);
+    // The ruler or magnifier on, or Shift held off the drawings (on one, Shift keeps its drag
+    // along an axis; with Ctrl/⌘, it's the selecting box): a measurement, or the area to zoom
+    // into, starts (D6a).
+    if (mode !== null || (input.shift && !input.mod && !hit)) {
+      this.startSpan(mode ?? 'measure', input);
+      return true;
+    }
     if (!hit) {
       // Ctrl/⌘ + drag over the chart draws a box that selects what it touches (Help Center,
       // Selecting several objects at once); a plain press lets the selection go.
@@ -968,6 +1161,14 @@ export class DrawingEngine {
 
   /** The pointer moved: `pressed` while a button is down. Null when it left the panes. */
   pointerMove(input: PointerInput | null, pressed: boolean): void {
+    const span = this.makingSpan();
+    if (span) {
+      if (input && input.pane === span.pane) {
+        this.moveSpan(span, input);
+        this.update();
+      }
+      return;
+    }
     if (this.placing) {
       if (input && input.pane === this.placing.pane) this.movePlacing(input);
       this.update();
@@ -1008,6 +1209,17 @@ export class DrawingEngine {
    * last or first point: the double-click that does it then opens no settings (D4b).
    */
   pointerUp(input: PointerInput | null): boolean {
+    const span = this.makingSpan();
+    if (span) {
+      if (input && input.pane === span.pane) this.moveSpan(span, input);
+      // Let go unmoved, its end follows the pointer to the next click; a drag, or the second
+      // click, sets it (D6a).
+      if (span.state === 'pressed' && !span.dragged) span.state = 'following';
+      else if (span.state !== 'following') this.finishSpan(span);
+      this.resume();
+      this.update();
+      return false;
+    }
     const placing = this.placing;
     if (placing) {
       if (input && input.pane === placing.pane) this.movePlacing(input);
@@ -1299,8 +1511,29 @@ export class DrawingEngine {
     settings: DrawingSettings;
     typing: string | null;
     picked: { id: string; cell: TableCell } | null;
+    /** Measure's span or Zoom In's area being chosen, on its pane (D6a). */
+    span: {
+      kind: PointerMode;
+      pane: number;
+      state: string;
+      from: DrawingPoint;
+      to: DrawingPoint;
+      box: Rect | null;
+    } | null;
   } {
+    const span = this.span;
+    const [a, b] = span ? (this.toPixels(span.pane, [span.from, span.to]) ?? []) : [];
     return {
+      span: span
+        ? {
+            kind: span.kind,
+            pane: span.pane,
+            state: span.state,
+            from: { ...span.from },
+            to: { ...span.to },
+            box: a && b ? rectOf(a, b) : null,
+          }
+        : null,
       typing: this.typing,
       picked: this.picked ? { id: this.picked.id, cell: { ...this.picked.cell } } : null,
       drawings: this.drawings.slice(),
@@ -1702,6 +1935,7 @@ export class DrawingEngine {
       signpost: null,
       glyph: null,
       image: null,
+      range: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -1721,6 +1955,7 @@ export class DrawingEngine {
     if (isIconTool(tool)) return own ? this.glyphShape(shape) : null;
     if (tool === 'image') return own ? this.imageShape(shape) : null;
     if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
+    if (isMeasurerTool(tool)) return own ? this.rangeShape(shape) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -1834,6 +2069,46 @@ export class DrawingEngine {
       }
     }
     return shape;
+  }
+
+  /**
+   * A measurer on its own pane (D6a, ranges.ts): its lines, background and arrows; its text in
+   * the middle of its box, which its middle lines leave room for (the capture's: its lines cut
+   * round the text, provisional §11); the box its points make, for the layer's label.
+   */
+  private rangeShape(shape: PlacedShape): PlacedShape | null {
+    const { drawing, size } = shape;
+    const { measures } = TOOL_OPTIONS[drawing.tool];
+    const [a, b] = shape.points;
+    if (!measures || !a || !b) return null;
+    const parts = rangeParts(measures, a, b, drawing.style, size);
+    this.takeParts(shape, parts);
+    shape.field = this.shapeField(shape, drawing.style.text.value, false);
+    const { field } = shape;
+    const around: Rect | null = field
+      ? {
+          left: field.left - field.size / 3,
+          top: field.top - field.size / 3,
+          right: field.left + field.width + field.size / 3,
+          bottom: field.top + field.height + field.size / 3,
+        }
+      : null;
+    for (const middle of parts.middles) {
+      shape.lines.push(...(around ? cutAround(middle, around) : [middle]));
+    }
+    shape.range = { measures, box: rectOf(a, b) };
+    return shape;
+  }
+
+  /**
+   * The volume traded from one time's bar to another's, both counted (a measurer's and Measure's
+   * Vol row, D6a): the bars they're in, placed as the chart places the points, so a range seen on
+   * another interval counts the bar each end is inside. Null where the chart's symbol has none
+   * (CRYPTOCAP's and formulas': docs/SPEC.md §6.16).
+   */
+  volumeBetween(from: number, to: number): number | null {
+    if (this.host.hasVolume?.() === false) return null;
+    return volumeBetween(this.host.bars(), this.logicalOf(from), this.logicalOf(to));
   }
 
   private takeParts(shape: PlacedShape, parts: ShapeParts): void {
@@ -2982,6 +3257,96 @@ export class DrawingEngine {
     this.resume();
   }
 
+  /** A measurement or Zoom in's area being made, not one left on the chart (D6a). */
+  private makingSpan(): Span | null {
+    const span = this.span;
+    return span && span.state !== 'done' ? span : null;
+  }
+
+  /** A measurement, or Zoom in's area, starts where it's pressed (D6a). */
+  private startSpan(kind: PointerMode, input: PointerInput): void {
+    this.suspend();
+    const point = this.spanPoint(kind, input);
+    if (point) {
+      this.span = {
+        kind,
+        pane: input.pane,
+        from: point,
+        to: { ...point },
+        state: 'pressed',
+        downAt: { x: input.x, y: input.y },
+        dragged: false,
+      };
+      this.setHover(null, null);
+    }
+    this.update();
+  }
+
+  /** Its end goes where the pointer is; a press moved DRAG_START px is a drag (D6a). */
+  private moveSpan(span: Span, input: PointerInput): void {
+    const point = this.spanPoint(span.kind, input);
+    if (point) span.to = point;
+    if (
+      span.state === 'pressed' &&
+      Math.hypot(input.x - span.downAt.x, input.y - span.downAt.y) >= DRAG_START
+    ) {
+      span.dragged = true;
+    }
+  }
+
+  /**
+   * A point of a measurement where the pointer is, kept on its pane: on the bar under it, at its
+   * price, the magnet taking the bar's as it does a drawing's point (Ctrl/⌘ turning it on or off);
+   * TradingView's measurements count whole bars ("169 bars": its GIF, January 2025). Zoom in's,
+   * between bars too and with no magnet: its area is where the pointer goes (ours, §11).
+   */
+  private spanPoint(kind: PointerMode, input: PointerInput): DrawingPoint | null {
+    // On its pixels, the last ones the pane's width and height less one.
+    const size = this.host.paneSize(input.pane);
+    const x = size ? Math.min(size.width - 1, Math.max(0, input.x)) : input.x;
+    const y = size ? Math.min(size.height - 1, Math.max(0, input.y)) : input.y;
+    if (kind === 'zoom') return this.strokeAt(input.pane, x, y);
+    const { magnetOn, magnet } = this.settings;
+    const on = input.mod ? !magnetOn : magnetOn;
+    return this.pointAt(input.pane, x, y, on ? magnet : null);
+  }
+
+  /**
+   * Its end set (D6a): a measurement stays on the chart, the ruler going off (TradingView's GIF,
+   * January 2025: lit while measuring, dark once it's left); Zoom in's area is zoomed into, and the
+   * magnifier goes off.
+   */
+  private finishSpan(span: Span): void {
+    if (span.kind === 'measure') {
+      span.state = 'done';
+    } else {
+      this.span = null;
+      const area = this.zoomAreaOf(span);
+      if (area) this.events.onZoom?.(area);
+    }
+    if (this.settings.mode) this.events.onModeDone?.();
+  }
+
+  /**
+   * The area to zoom into: its bars and prices, or null when it's under DRAG_START px across (a
+   * click, not an area: ours, §11). Under DRAG_START px tall, its prices are the chart's to keep.
+   */
+  private zoomAreaOf(span: Span): ZoomArea | null {
+    const [a, b] = this.toPixels(span.pane, [span.from, span.to]) ?? [];
+    if (!a || !b || Math.abs(b.x - a.x) < DRAG_START) return null;
+    const from = this.logicalOf(span.from.time);
+    const to = this.logicalOf(span.to.time);
+    if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+    const tall = Math.abs(b.y - a.y) >= DRAG_START;
+    return {
+      pane: span.pane,
+      from: Math.min(from, to),
+      to: Math.max(from, to),
+      low: tall ? Math.min(span.from.price, span.to.price) : null,
+      high: tall ? Math.max(span.from.price, span.to.price) : null,
+    };
+  }
+
   private suspend(): void {
     if (this.panningOff) return;
     this.panningOff = true;
@@ -2989,7 +3354,7 @@ export class DrawingEngine {
   }
 
   private resume(): void {
-    if (!this.panningOff || this.placing || this.drag || this.box) return;
+    if (!this.panningOff || this.placing || this.drag || this.box || this.makingSpan()) return;
     this.panningOff = false;
     this.host.setPanning(true);
   }
@@ -2997,7 +3362,17 @@ export class DrawingEngine {
   private update(): void {
     this.version++;
     this.updateCursor();
+    this.tellMeasure();
     this.host.requestUpdate();
+  }
+
+  /** The app is told when a measurement starts, is left on the chart, or goes (D6a). */
+  private tellMeasure(): void {
+    const span = this.span;
+    const state = span?.kind !== 'measure' ? null : span.state === 'done' ? 'shown' : 'measuring';
+    if (state === this.measureTold) return;
+    this.measureTold = state;
+    this.events.onMeasure?.(state);
   }
 
   /**
@@ -3006,9 +3381,9 @@ export class DrawingEngine {
    * (D5c), and otherwise the cursor mode's (provisional, §11).
    */
   private updateCursor(): void {
-    const { tool, cursor } = this.settings;
+    const { tool, cursor, mode } = this.settings;
     let next: string | null;
-    if (tool || this.placing) next = 'crosshair';
+    if (tool || this.placing || mode || this.makingSpan()) next = 'crosshair';
     else if (this.drag || this.hover) {
       next =
         cursor === 'eraser'
@@ -3096,7 +3471,11 @@ function typedAtOnce(tool: DrawingTool): boolean {
  * Signpost, which have one point (D5c).
  */
 function shift45(tool: DrawingTool): boolean {
-  if (isNoteTool(tool) || tool === 'table' || tool === 'signpost') return false;
+  // Nor the measurers, whose box takes each point's price and time as they are (D6a; ours,
+  // provisional §11: TradingView's sources give them no Shift rule).
+  if (isNoteTool(tool) || isMeasurerTool(tool) || tool === 'table' || tool === 'signpost') {
+    return false;
+  }
   if (!isGeometricTool(tool) || isLineTool(tool)) return true;
   return (
     tool === 'circle' ||

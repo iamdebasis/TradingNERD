@@ -1,6 +1,7 @@
 import type { DrawingLineStyle } from '@tradingnerd/core';
 import { luminance } from '../plugins/ValueLabelsPrimitive';
 import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt, type Rect } from './geometry';
+import { RANGE_LABEL, type RangeLabelLayout } from './ranges';
 import type { StatsIcon, StatsRow } from './stats';
 import type { TextField } from './textBox';
 
@@ -272,6 +273,54 @@ export function drawStatsBox(
     ctx.fillStyle = STATS_BOX.text;
     ctx.fillText(row.text, left + padding + iconSize + padding, rowTop + rowHeight / 2);
   });
+  ctx.restore();
+}
+
+/**
+ * A measurer's label's shadow (D6a): the Charting Library docs' "shadow": "rgba(0, 0, 0, 0.2)"
+ * for the Date range and the Date and price range, about 4 px soft and 1 px down in TradingView's
+ * images of August 2026 (measured 2026-12-23; provisional §11).
+ */
+const RANGE_SHADOW = { color: 'rgba(0, 0, 0, 0.2)', blur: 4, y: 1 } as const;
+
+export interface RangeLabelLook {
+  font: string;
+  color: string;
+  /** Its box's color, or null for none (Label background off). */
+  background: string | null;
+  /** A shadow under its box: a measurer's; Measure's has none (its GIF of January 2025). */
+  shadow: boolean;
+}
+
+/**
+ * A measurer's or Measure's label (D6a; ranges.ts lays it out): its rounded box, its rows
+ * centred on it. A canvas doesn't scale a shadow with its transform, so it's scaled here.
+ */
+export function drawRangeLabel(
+  ctx: CanvasRenderingContext2D,
+  layout: RangeLabelLayout,
+  look: RangeLabelLook,
+): void {
+  ctx.save();
+  ctx.setLineDash([]);
+  if (look.background !== null) {
+    if (look.shadow) {
+      const { a: scale } = ctx.getTransform();
+      ctx.shadowColor = RANGE_SHADOW.color;
+      ctx.shadowBlur = RANGE_SHADOW.blur * scale;
+      ctx.shadowOffsetY = RANGE_SHADOW.y * scale;
+    }
+    ctx.fillStyle = look.background;
+    ctx.beginPath();
+    ctx.roundRect(layout.left, layout.top, layout.width, layout.height, RANGE_LABEL.radius);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+  }
+  ctx.font = look.font;
+  ctx.fillStyle = look.color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const row of layout.rows) ctx.fillText(row.text, row.x, row.y);
   ctx.restore();
 }
 

@@ -120,7 +120,7 @@ export function LineEndField({
 }
 
 /** TradingView's stats, as its Stats drop-down names them (its image, September 2025). */
-export const STATS: readonly { key: keyof DrawingStats; name: string }[] = [
+export const STATS: readonly StatChoice[] = [
   { key: 'priceRange', name: 'Price range' },
   { key: 'percentChange', name: 'Percent change' },
   { key: 'pips', name: 'Change in pips' },
@@ -130,13 +130,31 @@ export const STATS: readonly { key: keyof DrawingStats; name: string }[] = [
   { key: 'angle', name: 'Angle' },
 ];
 
+/** A stat as the Stats drop-down lists it: its key and its name. */
+export type StatChoice = { key: keyof DrawingStats; name: string };
+
+/**
+ * The measurers' stats (D6a), each tool its own (TradingView's Help Center, Price range, Date
+ * range and Date and price range drawing tools: "Price range, Percent change, Change in pips,
+ * Bars range, Date/time range, Volume"; its Charting Library's overrides give a Date range
+ * the bars, time and volume alone): a Price range's price ones, a Date range's time ones and its
+ * Volume, a Date and price range's every one.
+ */
+const PRICE_STATS = STATS.slice(0, 3);
+const TIME_STATS: readonly StatChoice[] = [...STATS.slice(3, 5), { key: 'volume', name: 'Volume' }];
+export const MEASURER_STATS: Record<'price' | 'time' | 'both', readonly StatChoice[]> = {
+  price: PRICE_STATS,
+  time: TIME_STATS,
+  both: [...PRICE_STATS, ...TIME_STATS],
+};
+
 /**
  * What the Stats drop-down shows closed: the first stat chosen, and ", ..." after it when there
  * are more ("Price range, ...": TradingView's image of four chosen, September 2025); "None" when
  * there's none (ours: TradingView's isn't seen, provisional §11).
  */
-export function statsSummary(stats: DrawingStats): string {
-  const chosen = STATS.filter(({ key }) => stats[key]);
+export function statsSummary(stats: DrawingStats, choices: readonly StatChoice[] = STATS): string {
+  const chosen = choices.filter(({ key }) => stats[key]);
   const [first] = chosen;
   if (!first) return 'None';
   return chosen.length > 1 ? `${first.name}, ...` : first.name;
@@ -149,9 +167,12 @@ export function statsSummary(stats: DrawingStats): string {
  */
 export function StatsField({
   stats,
+  choices = STATS,
   onChange,
 }: {
   stats: DrawingStats;
+  /** The stats it lists: a line's (`STATS`), or a measurer's own (`MEASURER_STATS`; D6a). */
+  choices?: readonly StatChoice[];
   onChange(stats: DrawingStats): void;
 }) {
   const id = useId();
@@ -164,12 +185,12 @@ export function StatsField({
     if (!open) return;
     const box = button.current?.getBoundingClientRect();
     if (!box) return;
-    const height = STATS.length * 32 + 12;
+    const height = choices.length * 32 + 12;
     const below = window.innerHeight - box.bottom - 8;
     const top = below >= height || below >= box.top ? box.bottom + 4 : box.top - 4 - height;
     setPosition({ left: Math.round(box.left), top: Math.round(top), width: Math.round(box.width) });
     list.current?.querySelector<HTMLInputElement>('input')?.focus();
-  }, [open]);
+  }, [open, choices.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -204,7 +225,7 @@ export function StatsField({
         data-open={open || undefined}
         onClick={() => setOpen(!open)}
       >
-        <span className={dropdown.value}>{statsSummary(stats)}</span>
+        <span className={dropdown.value}>{statsSummary(stats, choices)}</span>
         <span className={dropdown.chevron}>
           <ChevronDownIcon />
         </span>
@@ -219,7 +240,7 @@ export function StatsField({
             style={position}
             onKeyDown={onListKey}
           >
-            {STATS.map(({ key, name }) => (
+            {choices.map(({ key, name }) => (
               <label key={key} className={styles.statsOption}>
                 <input
                   type="checkbox"

@@ -18,6 +18,7 @@ import {
   type HAlign,
   isGeometricTool,
   isLineTool,
+  isMeasurerTool,
   isNoteTool,
   isPitchforkTool,
   type LineEnd,
@@ -56,7 +57,7 @@ import { drawingStore, useDrawings } from './drawingStore';
 import { EmojiField } from './IconsPanel';
 import { ImageStyle } from './ImageDialog';
 import { RenameIcon } from './icons';
-import { LineEndField, StatsField } from './LineFields';
+import { LineEndField, MEASURER_STATS, StatsField } from './LineFields';
 import { groupLabel } from './objectTreeModel';
 import {
   displaceDrawings,
@@ -808,6 +809,7 @@ function StyleTab({
     return <ParallelChannelStyle style={style} onStyle={onStyle} />;
   }
   if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
+  if (isMeasurerTool(drawing.tool)) return <MeasurerStyle drawing={drawing} onStyle={onStyle} />;
   // An Image's picture, which a click replaces, and its Transparency (D5d2).
   if (drawing.tool === 'image') {
     return <ImageStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
@@ -896,6 +898,101 @@ function StyleTab({
           />
         </>
       )}
+    </>
+  );
+}
+
+/**
+ * A measurer's Style tab (D6a), as TradingView's Help Center has it (Price range, Date range
+ * and Date and price range drawing tools: its text, and its image of a Date and price range's
+ * dialog, 18 August 2026): Line, its color and thickness ("the tool's primary boundary line");
+ * a Date and price range's Border, off at first, with its color, thickness and style;
+ * Background; a Price range's Extend left and right, a Date range's Extend top and bottom
+ * ("these checkboxes": their names aren't seen, provisional §11); then INFO: Stats, the tool's
+ * own in one drop-down, Label, its color and size, and Label background.
+ */
+function MeasurerStyle({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { style } = drawing;
+  const { border, label } = style;
+  const measures = TOOL_OPTIONS[drawing.tool].measures ?? 'both';
+  return (
+    <>
+      <LineRow name="Line" style={style} onStyle={onStyle} ends={false} styled={false} />
+      {measures === 'both' && (
+        <CheckRow
+          label="Border"
+          checked={border.visible}
+          onChecked={(visible) => onStyle({ border: { ...border, visible } })}
+        >
+          <LineSwatch
+            label="Border"
+            look={border}
+            onLook={(look) => onStyle({ border: { ...border, ...look } })}
+          />
+        </CheckRow>
+      )}
+      <BackgroundRow fill={style.fill} opacityOnly={false} onFill={(fill) => onStyle({ fill })} />
+      {measures === 'price' && (
+        <>
+          <Check
+            label="Extend left"
+            checked={style.extendLeft}
+            onChange={(extendLeft) => onStyle({ extendLeft })}
+          />
+          <Check
+            label="Extend right"
+            checked={style.extendRight}
+            onChange={(extendRight) => onStyle({ extendRight })}
+          />
+        </>
+      )}
+      {measures === 'time' && (
+        <>
+          <Check
+            label="Extend top"
+            checked={style.extendTop}
+            onChange={(extendTop) => onStyle({ extendTop })}
+          />
+          <Check
+            label="Extend bottom"
+            checked={style.extendBottom}
+            onChange={(extendBottom) => onStyle({ extendBottom })}
+          />
+        </>
+      )}
+      <h3 className={frame.section}>Info</h3>
+      <Row label="Stats">
+        <StatsField
+          stats={style.stats}
+          choices={MEASURER_STATS[measures]}
+          onChange={(stats) => onStyle({ stats })}
+        />
+      </Row>
+      <SwatchRow label="Label">
+        <TextLook
+          look={label}
+          label="Label"
+          emphasis={false}
+          onLook={(change) => onStyle({ label: { ...label, ...change } })}
+        />
+      </SwatchRow>
+      <CheckRow
+        label="Label background"
+        checked={label.filled}
+        onChecked={(filled) => onStyle({ label: { ...label, filled } })}
+      >
+        <ColorField
+          label="Label background"
+          color={label.background}
+          onChange={(background) => onStyle({ label: { ...label, background } })}
+        />
+      </CheckRow>
     </>
   );
 }
@@ -1464,6 +1561,9 @@ function verticalNamesOf(
   drawing: Drawing,
 ): { names: Record<VAlign, string>; order: readonly VAlign[] } | null {
   const options = TOOL_OPTIONS[drawing.tool];
+  // A measurer's text sits in its box's middle, its Text tab with no alignment (TradingView's
+  // image of a Date and price range's, 18 August 2026; D6a).
+  if (isMeasurerTool(drawing.tool)) return null;
   // The channels' text frames first (D2): over the channel, inside it or under it.
   if (options.fill === 'color' && !isGeometricTool(drawing.tool)) {
     return { names: CHANNEL_V_NAMES, order: V_ALIGNS };

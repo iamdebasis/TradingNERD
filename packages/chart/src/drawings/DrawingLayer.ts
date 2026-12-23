@@ -8,9 +8,9 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
-import type { AxisPoint, DrawingEngine, PlacedShape } from './DrawingEngine';
+import type { AxisPoint, DrawingEngine, Measured, PlacedShape } from './DrawingEngine';
 import type { EmojiPictures } from './emojiPictures';
-import { along, type Pt, type Rect } from './geometry';
+import { along, type Pt, type Rect, type Size } from './geometry';
 import type { GlyphParts } from './glyph';
 import { drawIcon } from './glyphPaint';
 import type { ImageParts } from './image';
@@ -23,6 +23,7 @@ import {
   drawField,
   drawHandle,
   drawLabel,
+  drawRangeLabel,
   drawStatsBox,
   drawTimeLabel,
   drawTrendAngle,
@@ -33,12 +34,22 @@ import {
   MARK_TEXT_GAP,
   MARKER_TEXT_GAP,
   markerTextSide,
+  snapToDevice,
   strokePath,
   strokeSegments,
   type TextSide,
   textOn,
   withAlpha,
 } from './paint';
+import {
+  MEASURE_LOOK,
+  MEASURE_PLACE,
+  MEASURE_STATS,
+  measureParts,
+  type RangeLabelLayout,
+  rangeLabelLayout,
+  rangeRows,
+} from './ranges';
 import { statsRows } from './stats';
 import type { TableLayout } from './table';
 import { drawTable } from './tablePaint';
@@ -217,9 +228,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
 
   /**
    * The pane's drawings under the bars (`under`) or over them; the upper layer also paints every
-   * handle, over every drawing, and the box Ctrl/⌘ + drag is drawing. A Note's and a Price note's
-   * line and dot are under the bars, as TradingView's images show them, the rest of them over
-   * (D5b; see `drawNote`).
+   * handle, over every drawing, the box Ctrl/⌘ + drag is drawing or Zoom in's area, and Measure's
+   * measurement (D6a). A Note's and a Price note's line and dot are under the bars, as
+   * TradingView's images show them, the rest of them over (D5b; see `drawNote`).
    */
   private drawPane(target: DrawTarget, under: boolean): void {
     const pane = this.paneIndex();
@@ -229,7 +240,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const shapes = all.filter((shape) =>
       under ? shape.drawing.below || Boolean(shape.note?.leader) : !shape.drawing.below,
     );
-    const box = under ? null : engine.selectionBox(pane);
+    // Zoom in's area looks as the selecting box does (ours, §11); never both at once.
+    const box = under ? null : (engine.selectionBox(pane) ?? engine.zoomBox(pane));
+    const measured = under ? null : engine.measured(pane);
+    if (!under && !measured) this.labels.delete('measure');
     const prefix = under ? 'bottom' : 'top';
     const active = engine.activeIds();
     let first = -1;
@@ -245,10 +259,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (first < 0 || still < STILL_LAYERS_FROM) {
       this.still.delete(`${prefix}-under`);
       this.still.delete(`${prefix}-over`);
-      if (shapes.length === 0 && (under || (all.length === 0 && !box))) return;
-      target.useMediaCoordinateSpace(({ context: ctx }) => {
+      if (shapes.length === 0 && (under || (all.length === 0 && !box && !measured))) return;
+      target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
         for (const shape of shapes) this.drawShape(ctx, shape, under);
-        if (!under) this.drawOverlay(ctx, all, box);
+        if (!under) this.drawOverlay(ctx, all, box, measured, mediaSize);
       });
       return;
     }
@@ -267,24 +281,35 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         if (under) return;
         ctx.save();
         ctx.scale(h, v);
-        this.drawOverlay(ctx, all, box);
+        const size = { width: bitmapSize.width / h, height: bitmapSize.height / v };
+        this.drawOverlay(ctx, all, box, measured, size);
         ctx.restore();
       },
     );
   }
 
-  /** Over every drawing: a Pin's text box while it shows (D5b), the handles, then the selecting box. */
+  /**
+   * Over every drawing: a Pin's text box while it shows (D5b), the handles, the selecting box or
+   * Zoom in's area, then a measurement (D6a).
+   */
   private drawOverlay(
     ctx: CanvasRenderingContext2D,
     shapes: readonly PlacedShape[],
     box: Rect | null,
+    measured: Measured | null,
+    size: Size,
   ): void {
     for (const shape of shapes) {
       const tip = this.host.engine.pinTip(shape);
       if (tip) this.drawPinTip(ctx, tip);
     }
     this.drawHandles(ctx, shapes);
-    if (!box) return;
+    if (box) this.drawBox(ctx, box);
+    if (measured) this.drawMeasure(ctx, measured, size);
+  }
+
+  /** The box Ctrl/⌘ + drag selects with, or Zoom in's area (D6a). */
+  private drawBox(ctx: CanvasRenderingContext2D, box: Rect): void {
     const width = box.right - box.left;
     const height = box.bottom - box.top;
     ctx.save();
@@ -299,6 +324,59 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       Math.round(height),
     );
     ctx.restore();
+  }
+
+  /**
+   * A measurement (D6a; ranges.ts has its look): its box, its lines across and down its middle on
+   * whole device pixels with their arrows, then its label of every stat, placed as TradingView's
+   * Measure places it.
+   */
+  private drawMeasure(ctx: CanvasRenderingContext2D, measured: Measured, size: Size): void {
+    const { a, b, from, to } = measured;
+    const parts = measureParts(a, b, to.price < from.price);
+    const alpha = Math.round(MEASURE_LOOK.fill * 255)
+      .toString(16)
+      .padStart(2, '0');
+    fillBox(ctx, parts.box, `${parts.color}${alpha}`);
+    const { a: sx, d: sy } = ctx.getTransform();
+    const sharp = ([p, q]: [Pt, Pt]): [Pt, Pt] =>
+      p.y === q.y
+        ? [
+            { x: p.x, y: snapToDevice(p.y, sy, 1) },
+            { x: q.x, y: snapToDevice(q.y, sy, 1) },
+          ]
+        : [
+            { x: snapToDevice(p.x, sx, 1), y: p.y },
+            { x: snapToDevice(q.x, sx, 1), y: q.y },
+          ];
+    const line = { color: parts.line, width: 1, lineStyle: 'solid' as const };
+    strokeSegments(ctx, parts.lines.map(sharp), line);
+    for (const arrow of parts.arrows) {
+      const [tip, away] = sharp(arrow);
+      drawArrowHead(ctx, tip, away, parts.line, 1);
+    }
+    const pane = this.paneIndex() ?? 0;
+    const rows = rangeRows({
+      measures: 'both',
+      from,
+      to,
+      bars: measured.bars,
+      stats: MEASURE_STATS,
+      formatPrice: (value) => this.host.formatPrice(pane, value),
+      tickSize: this.host.tickSize(pane),
+      volume: measured.volume,
+    });
+    const { fontSize } = MEASURE_LOOK;
+    const font = fontOf(fontSize, this.host.fontFamily);
+    ctx.save();
+    ctx.font = font;
+    const measure = (text: string) => ctx.measureText(text).width;
+    const layout = rangeLabelLayout(rows, parts.box, a, b, fontSize, measure, size, MEASURE_PLACE);
+    ctx.restore();
+    if (!layout) return;
+    this.labels.set('measure', layout);
+    const look = { font, color: MEASURE_LOOK.text, background: parts.color, shadow: false };
+    drawRangeLabel(ctx, layout, look);
   }
 
   /** Handles over every line: a selected drawing's, a hovered one's. */
@@ -318,6 +396,12 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       }
     }
   }
+
+  /**
+   * The ranges' and Measure's labels as last painted, by drawing id ('measure' for Measure's),
+   * for the browser tests: their rows and boxes on the pane (D6a).
+   */
+  readonly labels = new Map<string, RangeLabelLayout>();
 
   /** The still drawings under (or over) the moving ones, painted once while they stay so. */
   private stillLayer(
@@ -416,7 +500,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         strokePath(ctx, body.points, true, edge);
       }
     }
-    const own = !field && options.text ? this.ownTextField(ctx, shape) : null;
+    // A measurer's text is the engine's to lay out, in its box's middle (D6a).
+    const own = !field && options.text && !shape.range ? this.ownTextField(ctx, shape) : null;
     // Text sitting on a line leaves room in it: a rectangle's middle line (the capture's clip),
     // else the drawing's own line (a line's, round its text or its placeholder).
     const gap = field?.gap ?? own?.gap ?? null;
@@ -471,6 +556,45 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       drawLabel(ctx, at, value, color, fontOf(size, this.host.fontFamily));
     }
     if (options.stats && segment) this.drawStats(ctx, shape, segment);
+    if (shape.range) this.drawRangeLabel(ctx, shape, shape.range);
+  }
+
+  /**
+   * A measurer's label (D6a): always shown, as TradingView's is (its images of August 2026 show
+   * each with its label, selected or not), its rows the stats it measures.
+   */
+  private drawRangeLabel(
+    ctx: CanvasRenderingContext2D,
+    shape: PlacedShape,
+    range: NonNullable<PlacedShape['range']>,
+  ): void {
+    const { drawing } = shape;
+    const [from, to] = drawing.points;
+    const [a, b] = shape.points;
+    if (!from || !to || !a || !b) return;
+    const { engine } = this.host;
+    const { measures } = range;
+    const rows = rangeRows({
+      measures,
+      from,
+      to,
+      bars: engine.logicalOf(to.time) - engine.logicalOf(from.time),
+      stats: drawing.style.stats,
+      formatPrice: (value) => this.host.formatPrice(shape.pane, value),
+      tickSize: this.host.tickSize(shape.pane),
+      volume: measures === 'price' ? null : engine.volumeBetween(from.time, to.time),
+    });
+    const { label } = drawing.style;
+    const font = fontOf(label.size, this.host.fontFamily, label.bold, label.italic);
+    ctx.save();
+    ctx.font = font;
+    const measure = (text: string) => ctx.measureText(text).width;
+    const layout = rangeLabelLayout(rows, range.box, a, b, label.size, measure, shape.size);
+    ctx.restore();
+    if (!layout) return;
+    this.labels.set(drawing.id, layout);
+    const background = label.filled ? label.background : null;
+    drawRangeLabel(ctx, layout, { font, color: label.color, background, shadow: true });
   }
 
   /**
@@ -684,7 +808,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (pane === null) return;
     const { engine } = this.host;
     const shapes = engine.shapes(pane).filter((shape) => shape.own);
-    if (shapes.length === 0) return;
+    const measured = engine.measured(pane);
+    if (shapes.length === 0 && !measured) return;
     const font = fontOf(this.host.fontSize, this.host.fontFamily);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const labels: { y: number; price: number; color: string }[] = [];
@@ -713,6 +838,15 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
           if (point.y !== null) labels.push({ y: point.y, price: point.price, color });
         }
       }
+      // A measurement's prices over every drawing's, the span between them in its color (D6a).
+      if (measured) {
+        const { a, b, from, to } = measured;
+        const { color } = measureParts(a, b, to.price < from.price);
+        ctx.fillStyle = withAlpha(color, MEASURE_LOOK.band);
+        ctx.fillRect(0, Math.min(a.y, b.y), mediaSize.width, Math.abs(b.y - a.y));
+        labels.push({ y: a.y, price: from.price, color });
+        if (to.price !== from.price) labels.push({ y: b.y, price: to.price, color });
+      }
       const mask = {
         tickYs: this.host.tickYs(pane),
         background: this.host.axisBackground,
@@ -740,7 +874,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (pane === null) return;
     const { engine } = this.host;
     const shapes = engine.shapes(pane).filter((shape) => shape.own);
-    if (shapes.length === 0) return;
+    const measured = engine.measured(pane);
+    if (shapes.length === 0 && !measured) return;
     const { fontSize } = this.host;
     const font = fontOf(fontSize, this.host.fontFamily);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
@@ -768,6 +903,15 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
           seen.add(point.time);
           labels.push({ x: point.x, time: point.time, color });
         }
+      }
+      // A measurement's times, the second's over the first's, as its GIF shows them (D6a).
+      if (measured) {
+        const { a, b, from, to } = measured;
+        const { color } = measureParts(a, b, to.price < from.price);
+        ctx.fillStyle = withAlpha(color, MEASURE_LOOK.band);
+        ctx.fillRect(Math.min(a.x, b.x), 0, Math.abs(b.x - a.x), mediaSize.height);
+        labels.push({ x: a.x, time: from.time, color });
+        if (to.time !== from.time) labels.push({ x: b.x, time: to.time, color });
       }
       for (const label of labels) {
         drawTimeLabel(
