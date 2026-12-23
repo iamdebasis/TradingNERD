@@ -1,3 +1,4 @@
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type Drawing,
@@ -5,6 +6,7 @@ import {
   type DrawingsRemoved,
   drawingsFileOf,
   drawingsKey,
+  imageFilesOf,
   type LayoutDrawings,
   layoutDrawingOf,
   MAX_DRAWING_SYMBOLS,
@@ -26,6 +28,7 @@ import { JsonFile } from './jsonFile.ts';
  * changed, set here as it's saved ("Manage layout drawings", D3c3).
  */
 export class DrawingsStore {
+  private readonly dataDir: string;
   private readonly file: JsonFile<DrawingsFile>;
   private state: Promise<DrawingsFile> | null = null;
   private saves: Promise<unknown> = Promise.resolve();
@@ -36,6 +39,7 @@ export class DrawingsStore {
     onWarning: (message: string) => void = () => {},
     now: () => number = Date.now,
   ) {
+    this.dataDir = dataDir;
     this.now = now;
     // One compact line: brushes (D4) hold hundreds of points each.
     this.file = new JsonFile(join(dataDir, 'drawings.json'), parseDrawingsFile, {
@@ -126,6 +130,37 @@ export class DrawingsStore {
     });
     this.saves = run.catch(() => {});
     return run;
+  }
+
+  /**
+   * The pictures every symbol's drawings show (the Image, D5d2), for the pictures' clean-up
+   * (ImageStore.sweep), after the saves before it. Null when the drawings can't be read whole:
+   * the file can't be read, or one was ever found unreadable and moved aside
+   * (`drawings.json.invalid-…`, which may be put back by hand). No picture is removed then.
+   */
+  imageFiles(): Promise<Set<string> | null> {
+    const run = this.saves.then(async (): Promise<Set<string> | null> => {
+      let state: DrawingsFile;
+      try {
+        state = await this.load();
+      } catch {
+        return null;
+      }
+      if (await this.anyMovedAside()) return null;
+      return imageFilesOf(Object.values(state.symbols).flat());
+    });
+    this.saves = run.catch(() => {});
+    return run;
+  }
+
+  /** A drawings file moved aside as unreadable is in the data folder (or it can't be read). */
+  private async anyMovedAside(): Promise<boolean> {
+    try {
+      const names = await readdir(this.dataDir);
+      return names.some((name) => name.startsWith('drawings.json.invalid-'));
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ENOENT'; // no folder yet: none
+    }
   }
 
   private async drop(panes: ReadonlySet<string>): Promise<{ removed: number }> {

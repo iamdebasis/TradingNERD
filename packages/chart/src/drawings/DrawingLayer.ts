@@ -13,6 +13,8 @@ import type { EmojiPictures } from './emojiPictures';
 import { along, type Pt, type Rect } from './geometry';
 import type { GlyphParts } from './glyph';
 import { drawIcon } from './glyphPaint';
+import type { ImageParts } from './image';
+import type { ImagePictures } from './imagePictures';
 import { drawNoteBody, drawNoteDot, drawSignpost, noteShift } from './notePaint';
 import type { NoteBody, NoteParts } from './notes';
 import {
@@ -69,6 +71,8 @@ export interface DrawingLayerHost {
   axisBackground: string;
   /** The emojis' pictures (D5d1); without them an emoji isn't drawn (a test's host). */
   pictures?: EmojiPictures;
+  /** The Image's pictures (D5d2); without them an Image isn't drawn (a test's host). */
+  images?: ImagePictures;
 }
 
 /**
@@ -133,9 +137,9 @@ interface StillLayer {
 /**
  * One pane's user drawings (docs/SPEC.md §6.24), attached to the series whose scale the pane
  * has: the candles on the price pane, an indicator's first plot on its own pane. Two pane views:
- * one under the series for the drawings sent under the bars (Visual order, D3a), one over them
- * for the rest, every handle and the selecting box; the axis views paint under the crosshair's
- * own labels.
+ * one between the grid and the series for the drawings under the bars (Visual order, D3a; a
+ * Note's line and dot, D5b; an Image, D5d2), one over the series for the rest, every handle and
+ * the selecting box; the axis views paint under the crosshair's own labels.
  */
 export class DrawingLayer implements ISeriesPrimitive<Time> {
   private readonly host: DrawingLayerHost;
@@ -153,7 +157,15 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   constructor(host: DrawingLayerHost) {
     this.host = host;
     this.pane = [
-      { zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.drawPane(t, true) }) },
+      // Under the bars, over the grid: the library paints its 'normal' layer after the grid,
+      // every source's background first, then every source's own drawing (the candles, the
+      // plots), so a picture hides the grid and the candles show over it, as TradingView's
+      // image of one does (its blog, Adding images to the chart, June 2022; measured
+      // 2026-12-21). Its 'bottom' layer would go under the grid.
+      {
+        zOrder: () => 'normal',
+        renderer: () => ({ drawBackground: (t) => this.drawPane(t, true), draw: () => {} }),
+      },
       { zOrder: () => 'top', renderer: () => ({ draw: (t) => this.drawPane(t, false) }) },
     ];
     this.priceAxis = [
@@ -319,14 +331,15 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const { engine } = this.host;
     // Each shape as the engine worked it out: a new one whenever its drawing, the view or the
     // bars change (DrawingEngine.shapes), so its number stands for everything about it, however
-    // many points it has (a stroke's thousand, D4b); and the emojis' pictures come in since,
-    // which an emoji drawn before its picture lacks (D5d1).
+    // many points it has (a stroke's thousand, D4b); and the emojis' and Images' pictures come in
+    // since, which one drawn before its picture lacks (D5d1, D5d2).
     const key = [
       size.width,
       size.height,
       h,
       v,
       this.host.pictures?.version ?? 0,
+      this.host.images?.version ?? 0,
       ...shapes.map((shape) => {
         const { drawing } = shape;
         const state = `${engine.isSelected(drawing.id) ? 's' : ''}${engine.isHovered(drawing.id) ? 'h' : ''}`;
@@ -374,6 +387,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     }
     if (shape.glyph) {
       this.drawGlyph(ctx, shape, shape.glyph);
+      return;
+    }
+    if (shape.image) {
+      this.drawImageShape(ctx, shape, shape.image);
       return;
     }
     const { drawing, segment } = shape;
@@ -469,6 +486,18 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       return;
     }
     drawIcon(ctx, glyph.icon, parts, drawing.style.color);
+  }
+
+  /** An Image's picture filling its box, its Transparency taken away (D5d2). */
+  private drawImageShape(
+    ctx: CanvasRenderingContext2D,
+    shape: PlacedShape,
+    parts: ImageParts,
+  ): void {
+    const { drawing } = shape;
+    if (!drawing.image) return;
+    const opacity = 1 - drawing.style.transparency / 100;
+    this.host.images?.draw(ctx, drawing.image.file, parts.box, opacity);
   }
 
   /**

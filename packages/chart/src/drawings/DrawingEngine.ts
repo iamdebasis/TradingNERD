@@ -59,6 +59,7 @@ import {
   snap45,
 } from './geometry';
 import { type GlyphParts, glyphHandled, glyphParts, glyphTouches, onGlyph } from './glyph';
+import { type ImageParts, imageParts, imageResized, onImage } from './image';
 import { type MagnetMode, magnetPrice } from './magnet';
 import { type NoteBody, type NoteParts, noteParts, noteTouches, onBody, onNote } from './notes';
 import type {
@@ -309,6 +310,8 @@ export interface PlacedShape {
   signpost: SignpostParts | null;
   /** An emoji's or an icon's box, turned, and its handle (D5d1); null for any other drawing. */
   glyph: GlyphParts | null;
+  /** An Image's box and its corners' handles (D5d2); null for any other drawing. */
+  image: ImageParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -519,6 +522,9 @@ export class DrawingEngine {
   setSettings(settings: Partial<DrawingSettings>): void {
     const before = this.settings;
     this.settings = { ...before, ...settings };
+    // The Image is placed by its dialog, a paste or a drop, never by a click (D5d2): its tool is
+    // never armed.
+    if (this.settings.tool === 'image') this.settings = { ...this.settings, tool: null };
     if (this.placing && this.settings.tool !== this.placing.tool) this.stopPlacing();
     if (this.settings.hideAll && !before.hideAll) {
       this.box = null;
@@ -1268,9 +1274,14 @@ export class DrawingEngine {
         return { id: shape.drawing.id, handle: null };
       }
     }
+    // An Image's picture, anywhere in its box, ranks with the backgrounds (D5d2): a line over it,
+    // or under it, is still taken first (ours, §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
-      if (shape.fillsTakeClicks && shape.fills.some((fill) => insidePolygon(at, fill.points))) {
+      if (
+        (shape.fillsTakeClicks && shape.fills.some((fill) => insidePolygon(at, fill.points))) ||
+        (shape.image !== null && onImage(shape.image, at))
+      ) {
         return { id: shape.drawing.id, handle: null };
       }
     }
@@ -1390,8 +1401,9 @@ export class DrawingEngine {
       // A Table's grid, a Signpost's pole and label (D5c).
       (shape.table ? rectsMeet(shape.table.box, rect) : false) ||
       (shape.signpost ? signpostTouches(shape.signpost, rect) : false) ||
-      // An emoji's or an icon's box (D5d1).
+      // An emoji's or an icon's box (D5d1), an Image's (D5d2).
       (shape.glyph ? glyphTouches(shape.glyph, rect) : false) ||
+      (shape.image ? rectsMeet(shape.image.box, rect) : false) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -1689,6 +1701,7 @@ export class DrawingEngine {
       table: null,
       signpost: null,
       glyph: null,
+      image: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -1706,6 +1719,7 @@ export class DrawingEngine {
     if (tool === 'table') return own ? this.tableShape(shape) : null;
     if (tool === 'signpost') return own ? this.signpostShape(shape) : null;
     if (isIconTool(tool)) return own ? this.glyphShape(shape) : null;
+    if (tool === 'image') return own ? this.imageShape(shape) : null;
     if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -2034,6 +2048,55 @@ export class DrawingEngine {
   }
 
   /**
+   * An Image on its own pane (D5d2), from image.ts: its box round its point, its size whatever
+   * the chart's zoom, a handle at each corner. It marks its point's time and price on the axes
+   * while selected, as a drawing of one point does (TradingView's sources show none selected:
+   * provisional §11).
+   */
+  private imageShape(shape: PlacedShape): PlacedShape | null {
+    const [at] = shape.points;
+    const { image } = shape.drawing;
+    if (!at || !image) return null;
+    const parts = imageParts(at, image);
+    shape.image = parts;
+    shape.handles = parts.handles;
+    return shape;
+  }
+
+  /**
+   * An Image with a corner dragged (D5d2): sized as image.ts says, the corner following the
+   * pointer from where the press took it, so it doesn't jump, and its point moved to the new
+   * box's centre, between bars as it may be (TimeMap places times between bars), so the opposite
+   * corner stays where it was. Null when it can't be placed now.
+   */
+  private imageDragged(
+    base: Drawing,
+    handle: number,
+    input: PointerInput,
+    start: PointerInput,
+  ): Drawing | null {
+    const [point] = base.points;
+    const { image } = base;
+    const x = point ? this.timeToX(point.time) : null;
+    const y = point ? this.host.priceToY(input.pane, point.price) : null;
+    if (!image || x === null || y === null) return null;
+    const centre = { x, y };
+    const corner = imageParts(centre, image).handles[handle];
+    if (!corner) return null;
+    const to = { x: corner.x + input.x - start.x, y: corner.y + input.y - start.y };
+    const next = imageResized(image, centre, handle, to);
+    const logical = this.host.xToLogical(next.centre.x);
+    const price = this.host.yToPrice(input.pane, next.centre.y);
+    const time = logical === null ? Number.NaN : this.timeMap().timeOf(logical);
+    if (price === null || !Number.isFinite(time)) return null;
+    return {
+      ...base,
+      points: [{ time, price }],
+      image: { ...image, width: next.width, height: next.height },
+    };
+  }
+
+  /**
    * The bar at a time on the price pane, its high and its low on the pane, the higher first
    * (whichever way the scale runs): the bar at or before the time, as a longer interval's holds
    * it. Null on another pane, off the bars, or where its prices can't be placed now (D5c).
@@ -2230,6 +2293,14 @@ export class DrawingEngine {
       out.push({ time, price });
     }
     return out;
+  }
+
+  /**
+   * The point at a pane position as a click there places one, on its bar, the magnet left out:
+   * where a new Image goes (D5d2). Null without bars or prices.
+   */
+  pointOn(pane: number, x: number, y: number): DrawingPoint | null {
+    return this.pointAt(pane, x, y, null);
   }
 
   /** The point at a pane position: its bar's time, and its price, the magnet's if it's on. */
@@ -2625,17 +2696,25 @@ export class DrawingEngine {
         return;
       }
       // A Table's corner sizes it, its border a row or a column; a Signpost's square sets its
-      // label's height on its bar (D5c); an emoji's or an icon's handle sizes and turns it (D5d1).
-      if (base.tool === 'table' || base.tool === 'signpost' || isIconTool(base.tool)) {
+      // label's height on its bar (D5c); an emoji's or an icon's handle sizes and turns it (D5d1);
+      // an Image's corner sizes it (D5d2).
+      if (
+        base.tool === 'table' ||
+        base.tool === 'signpost' ||
+        isIconTool(base.tool) ||
+        base.tool === 'image'
+      ) {
         const [point] = base.points;
         const next =
           base.tool === 'table'
             ? this.dragTable(base, drag.handle, input, drag.start)
             : isIconTool(base.tool)
               ? this.glyphDragged(base, input, drag.start)
-              : point
-                ? this.signpostAt(base, input.pane, point.time, input.y)
-                : null;
+              : base.tool === 'image'
+                ? this.imageDragged(base, drag.handle, input, drag.start)
+                : point
+                  ? this.signpostAt(base, input.pane, point.time, input.y)
+                  : null;
         if (!next) return;
         drag.current = [next];
         this.update();

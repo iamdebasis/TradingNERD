@@ -143,6 +143,15 @@ export const ANNOTATION_TOOLS = [
 ] as const;
 
 /**
+ * The Content section of TradingView's Annotation group, after its Text and notes ("CONTENT":
+ * Image, Post, Idea in its menu's image of spring 2026; Image, Tweet, Idea in its Help Center's
+ * of September 2025): the Image, a picture of one's own on the chart, a point at its centre with
+ * its box's size on the screen (`DrawingImage`; docs/SPEC.md §5.27, D5d2). Its Post and Idea show
+ * an X post or a TradingView idea fetched from their sites, left out (docs/SPEC.md §3).
+ */
+export const CONTENT_TOOLS = ['image'] as const;
+
+/**
  * TradingView's Icons group, the toolbar's group after its Annotation group (its Help Center,
  * Drawing tools available, its image of August 2026; How to chart with emojis, its images of
  * September 2025): an emoji and an icon, each placed from its panel's Emojis or Icons tab, a
@@ -151,15 +160,21 @@ export const ANNOTATION_TOOLS = [
  */
 export const ICON_TOOLS = ['emoji', 'icon'] as const;
 
-/** Every tool a drawing can be made with (a later milestone adds measuring). */
+/**
+ * Every tool a drawing can be made with, in the toolbar's order (a later milestone adds
+ * measuring).
+ */
 export const DRAWING_TOOLS = [
   ...TREND_LINE_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
+  ...CONTENT_TOOLS,
   ...ICON_TOOLS,
 ] as const;
 export type DrawingTool = (typeof DRAWING_TOOLS)[number];
-export type AnnotationTool = (typeof ANNOTATION_TOOLS)[number];
+export type ContentTool = (typeof CONTENT_TOOLS)[number];
+/** A tool of the Annotation group: its Text and notes (`ANNOTATION_TOOLS`) or its Content. */
+export type AnnotationTool = (typeof ANNOTATION_TOOLS)[number] | ContentTool;
 export type IconTool = (typeof ICON_TOOLS)[number];
 export type NoteTool = (typeof NOTE_TOOLS)[number];
 export type PitchforkTool = (typeof PITCHFORK_TOOLS)[number];
@@ -219,9 +234,20 @@ export function isGeometricTool(value: unknown): value is GeometricTool {
   return typeof value === 'string' && (GEOMETRIC_TOOLS as readonly string[]).includes(value);
 }
 
-/** In TradingView's Annotation group: its toolbar button and menu (D5a). */
+/**
+ * In TradingView's Annotation group: its toolbar button and menu (D5a), its Text and notes and
+ * its Content (D5d2).
+ */
 export function isAnnotationTool(value: unknown): value is AnnotationTool {
-  return typeof value === 'string' && (ANNOTATION_TOOLS as readonly string[]).includes(value);
+  return (
+    typeof value === 'string' &&
+    ((ANNOTATION_TOOLS as readonly string[]).includes(value) || isContentTool(value))
+  );
+}
+
+/** In the Annotation group's Content section: the Image (D5d2). */
+export function isContentTool(value: unknown): value is ContentTool {
+  return typeof value === 'string' && (CONTENT_TOOLS as readonly string[]).includes(value);
 }
 
 /** In TradingView's Icons group: an emoji or an icon (D5d1). */
@@ -301,6 +327,9 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'flag-mark': 'Flag mark',
   table: 'Table',
   signpost: 'Signpost',
+  // Its menu's row, its dialog's title and its Object tree row (TradingView's blog, Adding images
+  // to the chart, June 2022, and its Help Center's images of September 2025).
+  image: 'Image',
   // The Object tree's rows for an emoji, "Emoji" (TradingView's blog image of 2022); an icon's,
   // its Charting Library tool's name (no image shows one; provisional §11).
   emoji: 'Emoji',
@@ -341,7 +370,9 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * (TradingView's image of a selected one, September 2025: its time and price marks at its top
  * left corner); a Signpost's bar, its price only where there's no bar (D5c). An emoji's and an
  * icon's centre, which they're turned and sized round (the Charting Library's Emoji and Icon
- * tools, one point each; D5d1).
+ * tools, one point each; D5d1). An image's centre, its box round it (D5d2; TradingView's pictures
+ * pasted on its chart, its idea of July 2022's images, centred at the pane's middle height; the
+ * Charting Library's linetoolimage keeps its box's cssWidth and cssHeight).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -387,6 +418,7 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'flag-mark': 1,
   table: 1,
   signpost: 1,
+  image: 1,
   emoji: 1,
   icon: 1,
 };
@@ -897,6 +929,14 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
     styledLine: false,
     textColor: false,
   },
+  // D5d2. The Image: Style (its picture, shown in a frame and replaced by a click on it, and its
+  // Transparency) and Visibility, its name and a pencil over them (TradingView's blog, Adding
+  // images to the chart, June 2022, its image of the dialog; its Help Center, How to insert
+  // images on the chart, September 2025: visibility, renaming, transparency, "replace it with
+  // another one by clicking on the preview area"): no Text or Coordinates tab, nothing to color.
+  // Its floating toolbar Templates, Settings, Lock, Remove and More, as an X post's in
+  // TradingView's image of spring 2026 (its own isn't seen: provisional §11).
+  image: { ...NO_OPTIONS, coordinates: false, styledLine: false },
   // D5d1. An emoji: Coordinates and Visibility, nothing to color (its picture is Twemoji's); an
   // icon: Style (its color), Coordinates and Visibility, its color on its floating toolbar (the
   // Charting Library's Emoji and Icon tools: an emoji, or an icon and its color, with a size
@@ -1108,6 +1148,14 @@ export interface DrawingStyle {
   label: DrawingLabel;
   /** A Signpost's Emoji pin (D5d1; protocol 28). */
   pin: DrawingPin;
+  /**
+   * An image's Transparency, a whole number from 0 (the picture as it is) to 100 (not seen), its
+   * Style tab's slider (D5d2; protocol 29): TradingView's Image dialog and its settings' Style
+   * tab (its Help Center, How to insert images on the chart, and its blog, June 2022), 0 at
+   * first (the Charting Library docs, linetoolimage: transparency 0). Every other tool's is 0
+   * and unused.
+   */
+  transparency: number;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -1239,6 +1287,7 @@ const BASE_STYLE: DrawingStyle = {
     border: DRAWING_BLUE,
   },
   pin: { on: false, emoji: PIN_EMOJI, plate: DRAWING_BLUE },
+  transparency: 0,
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -1799,6 +1848,61 @@ export interface Drawing {
   position: number | null;
   /** An emoji's or an icon's look (D5d1; see `DrawingGlyph`); null for every other tool. Protocol 28. */
   glyph: DrawingGlyph | null;
+  /** An image's picture and box (D5d2, protocol 29; see `DrawingImage`); null for other tools. */
+  image: DrawingImage | null;
+}
+
+/**
+ * An image's picture and its box (D5d2; protocol 29): the picture's file as the gateway keeps it
+ * in `data/images/` (`isImageFile`), named by its contents so each picture is kept once; the
+ * picture's own size in pixels, whose shape its box keeps as a corner is dragged; and its box on
+ * the screen in CSS px, round its one point, whatever the chart's zoom (the Charting Library docs,
+ * linetoolimage: cssWidth and cssHeight; TradingView's pictures pasted on its chart keep their
+ * size as it zooms: the third-party report of March 2026, provisional §11).
+ */
+export interface DrawingImage {
+  /** `<its SHA-256 in hex>.<png, jpg or webp>`. */
+  file: string;
+  /** The picture's own width and height in pixels, 1 to MAX_IMAGE_PIXELS each. */
+  fileWidth: number;
+  fileHeight: number;
+  /** Its box's width and height in CSS px, MIN_IMAGE_SIDE to MAX_IMAGE_SIDE each. */
+  width: number;
+  height: number;
+}
+
+/**
+ * A picture's own size at most, each way, in pixels: "the maximum resolution is 2000x2000
+ * pixels" (TradingView's Help Center, How to insert images on the chart, September 2025).
+ */
+export const MAX_IMAGE_PIXELS = 2000;
+/**
+ * A picture's file at most this many bytes: "Max size 2MB" (TradingView's Image dialog, its
+ * image of September 2025), read as 2 MiB (provisional §11).
+ */
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+/** An image's box, each side, at least and at most this many CSS px (ours: provisional §11). */
+export const MIN_IMAGE_SIDE = 1;
+export const MAX_IMAGE_SIDE = 10_000;
+
+/** A picture's kinds, by the file name's ending: JPG, PNG or WEBP (TradingView's Image dialog). */
+export const IMAGE_TYPES = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+} as const;
+export type ImageExtension = keyof typeof IMAGE_TYPES;
+
+const IMAGE_FILE = /^[0-9a-f]{64}\.(png|jpg|webp)$/;
+
+/** A picture's file name as the gateway keeps it: its SHA-256 in hex, then its kind. */
+export function isImageFile(value: unknown): value is string {
+  return typeof value === 'string' && IMAGE_FILE.test(value);
+}
+
+/** A picture's content type, from its file name's ending. */
+export function imageContentType(file: string): (typeof IMAGE_TYPES)[ImageExtension] {
+  return IMAGE_TYPES[file.slice(file.lastIndexOf('.') + 1) as ImageExtension] ?? 'image/png';
 }
 
 /**
@@ -1905,7 +2009,23 @@ export function newDrawing(
     table: tool === 'table' ? newTable() : null,
     position: tool === 'signpost' ? SIGNPOST_POSITION : null,
     glyph: isIconTool(tool) ? newGlyph() : null,
+    image: null,
   };
+}
+
+/**
+ * A new image (D5d2): its picture's box round `centre`, under the chart's bars, as TradingView
+ * draws a picture put on its chart (its blog, Adding images to the chart, June 2022: its image
+ * of one behind the candles; a third-party idea of 2021 fades one into a background, with no
+ * "Send to back"), in the Image's defaults otherwise.
+ */
+export function newImageDrawing(
+  id: string,
+  centre: DrawingPoint,
+  image: DrawingImage,
+  pane: string | null = null,
+): Drawing {
+  return { ...newDrawing(id, 'image', [centre], pane), below: true, image: { ...image } };
 }
 
 let idCount = 0;
@@ -2079,6 +2199,8 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     middleLine: parseLine(value.middleLine, base.middleLine),
     label: parseLabel(value.label, base.label),
     pin: parsePin(value.pin, base.pin),
+    // Protocol 29: an older file's is 0, the picture as it is.
+    transparency: Math.round(number(value.transparency, 0, 100, base.transparency)),
   };
 }
 
@@ -2152,6 +2274,9 @@ export function parseDrawing(value: unknown): Drawing | null {
   if (pane !== null && (typeof pane !== 'string' || pane.length === 0 || pane.length > 64)) {
     return null;
   }
+  // An image is its picture: without one it's no drawing.
+  const image = tool === 'image' ? parseImage(value.image) : null;
+  if (tool === 'image' && !image) return null;
   return {
     id,
     tool,
@@ -2171,6 +2296,29 @@ export function parseDrawing(value: unknown): Drawing | null {
     table: tool === 'table' ? parseTable(value.table) : null,
     position: tool === 'signpost' ? number(value.position, -100, 100, SIGNPOST_POSITION) : null,
     glyph: isIconTool(tool) ? parseGlyph(value.glyph) : null,
+    image,
+  };
+}
+
+/**
+ * An image's picture and box as stored, or null when it isn't one: its file named as the gateway
+ * names them, its own size whole pixels within MAX_IMAGE_PIXELS, its box within MIN_IMAGE_SIDE
+ * and MAX_IMAGE_SIDE (a side outside them is brought to the nearer).
+ */
+export function parseImage(value: unknown): DrawingImage | null {
+  if (!isRecord(value) || !isImageFile(value.file)) return null;
+  const pixels = (side: unknown): side is number =>
+    typeof side === 'number' && Number.isInteger(side) && side >= 1 && side <= MAX_IMAGE_PIXELS;
+  const { fileWidth, fileHeight, width, height } = value;
+  if (!pixels(fileWidth) || !pixels(fileHeight)) return null;
+  if (typeof width !== 'number' || !Number.isFinite(width)) return null;
+  if (typeof height !== 'number' || !Number.isFinite(height)) return null;
+  return {
+    file: value.file,
+    fileWidth,
+    fileHeight,
+    width: Math.min(MAX_IMAGE_SIDE, Math.max(MIN_IMAGE_SIDE, width)),
+    height: Math.min(MAX_IMAGE_SIDE, Math.max(MIN_IMAGE_SIDE, height)),
   };
 }
 

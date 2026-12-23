@@ -5,8 +5,9 @@ import type { DrawingTool } from '@tradingnerd/core';
  * Lines tools (the user's screenshot of its menu), ⌥⇧R for the Rectangle (D4a), Ctrl/⌘ + Z to
  * undo and Ctrl+Y or ⌘⇧Z to redo, Ctrl+Alt+H (⌘⌥H) to hide every drawing, Escape to let go,
  * Delete (a Mac's delete key is Backspace) to remove the selection, and Ctrl/⌘ + C and V to copy
- * and paste drawings (D3a; Charting Library shortcuts: "Copy selected object", "Paste object").
- * The arrows that move the selection are the chart's own keys (packages/chart, keyboard.ts).
+ * and paste drawings (D3a; Charting Library shortcuts: "Copy selected object", "Paste object"),
+ * which the browser's copy and paste events carry out since D5d2 (chartClipboard.ts). The arrows
+ * that move the selection are the chart's own keys (packages/chart, keyboard.ts).
  */
 export type DrawingKeyAction =
   | { kind: 'tool'; tool: DrawingTool }

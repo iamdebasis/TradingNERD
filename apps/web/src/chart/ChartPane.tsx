@@ -1,10 +1,17 @@
 import { ChartController } from '@tradingnerd/chart';
-import { isEmoji, parseResolution, type SymbolInfo, type TableCell } from '@tradingnerd/core';
+import {
+  isEmoji,
+  isImageFile,
+  parseResolution,
+  type SymbolInfo,
+  type TableCell,
+} from '@tradingnerd/core';
 import type { SymbolContext } from '@tradingnerd/indicators';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { marketApi, searchApi } from '../data/api';
+import { imageSrc, marketApi, searchApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
-import { DrawingMenu, selectAdded } from '../drawings/DrawingMenu';
+import { type ChartProblem, installChartClipboard } from '../drawings/chartClipboard';
+import { DrawingMenu } from '../drawings/DrawingMenu';
 import { DrawingSettingsDialog, SelectedDrawingsDialog } from '../drawings/DrawingSettingsDialog';
 import { DrawingTextEditor } from '../drawings/DrawingTextEditor';
 import { drawingKeyAction } from '../drawings/drawingKeys';
@@ -17,6 +24,7 @@ import {
 } from '../drawings/drawingStore';
 import { FavoritesToolbar } from '../drawings/FavoritesToolbar';
 import { FloatingToolbar } from '../drawings/FloatingToolbar';
+import { ImageDialog } from '../drawings/ImageDialog';
 import { emojiSrc } from '../drawings/icons';
 import { useObjectTree } from '../drawings/objectTreeStore';
 import { TemplateDialogsHost } from '../drawings/TemplateMenu';
@@ -61,6 +69,9 @@ declare global {
     };
   }
 }
+
+/** How long a paste or a drop that couldn't be placed says why (ours; provisional §11). */
+const CHART_PROBLEM_MS = 6_000;
 
 /** Until the symbol resolves, Volume's title names no coin. */
 const NO_SYMBOL: SymbolContext = { base: '', hasVolume: true };
@@ -209,6 +220,8 @@ export function ChartPane({
       onScripts: scriptsChanged,
       // The emojis' pictures, which the app serves itself (D5d1).
       emojiUrl: (emoji) => (isEmoji(emoji) ? emojiSrc(emoji) : null),
+      // The Image's pictures, which the gateway keeps (D5d2).
+      imageUrl: (file) => (isImageFile(file) ? imageSrc(file) : null),
       drawings: {
         onEdit: (list) => drawingStore.edit(list),
         onSelect: (ids) => drawingStore.setSelection(ids),
@@ -481,22 +494,37 @@ export function ChartPane({
           drawingStore.toggleHide();
           return;
         case 'copy':
-          // Text selected on the page is the browser's to copy.
+          // ⌘C's copy event puts the drawings on the computer's clipboard (chartClipboard.ts).
+          // They're kept here too, for a browser that sends none with nothing selected (old
+          // WebKit). Text selected on the page is the browser's to copy.
           if (window.getSelection()?.isCollapsed === false) return;
-          if (drawingStore.copy(chart.selectedDrawings())) event.preventDefault();
+          drawingStore.copy(chart.selectedDrawings());
           return;
-        case 'paste': {
-          const pasted = drawingStore.paste();
-          if (pasted.length === 0) return;
-          event.preventDefault();
-          selectAdded(chart, pasted);
+        case 'paste':
+          // The paste event's (chartClipboard.ts): ⌘V taken on its key would keep a picture on
+          // the clipboard from ever reaching the page (D5d2).
           return;
-        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [chart]);
+
+  // Copy, paste and pictures dropped on the chart, through the browser's events (D5d2). One
+  // that can't be placed says why at the chart's foot for a while, a new one restarting it.
+  const [chartProblem, setChartProblem] = useState<(ChartProblem & { key: number }) | null>(null);
+  useEffect(() => {
+    const element = container.current;
+    if (!chart || !element) return;
+    return installChartClipboard(chart, element, (problem) =>
+      setChartProblem((before) => ({ ...problem, key: (before?.key ?? 0) + 1 })),
+    );
+  }, [chart]);
+  useEffect(() => {
+    if (!chartProblem) return;
+    const timer = setTimeout(() => setChartProblem(null), CHART_PROBLEM_MS);
+    return () => clearTimeout(timer);
+  }, [chartProblem]);
 
   const actions = useMemo(
     (): RowActions => ({
@@ -637,6 +665,7 @@ export function ChartPane({
           />
         )}
       <TemplateDialogsHost />
+      {drawings.imageDialog && <ImageDialog chart={chart} />}
       {prefs.favorites.length > 0 && (
         <FavoritesToolbar
           favorites={prefs.favorites}
@@ -644,11 +673,21 @@ export function ChartPane({
           rightInset={chart?.priceAxisWidth() ?? 0}
         />
       )}
-      {drawingsProblem && (
-        <div className={styles.drawingsNotice} role="status">
-          <span className={styles.noticeWhat}>{drawingsProblem.what}</span>{' '}
-          {drawingsProblem.why.replace(/[.\s]*$/, '.')} Trying again every{' '}
-          {DRAWINGS_RETRY_MS / 1000} s.
+      {(drawingsProblem || chartProblem) && (
+        <div className={styles.notices}>
+          {drawingsProblem && (
+            <div className={styles.drawingsNotice} role="status">
+              <span className={styles.noticeWhat}>{drawingsProblem.what}</span>{' '}
+              {drawingsProblem.why.replace(/[.\s]*$/, '.')} Trying again every{' '}
+              {DRAWINGS_RETRY_MS / 1000} s.
+            </div>
+          )}
+          {chartProblem && (
+            <div key={chartProblem.key} className={styles.drawingsNotice} role="alert">
+              <span className={styles.noticeWhat}>{chartProblem.what}</span>{' '}
+              {chartProblem.why.replace(/[.\s]*$/, '.')}
+            </div>
+          )}
         </div>
       )}
       {barTip && (

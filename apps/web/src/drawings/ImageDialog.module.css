@@ -1,0 +1,189 @@
+/*
+ * The Image dialog and the Image's Style tab (D5d2), measured from TradingView's own images of
+ * them: its blog's of June 2022, at 2 device px a CSS px, and its Help Center's of September 2025,
+ * at 2.2 (the same sizes: its dashed zone is Chromium's own 1 px dashed border at 2.2, pixel for
+ * pixel, checked 20 December 2026). In CSS px: the dialog 380 wide and 403 tall; the zone 339 ×
+ * 189, 20 px in and 20 under the title's row, corners 4, filled #F9F9F9 and edged 1 px dashed
+ * #DBDBDB; "Choose image" 16 px, its capitals' top 64.5 px under the zone's top, then 16 px lower
+ * "JPG, PNG or WEBP" and "Max size 2MB", 14 px on 21 px lines in #9C9C9C; the Transparency row,
+ * 14 px, centred 29.5 px under the zone, its slider 180 px wide at the right: a 10 px track edged
+ * 1 px in the blue, a checkerboard of 4 px squares under a gradient from clear to the blue, a
+ * 12 px thumb ringed 2 px; the divider 336 px down; the footer as our dialogs' (34 px buttons, 12
+ * apart, 16 px over and under). The light theme's colors turned dark as the Object tree's are
+ * (docs/SPEC.md §7.8): white to the popup's, its #F9F9F9 halfway to --color-gutter as it's
+ * halfway from white to #F2F2F2, its #DBDBDB to --color-chip, its black to --color-text, its grey
+ * to --color-text-secondary. The dark colors are provisional (§11).
+ */
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  border-radius: 6px;
+  background: var(--color-popup);
+  box-shadow: 0 4px 24px rgb(0 0 0 / 50%);
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.body {
+  padding: 20px 20px 24px;
+}
+
+/* The zone a picture is chosen in, dropped on or pasted into; the picture once it's chosen. */
+.zone {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 189px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px dashed var(--color-chip);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-popup), var(--color-gutter));
+  color: var(--color-text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+/* Under the pointer or the keyboard's focus, and while a picture is dragged over it (ours). */
+.zone:hover,
+.zone:focus-visible {
+  border-color: var(--color-field-border);
+  outline: none;
+}
+
+.zone[data-over] {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 12%, var(--color-popup));
+}
+
+.choose {
+  display: block;
+  margin-top: 57px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.hint {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.choose + .hint {
+  margin-top: 16px;
+}
+
+/* The picture, whole, as big as the zone lets it be (the blog's image of the Style tab). */
+.preview {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  object-fit: contain;
+}
+
+.problem {
+  margin: 8px 0 0;
+  color: var(--color-unavailable);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 34px;
+  margin-top: 13px;
+}
+
+/*
+ * Transparency: 0 at the right, where the blue is solid, as TradingView's slider shows the
+ * picture's opacity (the input runs right to left, so its value is the transparency).
+ */
+.slider {
+  flex: none;
+  width: 180px;
+  height: 12px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* The settings' Style tab's: about 148 px in TradingView's blog image of June 2022. */
+.narrow {
+  width: 148px;
+}
+
+.slider:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.slider::-webkit-slider-runnable-track {
+  box-sizing: border-box;
+  height: 10px;
+  border: 1px solid var(--color-accent);
+  border-radius: 5px;
+  background:
+    linear-gradient(to right, transparent, var(--color-accent)),
+    repeating-conic-gradient(#8c8c8c 0% 25%, #dbdbdb 0% 50%) 0 0 / 8px 8px;
+}
+
+.slider::-moz-range-track {
+  box-sizing: border-box;
+  height: 10px;
+  border: 1px solid var(--color-accent);
+  border-radius: 5px;
+  background:
+    linear-gradient(to right, transparent, var(--color-accent)),
+    repeating-conic-gradient(#8c8c8c 0% 25%, #dbdbdb 0% 50%) 0 0 / 8px 8px;
+}
+
+.slider::-webkit-slider-thumb {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin-top: -2px;
+  border: 2px solid var(--color-text);
+  border-radius: 50%;
+  appearance: none;
+  background: var(--color-popup);
+}
+
+.slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--color-text);
+  border-radius: 50%;
+  background: var(--color-popup);
+}
+
+/* Cancel and Ok at the footer's right. */
+.end {
+  margin-left: auto;
+}
+
+/* Ok while the picture is still on its way to the gateway. */
+.ok[aria-busy="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/*
+ * The Style tab of an Image's settings (the blog's image of June 2022): the picture in the zone,
+ * 40 px under the tabs; clicking it chooses another.
+ */
+.styleTab {
+  padding-top: 28px;
+}

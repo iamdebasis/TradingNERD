@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test as base, expect, type Page, type Route, type WebSocketRoute } from '@playwright/test';
 import {
   type Bar,
@@ -13,11 +14,15 @@ import {
   type ExchangeSummary,
   evaluateFormula,
   type FlagState,
+  imageContentType,
   isComplete,
+  isImageFile,
   type LogoStatus,
   layoutDrawingOf,
+  MAX_IMAGE_BYTES,
   MarketSchedule,
   type OlderCapsStatus,
+  PICTURE_PROBLEMS,
   PROTOCOL_VERSION,
   parseDrawingsRemoval,
   parseFlagState,
@@ -28,6 +33,7 @@ import {
   parseToolTemplates,
   parseWatchlist,
   parseWatchlistName,
+  readPicture,
   replaceSymbols,
   SEARCH_PAGE_SIZE,
   type SearchCategory,
@@ -626,6 +632,18 @@ export interface MockMarket {
   templates: DrawingTemplates;
   /** Every templates save the page made, in order. */
   readonly templateSaves: ToolTemplates[];
+  /**
+   * The Image's pictures kept, by file name, as POST /api/images keeps them and GET
+   * /api/images/:file sends them (D5d2): never the real data/images/.
+   */
+  readonly images: Map<string, Buffer>;
+  /** The bytes of every picture the page sent to POST /api/images, in order. */
+  readonly imageUploads: Buffer[];
+  /**
+   * While set, POST /api/images fails: unreachable, or answered with this status and message
+   * (the gateway's).
+   */
+  failImages(failure: 'unreachable' | { status: number; message: string } | null): void;
   /** Every flag state the page saved, in order. */
   readonly flagSaves: FlagState[];
   /** While true, watchlist loads fail as if the gateway were unreachable. */
@@ -809,6 +827,9 @@ class MockGateway implements MockMarket {
   readonly drawingRemovals: DrawingsRemoval[] = [];
   templates: DrawingTemplates = { tools: {} };
   readonly templateSaves: ToolTemplates[] = [];
+  readonly images = new Map<string, Buffer>();
+  readonly imageUploads: Buffer[] = [];
+  private failingImages: 'unreachable' | { status: number; message: string } | null = null;
   readonly barRequests: URLSearchParams[] = [];
   readonly barSubscriptions: [string, string][] = [];
   readonly barSymbols: [string, string][] = [];
@@ -985,6 +1006,39 @@ class MockGateway implements MockMarket {
         return route.fulfill({ json: saved });
       }
       return route.fulfill({ json: this.templates });
+    });
+    // The Image's pictures (D5d2; apps/gateway/src/routes/images.ts), kept here as the gateway
+    // keeps them, by their SHA-256: never the real data/images/.
+    await this.page.route(/\/api\/images(\/[^/?]*)?$/, (route) => {
+      const request = route.request();
+      const bad = (status: number, message: string) =>
+        route.fulfill({ status, json: { error: 'bad_request', message } });
+      if (request.method() === 'POST') {
+        const bytes = request.postDataBuffer() ?? Buffer.alloc(0);
+        this.imageUploads.push(bytes);
+        const failure = this.failingImages;
+        if (failure === 'unreachable') return route.abort('connectionrefused');
+        if (failure) return bad(failure.status, failure.message);
+        if (bytes.length > MAX_IMAGE_BYTES) return bad(413, PICTURE_PROBLEMS.bytes);
+        const picture = readPicture(bytes);
+        if (typeof picture === 'string') return bad(400, PICTURE_PROBLEMS[picture]);
+        const file = `${createHash('sha256').update(bytes).digest('hex')}.${picture.type}`;
+        this.images.set(file, bytes);
+        return route.fulfill({ json: { file, ...picture } });
+      }
+      const file = decodeURIComponent(new URL(request.url()).pathname.split('/')[3] ?? '');
+      const bytes = isImageFile(file) ? this.images.get(file) : undefined;
+      if (!bytes) {
+        return route.fulfill({
+          status: 404,
+          json: { error: 'not_found', message: 'No such image' },
+        });
+      }
+      return route.fulfill({
+        body: bytes,
+        contentType: imageContentType(file),
+        headers: { 'x-content-type-options': 'nosniff' },
+      });
     });
     // The user's lists, as the gateway keeps them (apps/gateway/src/routes/watchlist.ts).
     await this.page.route(/\/api\/watchlists(\/[^?]*)?$/, (route) => {
@@ -1309,6 +1363,10 @@ class MockGateway implements MockMarket {
     this.failingDrawings = failing;
   }
 
+  failImages(failure: 'unreachable' | { status: number; message: string } | null): void {
+    this.failingImages = failure;
+  }
+
   refusedWatchlistLoads(): number {
     return this.refusedLoads;
   }
@@ -1514,6 +1572,8 @@ export interface ChartState {
   paneHeight: number;
   /** The symbol's bars drawn: false while the Object tree's eye hides them (D3c3). */
   seriesVisible: boolean;
+  /** The Image's pictures kept, in or on their way (D5d2): one for each picture shown. */
+  imagePictures: number;
   lastPriceLabel: { text: string; countdown: string | null; color: string } | null;
   extendedPriceLabel: { text: string; tag: string; color: string } | null;
   sessionBands: { left: number; right: number; color: string }[];

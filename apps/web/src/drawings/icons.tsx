@@ -572,6 +572,21 @@ export function FlagMarkIcon() {
 }
 
 /**
+ * The Image (D5d2): a picture's frame, rounded, with a sun and two mountains, the far one behind,
+ * traced from TradingView's Annotation menu of spring 2026 at 2× (its Content section's Image
+ * row): a mean difference of 0.87% at 2× (docs/SPEC.md §7.8).
+ */
+export function ImageIcon() {
+  return (
+    <Icon>
+      <rect x="4.5" y="4.5" width="21" height="19" rx="3.5" />
+      <circle cx="11" cy="10" r="1.5" />
+      <path d="M5.5 21.9 11 15l7 8.5M13.96 18.59 19 12l6.5 8.5" />
+    </Icon>
+  );
+}
+
+/**
  * The Icons group's button (D5d1): a smiley, traced from TradingView's Help Center image of its
  * toolbar (How to chart with emojis, September 2025, at 2.5×): a ring 23 px across, two eyes and
  * a smile, centred as the other tools' icons. Its image of August 2026 has a heart there instead.
@@ -785,6 +800,7 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'flag-mark': FlagMarkIcon,
   table: TableIcon,
   signpost: SignpostIcon,
+  image: ImageIcon,
   emoji: IconsGroupIcon,
   icon: IconsGroupIcon,
 };
