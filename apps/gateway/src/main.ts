@@ -22,6 +22,7 @@ import { UsStocksMarket } from './stocks/UsStocksMarket.ts';
 import { DrawingsStore } from './storage/DrawingsStore.ts';
 import { DrawingTemplatesStore } from './storage/DrawingTemplatesStore.ts';
 import { FlagStore } from './storage/FlagStore.ts';
+import { ImageStore } from './storage/ImageStore.ts';
 import { LibrariesStore } from './storage/LibrariesStore.ts';
 import { ScriptsStore } from './storage/ScriptsStore.ts';
 import { SecretStore } from './storage/secrets.ts';
@@ -137,6 +138,7 @@ const flags = new FlagStore(config.dataDir, warn('data'));
 const scripts = new ScriptsStore(config.dataDir, warn('data'));
 const drawings = new DrawingsStore(config.dataDir, warn('data'));
 const drawingTemplates = new DrawingTemplatesStore(config.dataDir, warn('data'));
+const images = new ImageStore(config.dataDir, warn('data'));
 const libraries = new LibrariesStore(config.dataDir, warn('data'));
 
 const logos = new LogoService({
@@ -154,6 +156,7 @@ const app = await buildServer(config, {
   scripts,
   drawings,
   drawingTemplates,
+  images,
   libraries,
   stocks,
   olderCaps: { older: cryptocap.older, coins: cryptocap.olderCoins },
@@ -172,6 +175,16 @@ void stocks.prepare(); // with a key: its plan, the calendar, and the listings' 
 void cryptocap.prepare(); // the saved coins and their history; nothing is fetched until it's used
 // Each exchange's pair list, so the first symbol picked on it needn't wait for the download.
 for (const exchange of exchanges) void exchange.prepare?.();
+// The Image's pictures that no drawing has shown for 30 days (D5d2), removed in the background.
+void drawings
+  .imageFiles()
+  .then((used) => images.sweep(used))
+  .then((removed) => {
+    if (removed.length > 0) warn('data')(`Removed ${removed.length} unused picture(s)`);
+  })
+  .catch((error: unknown) =>
+    warn('data')(`The pictures' clean-up failed: ${(error as Error).message}`),
+  );
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {

@@ -28,6 +28,7 @@ import {
   parseScriptsIndex,
   parseScriptVersionSource,
   parseStockKeyStatus,
+  parseStoredPicture,
   parseSymbolDrawings,
   parseSymbolInfo,
   parseSymbolSearchResponse,
@@ -41,6 +42,7 @@ import {
   type SearchCategory,
   type SessionHours,
   type StockKeyStatus,
+  type StoredPicture,
   type SymbolDrawings,
   type SymbolInfo,
   type SymbolSearchResponse,
@@ -327,6 +329,30 @@ export const drawingTemplatesApi = {
 };
 
 export type DrawingTemplatesApi = typeof drawingTemplatesApi;
+
+/** Where the gateway serves an Image's picture, by its file's name (D5d2). */
+export const imageSrc = (file: string): string =>
+  `${API_PREFIX}/images/${encodeURIComponent(file)}`;
+
+/**
+ * The Image's pictures (D5d2), which the gateway keeps in data/images/: a picture's bytes sent as
+ * they are, its kind read from them there; the name it's kept under and its size answered.
+ */
+export const imagesApi = {
+  upload: async (picture: Blob): Promise<StoredPicture> =>
+    checked(
+      parseStoredPicture(
+        await getJson(`${API_PREFIX}/images`, undefined, {
+          method: 'POST',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: picture,
+        }),
+      ),
+      'picture',
+    ),
+};
+
+export type ImagesApi = typeof imagesApi;
 
 /** Flagged symbols, kept by the gateway in data/flags.json. */
 export const flagsApi = {

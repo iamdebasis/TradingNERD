@@ -3,6 +3,7 @@ import {
   type DrawingTool,
   MAX_TABLE_ROWS,
   newDrawing,
+  newImageDrawing,
   TABLE_COLUMN_WIDTH,
   TOOL_POINTS,
 } from '@tradingnerd/core';
@@ -233,6 +234,22 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(shown([signpost])).toEqual(['Templates', 'Font size']);
     expect(toolbarButtons([signpost], null).size).toBe(12);
     expect(shown([signpost], 's')).toEqual(['Templates', 'Font size']);
+  });
+
+  it('gives an Image Templates alone: it has no line, background or text (D5d2)', () => {
+    // TradingView's toolbar for an Image isn't seen; an X post's, of the same Content section, is
+    // Templates, then Settings, Lock, Remove and More (its image of spring 2026; provisional §11).
+    const image = newImageDrawing(
+      'i',
+      { time: 600, price: 10 },
+      { file: `${'a'.repeat(64)}.png`, fileWidth: 40, fileHeight: 30, width: 40, height: 30 },
+    );
+    expect(shown([image])).toEqual(['Templates']);
+    expect(toolbarButtons([image], null)).toMatchObject({ table: null, size: null, anchor: null });
+    expect(shown([image, { ...image, id: 'j' }])).toEqual(['Templates']);
+    // With a line: the line's look alone, and no Templates.
+    const line = make('l', 'trend-line');
+    expect(shown([image, line])).toEqual(shown([line]).filter((name) => name !== 'Templates'));
   });
 
   it('shows a note’s text box’s background and its text’s size', () => {

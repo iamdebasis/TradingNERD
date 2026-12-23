@@ -3,6 +3,7 @@ export * from './config.ts';
 export * from './displacement.ts';
 export * from './drawingGlyphs.ts';
 export * from './drawingGroups.ts';
+export * from './drawingImages.ts';
 export * from './drawingOrder.ts';
 export * from './drawings.ts';
 export * from './drawingTables.ts';

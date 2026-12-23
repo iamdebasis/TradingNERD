@@ -54,6 +54,7 @@ import { joinColor, splitColor } from './color';
 import styles from './Drawings.module.css';
 import { drawingStore, useDrawings } from './drawingStore';
 import { EmojiField } from './IconsPanel';
+import { ImageStyle } from './ImageDialog';
 import { RenameIcon } from './icons';
 import { LineEndField, StatsField } from './LineFields';
 import { groupLabel } from './objectTreeModel';
@@ -807,6 +808,10 @@ function StyleTab({
     return <ParallelChannelStyle style={style} onStyle={onStyle} />;
   }
   if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
+  // An Image's picture, which a click replaces, and its Transparency (D5d2).
+  if (drawing.tool === 'image') {
+    return <ImageStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
+  }
   // An icon's color (the Charting Library's Icon tool has a color; TradingView's dialog for one
   // isn't seen: provisional §11; D5d1).
   if (drawing.tool === 'icon') {

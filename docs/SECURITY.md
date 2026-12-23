@@ -17,7 +17,7 @@ tradingNerd runs on one person's Mac, for that person only.
 
 That is the whole list. Each provider also sees the Mac's IP address and which symbols are looked at; live data can't be fetched without that.
 
-**Never leaves:** the watchlists, flags, chart settings, the downloaded history, the keys (except each to its own provider), the user's Pine scripts (My scripts and their versions in `data/scripts.json`, and the open script's unsaved code, kept in the browser), the Pine libraries the user pasted (`data/libraries.json`: their code is copied by hand from TradingView's pages; the app never fetches it), the open interest kept in `data/oi/`, and anything in `data/`. ETH Zurich's dataset is put in place by hand; the app never contacts Zenodo.
+**Never leaves:** the watchlists, flags, chart settings, the downloaded history, the keys (except each to its own provider), the user's Pine scripts (My scripts and their versions in `data/scripts.json`, and the open script's unsaved code, kept in the browser), the Pine libraries the user pasted (`data/libraries.json`: their code is copied by hand from TradingView's pages; the app never fetches it), the open interest kept in `data/oi/`, the Image's pictures (`data/images/`: screenshots and photos the user chose, pasted or dropped, kept as they came, their metadata too), and anything in `data/`. ETH Zurich's dataset is put in place by hand; the app never contacts Zenodo.
 
 ## How the app keeps it so
 
@@ -37,6 +37,11 @@ That is the whole list. Each provider also sees the Mac's IP address and which s
   - **Pine scripts run in the browser,** in our own engine (`packages/pine`): a script can read only the chart's bars and the symbol's details, and has no way to reach the network, files or the page. A runaway loop stops at 500 ms per bar.
   - **A script's requests** (P4) reach only the gateway's own bars API, as the chart does: a script names a symbol and an interval, and the gateway fetches them from the providers above. A script can't name a host.
   - **Downloads are untrusted:** Binance's archive files are read through a zip reader of our own, one file each, capped at 8 MB unpacked; anything malformed is an error, never run.
+- **The Image's pictures** (D5d2) go only from the page to the gateway on this Mac (`POST /api/images`), and only the one picture chosen, pasted or dropped; the app reads no other file.
+  - **Only JPG, PNG and WEBP,** at most 2 MB and 2000 pixels a side. The kind is read from the bytes, by the page and again by the gateway, never from a file's name or the type the page gives. An SVG, which can carry script, is refused.
+  - **Kept owner-only:** each file `-rw-------`, in an owner-only `data/images/`, written whole or not at all. Its name is its SHA-256, so nothing in a name comes from the user's own file names.
+  - **Served only on this Mac,** after the same Host and Origin checks as every request, which keep other websites out, by a name that must be 64 hex characters and a kind (no paths), with its kind's content type and `nosniff`.
+  - **The clean-up** at the gateway's start removes only files named as the gateway names pictures that no drawing has shown for 30 days, and its own leftovers from a write cut short after an hour; nothing while the drawings can't be read whole.
 - **No telemetry** in the code or its dependencies.
 - **Git:**
   - `data/`, `.env` files and test output are ignored (`.gitignore`), and `data/` has never been committed.
@@ -55,7 +60,7 @@ That is the whole list. Each provider also sees the Mac's IP address and which s
 - **Commit only as the project's identity, in UTC** (AGENTS.md, "Git"), and check before any push. Never put a personal email, name, home folder or time zone into a commit or a file.
 - **Screenshots** added to the repository have account names, avatars and anything identifying covered first. Keep the pixels the tests measure, and prove nothing else changed.
 - **Never get around a block** (bot checks, rate limits, refused requests). Back off, or ask the user.
-- **Live checks against the user's app are read-only** (AGENTS.md). `data/scripts.json` holds the user's own scripts, `data/libraries.json` the libraries they pasted, `data/drawings.json` their drawings and `data/drawing-templates.json` their drawing templates: a check never saves, renames or deletes one (the browser tests fake `/api/scripts`, `/api/libraries`, `/api/drawings`, its `drop-panes`, which removes drawings from every symbol (D3c1), its `symbols` and `remove`, "Manage layout drawings" listing and removing any symbol's (D3c3), and `/api/drawing-templates`).
+- **Live checks against the user's app are read-only** (AGENTS.md). `data/scripts.json` holds the user's own scripts, `data/libraries.json` the libraries they pasted, `data/drawings.json` their drawings and `data/drawing-templates.json` their drawing templates: a check never saves, renames or deletes one (the browser tests fake `/api/scripts`, `/api/libraries`, `/api/drawings`, its `drop-panes`, which removes drawings from every symbol (D3c1), its `symbols` and `remove`, "Manage layout drawings" listing and removing any symbol's (D3c3), `/api/drawing-templates`, and `/api/images`, the Image's pictures (D5d2)). A check of its own keeps its pictures in its own `DATA_DIR`, never in the user's `data/images/`.
 
 ## Checks to run before a hand-over
 
@@ -71,6 +76,7 @@ grep -rnE "x-api-key|x-cg-(demo|pro)-api-key|APCA-API-(KEY-ID|SECRET-KEY)" apps/
 
 # Permissions: owner-only.
 stat -f '%Sp %N' data data/secrets.json
+stat -f '%Sp %N' data/images data/images/*   # once a picture is kept (D5d2)
 
 # Never committed, and pushed only to GitHub.
 git log --all --oneline -- data/ | wc -l     # 0

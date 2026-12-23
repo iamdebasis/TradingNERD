@@ -18,6 +18,7 @@ import { MarketError } from './market/types.ts';
 import { registerDrawingRoutes } from './routes/drawings.ts';
 import { registerDrawingTemplateRoutes } from './routes/drawingTemplates.ts';
 import { registerFlagRoutes } from './routes/flags.ts';
+import { registerImageRoutes } from './routes/images.ts';
 import { registerLibraryRoutes } from './routes/libraries.ts';
 import { registerLogoRoutes } from './routes/logos.ts';
 import { registerMarketRoutes } from './routes/market.ts';
@@ -31,6 +32,7 @@ import type { UsStocksMarket } from './stocks/UsStocksMarket.ts';
 import type { DrawingsStore } from './storage/DrawingsStore.ts';
 import type { DrawingTemplatesStore } from './storage/DrawingTemplatesStore.ts';
 import type { FlagStore } from './storage/FlagStore.ts';
+import type { ImageStore } from './storage/ImageStore.ts';
 import type { LibrariesStore } from './storage/LibrariesStore.ts';
 import type { ScriptsStore } from './storage/ScriptsStore.ts';
 import type { WatchlistsStore } from './storage/WatchlistsStore.ts';
@@ -48,6 +50,8 @@ export interface GatewayDeps {
   drawings?: DrawingsStore;
   /** The user's drawing templates (absent in tests that don't need them). */
   drawingTemplates?: DrawingTemplatesStore;
+  /** The Image's pictures (absent in tests that don't need them). */
+  images?: ImageStore;
   /** The Pine libraries the scripts import (absent in tests that don't need them). */
   libraries?: LibrariesStore;
   /** US stocks' Alpaca key routes (absent in tests that don't need them). */
@@ -126,6 +130,7 @@ export async function buildServer(
   if (deps.scripts) registerScriptRoutes(app, deps.scripts);
   if (deps.drawings) registerDrawingRoutes(app, deps.drawings);
   if (deps.drawingTemplates) registerDrawingTemplateRoutes(app, deps.drawingTemplates);
+  if (deps.images) await registerImageRoutes(app, deps.images);
   if (deps.libraries) registerLibraryRoutes(app, deps.libraries);
   registerLogoRoutes(app, deps.logos);
   if (deps.stocks) registerStockRoutes(app, deps.stocks);

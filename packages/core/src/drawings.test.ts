@@ -8,6 +8,7 @@ import {
   ARROW_UP_GREEN,
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
+  CONTENT_TOOLS,
   copyStyle,
   curveThroughPoints,
   DRAWING_BLUE,
@@ -26,14 +27,17 @@ import {
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
   ICON_TOOLS,
+  imageContentType,
   intervalVisibility,
   isAnnotationTool,
   isArrowMark,
   isArrowTool,
   isBrushTool,
   isClickTool,
+  isContentTool,
   isGeometricTool,
   isIconTool,
+  isImageFile,
   isLineTool,
   isNoteTool,
   isShapeTool,
@@ -42,13 +46,17 @@ import {
   MAX_DRAWING_POINTS,
   MAX_DRAWING_TEXT,
   MAX_DRAWINGS_PER_SYMBOL,
+  MAX_IMAGE_PIXELS,
+  MAX_IMAGE_SIDE,
   MAX_WRAP_WIDTH,
+  MIN_IMAGE_SIDE,
   MIN_WRAP_WIDTH,
   NOTE_TOOLS,
   newDrawing,
   newDrawingId,
   newDrawingText,
   newGlyph,
+  newImageDrawing,
   PITCHFORK_TOOLS,
   parseDrawing,
   parseDrawingStyle,
@@ -69,6 +77,7 @@ import {
   visibilityRowOf,
   visibleOn,
 } from './drawings.ts';
+import { styleWithoutText } from './drawingTemplates.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
 import { parseResolution } from './resolution.ts';
 
@@ -663,6 +672,7 @@ describe('the geometric shapes (D4a)', () => {
       ...TREND_LINE_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
+      ...CONTENT_TOOLS,
       ...ICON_TOOLS,
     ]);
     expect(D4A_SHAPES.map((tool) => TOOL_NAMES[tool])).toEqual([
@@ -1165,7 +1175,8 @@ describe('the Text (D5a)', () => {
     // blog, 5 February 2025) and the rotated rectangle's. No article for the triangle; the
     // Charting Library's properties have no style for the five.
     // Nor any of D5b's notes: a line, marker, border or flag of one look; nor D5c's Table, whose
-    // lines are a color alone, nor its Signpost; nor D5d1's emoji and icon, which have no line.
+    // lines are a color alone, nor its Signpost; nor D5d2's image and D5d1's emoji and icon,
+    // which have no line.
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'brush',
       'circle',
@@ -1173,6 +1184,7 @@ describe('the Text (D5a)', () => {
       'triangle',
       'arc',
       ...ANNOTATION_TOOLS.filter((tool) => tool !== 'text'),
+      'image',
       ...ICON_TOOLS,
     ]);
   });
@@ -1775,7 +1787,8 @@ describe('emojis, icons and the Signpost’s Emoji pin (D5d1)', () => {
 
   it('are TradingView’s Icons group, after its Annotation group, one point each', () => {
     expect(ICON_TOOLS).toEqual(['emoji', 'icon']);
-    expect(DRAWING_TOOLS.slice(-3)).toEqual(['flag-mark', 'emoji', 'icon']);
+    // The Annotation group's Text and notes, then its Content (D5d2), then the Icons.
+    expect(DRAWING_TOOLS.slice(-4)).toEqual(['flag-mark', 'image', 'emoji', 'icon']);
     expect(
       ICON_TOOLS.map((tool) => [TOOL_NAMES[tool], TOOL_POINTS[tool], toolClicks(tool)]),
     ).toEqual([
@@ -1878,9 +1891,155 @@ describe('emojis, icons and the Signpost’s Emoji pin (D5d1)', () => {
     copy.pin.on = false;
     expect(signpost.style.pin.on).toBe(true);
   });
+});
 
-  it('is protocol 28', () => {
-    expect(PROTOCOL_VERSION).toBe(28);
+describe('the Image (D5d2)', () => {
+  const centre = { time: 1_700_000_000, price: 1.5 };
+  const FILE = `${'ab'.repeat(32)}.png`;
+  const picture = { file: FILE, fileWidth: 800, fileHeight: 600, width: 400, height: 300 };
+
+  it('is the Annotation group’s Content section, after its Text and notes, one point at its centre', () => {
+    expect(CONTENT_TOOLS).toEqual(['image']);
+    const first = DRAWING_TOOLS.indexOf('image');
+    expect(DRAWING_TOOLS.slice(first - 1, first + 2)).toEqual(['flag-mark', 'image', 'emoji']);
+    expect([TOOL_NAMES.image, TOOL_POINTS.image, toolClicks('image')]).toEqual(['Image', 1, 1]);
+    expect([
+      isAnnotationTool('image'),
+      isContentTool('image'),
+      isContentTool('text'),
+      isIconTool('image'),
+      isGeometricTool('image'),
+      isNoteTool('image'),
+    ]).toEqual([true, true, false, false, false, false]);
+    expect([0, 1, 2].map((n) => pointsFit('image', n))).toEqual([false, true, false]);
+  });
+
+  it('has a Style and a Visibility tab, no Text or Coordinates, nothing to color on its toolbar', () => {
+    const image = TOOL_OPTIONS.image;
+    expect([image.styleTab, image.text, image.coordinates, image.regression]).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect([image.fill, image.toolbarFill, image.toolbarLine, image.toolbarText]).toEqual([
+      'none',
+      false,
+      false,
+      'none',
+    ]);
+    expect([image.typing, image.anchor, image.styledLine]).toEqual([false, false, false]);
+  });
+
+  it('starts under the bars with its picture and box, at Transparency 0', () => {
+    const image = newImageDrawing('i', centre, picture, 'rsi-1');
+    expect(image).toMatchObject({
+      id: 'i',
+      tool: 'image',
+      points: [centre],
+      pane: 'rsi-1',
+      below: true,
+      image: picture,
+      glyph: null,
+      table: null,
+    });
+    expect(image.style.transparency).toBe(0);
+    // Its own copy of the picture's box.
+    expect(image.image).not.toBe(picture);
+    // Every other tool has none, and no transparency to speak of.
+    expect(newDrawing('t', 'trend-line', [centre, centre]).image).toBeNull();
+    expect(defaultDrawingStyle('rectangle').transparency).toBe(0);
+  });
+
+  it('keeps its picture and box as stored, a side out of bounds brought to the nearer limit', () => {
+    const image = newImageDrawing('i', centre, picture);
+    image.style.transparency = 40;
+    const stored = JSON.parse(JSON.stringify(image));
+    expect(parseDrawing(stored)).toEqual(image);
+    // A box's sides may be fractions (a corner dragged), within 1 to 10,000 CSS px.
+    stored.image.width = 0.25;
+    stored.image.height = 123.456;
+    expect(parseDrawing(stored)?.image).toEqual({
+      ...picture,
+      width: MIN_IMAGE_SIDE,
+      height: 123.456,
+    });
+    stored.image.width = 20_000;
+    expect(parseDrawing(stored)?.image?.width).toBe(MAX_IMAGE_SIDE);
+  });
+
+  it('is no drawing without a picture it can show', () => {
+    const stored = JSON.parse(JSON.stringify(newImageDrawing('i', centre, picture)));
+    const without = (change: (image: Record<string, unknown>) => void) => {
+      const copy = JSON.parse(JSON.stringify(stored));
+      change(copy.image);
+      return parseDrawing(copy);
+    };
+    expect(parseDrawing({ ...stored, image: null })).toBeNull();
+    expect(parseDrawing({ ...stored, image: undefined })).toBeNull();
+    expect(without((image) => (image.file = 'picture.png'))).toBeNull();
+    expect(without((image) => (image.file = `${'AB'.repeat(32)}.png`))).toBeNull();
+    expect(without((image) => (image.file = `${'ab'.repeat(32)}.gif`))).toBeNull();
+    expect(without((image) => (image.file = `../${'ab'.repeat(32)}.png`))).toBeNull();
+    expect(without((image) => (image.fileWidth = MAX_IMAGE_PIXELS + 1))).toBeNull();
+    expect(without((image) => (image.fileHeight = 0))).toBeNull();
+    expect(without((image) => (image.fileWidth = 1.5))).toBeNull();
+    expect(without((image) => (image.width = Number.NaN))).toBeNull();
+    expect(without((image) => (image.height = '300'))).toBeNull();
+    // A file holding one goes aside whole, as one with any drawing it can't read does.
+    expect(parseSymbolDrawings({ symbol: 'A:B', drawings: [{ ...stored, image: null }] })).toBe(
+      null,
+    );
+  });
+
+  it('gives no other tool a picture, whatever its file says', () => {
+    const line = JSON.parse(JSON.stringify(newDrawing('t', 'trend-line', [centre, centre])));
+    line.image = picture;
+    expect(parseDrawing(line)?.image).toBeNull();
+  });
+
+  it('reads Transparency as a whole number from 0 to 100, an older file’s as 0', () => {
+    const read = (transparency: unknown) =>
+      parseDrawingStyle({ ...defaultDrawingStyle('image'), transparency }, 'image').transparency;
+    expect([read(37.6), read(-5), read(150), read('50'), read(undefined)]).toEqual([
+      38, 0, 100, 0, 0,
+    ]);
+  });
+
+  it('keeps its Transparency in a template and a tool’s last style, its picture never', () => {
+    const image = newImageDrawing('i', centre, picture);
+    image.style.transparency = 65;
+    const kept = styleWithoutText(image.style);
+    expect(kept.transparency).toBe(65);
+    expect('image' in kept).toBe(false);
+    // A style keeps its transparency when copied, its own.
+    const copy = copyStyle(image.style);
+    copy.transparency = 10;
+    expect(image.style.transparency).toBe(65);
+  });
+
+  it('names a picture’s file by its SHA-256 in hex and its kind', () => {
+    const hex = 'ab'.repeat(32);
+    expect(
+      [
+        `${hex}.png`,
+        `${hex}.jpg`,
+        `${hex}.webp`,
+        `${hex}.jpeg`,
+        `${hex}.PNG`,
+        hex,
+        `${hex}x.png`,
+      ].map(isImageFile),
+    ).toEqual([true, true, true, false, false, false, false]);
+    expect([`${hex}.png`, `${hex}.jpg`, `${hex}.webp`].map(imageContentType)).toEqual([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+    ]);
+  });
+
+  it('is protocol 29', () => {
+    expect(PROTOCOL_VERSION).toBe(29);
   });
 });
 

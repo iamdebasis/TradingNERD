@@ -9,6 +9,7 @@ import {
   MAX_DRAWING_POINTS,
   newDrawing,
   newGlyph,
+  newImageDrawing,
   type Resolution,
   removedFrom,
   withCellText,
@@ -3087,6 +3088,140 @@ describe('emojis and icons (D5d1)', () => {
       expect(engine.selection()).toEqual(['s']);
       expect(edits).toHaveLength(0);
     });
+  });
+});
+
+describe('the Image (D5d2)', () => {
+  /** A drawing's shape on a pane, as the engine has it now. */
+  function shapeOn(id: string, pane = 0) {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  }
+
+  // A picture 400 × 200 pixels shown 200 × 100 CSS px, centred on bar 30 at price 250: at
+  // (305, 250), its box 205 to 405 across and 200 to 300 down.
+  const picture = {
+    file: `${'c'.repeat(64)}.png`,
+    fileWidth: 400,
+    fileHeight: 200,
+    width: 200,
+    height: 100,
+  };
+  const image = newImageDrawing('i', { time: at(30), price: 250 }, picture);
+
+  it('shows its picture in its box round its point, a round handle at each corner', () => {
+    engine.setDrawings([image]);
+    const shape = shapeOn('i');
+    expect(shape.image?.box).toEqual({ left: 205, top: 200, right: 405, bottom: 300 });
+    expect(shape.handles).toEqual([
+      { x: 205, y: 200, point: 0, square: false },
+      { x: 405, y: 200, point: 1, square: false },
+      { x: 405, y: 300, point: 2, square: false },
+      { x: 205, y: 300, point: 3, square: false },
+    ]);
+    // Its point on the axes while selected, as a drawing of one point's.
+    expect(shape.axis).toEqual([{ x: 305, y: 250, price: 250, time: at(30) }]);
+    // Under the bars at first.
+    expect(shape.drawing.below).toBe(true);
+  });
+
+  it('keeps its size in px whatever the chart’s zoom, its point moving with the bars', () => {
+    engine.setDrawings([image]);
+    host.shift = 40;
+    engine.barsChanged();
+    expect(shapeOn('i').image?.box).toEqual({ left: 245, top: 200, right: 445, bottom: 300 });
+  });
+
+  it('is never placed by a click: its tool isn’t taken', () => {
+    engine.setSettings({ tool: 'image' });
+    expect(engine.drawingSettings().tool).toBeNull();
+    expect(engine.pointerDown(input(105, 300))).toBe(false);
+    engine.pointerUp(input(105, 300));
+    expect([edits.length, toolDone]).toEqual([0, 0]);
+  });
+
+  it('takes the pointer anywhere in its box, its corners’ handles once selected', () => {
+    engine.setDrawings([image]);
+    expect(engine.hitTest(0, 305, 250)).toEqual({ id: 'i', handle: null });
+    expect(engine.hitTest(0, 206, 201)).toEqual({ id: 'i', handle: null });
+    expect(engine.hitTest(0, 204, 250)).toBeNull();
+    expect(engine.hitTest(0, 305, 301)).toBeNull();
+    engine.select(['i']);
+    expect(engine.hitTest(0, 405, 300)).toEqual({ id: 'i', handle: 2 });
+    expect(engine.hitTest(0, 203, 198)).toEqual({ id: 'i', handle: 0 });
+  });
+
+  it('gives the press to a line over it or under it first, as a shape’s background does', () => {
+    const line = given('l', 'trend-line', [
+      [20, 250],
+      [40, 250],
+    ]);
+    engine.setDrawings([line, image]);
+    expect(engine.hitTest(0, 305, 250)).toEqual({ id: 'l', handle: null });
+    expect(engine.hitTest(0, 305, 270)).toEqual({ id: 'i', handle: null });
+    engine.setDrawings([image, line]);
+    expect(engine.hitTest(0, 305, 250)).toEqual({ id: 'l', handle: null });
+  });
+
+  it('sizes it by a corner, its shape kept, the opposite corner still, its point between bars', () => {
+    engine.setDrawings([image]);
+    engine.select(['i']);
+    // The bottom right from (405, 300) to (510, 350): 305 across from the top left, so 305 wide
+    // and 152.5 tall, its centre at (357.5, 276.25), a quarter of the way from bar 35 to 36.
+    drag([405, 300], [510, 350]);
+    const [sized] = lastEdit();
+    expect(sized?.image).toEqual({ ...picture, width: 305, height: 152.5 });
+    expect(sized?.points).toEqual([{ time: at(35) + 15, price: 223.75 }]);
+    engine.setDrawings(lastEdit());
+    expect(shapeOn('i').image?.box).toEqual({ left: 205, top: 200, right: 510, bottom: 352.5 });
+  });
+
+  it('sizes it from its top left too, the bottom right still', () => {
+    engine.setDrawings([image]);
+    engine.select(['i']);
+    drag([205, 200], [105, 180]);
+    const [sized] = lastEdit();
+    expect([sized?.image?.width, sized?.image?.height]).toEqual([300, 150]);
+    engine.setDrawings(lastEdit());
+    expect(shapeOn('i').image?.box).toEqual({ left: 105, top: 150, right: 405, bottom: 300 });
+  });
+
+  it('keeps the corner where the press took it, so it doesn’t jump', () => {
+    engine.setDrawings([image]);
+    engine.select(['i']);
+    // Pressed 2 px inside the corner, then 100 right and 50 down: the corner to (505, 350).
+    drag([403, 298], [503, 348]);
+    expect(lastEdit()[0]?.image).toMatchObject({ width: 300, height: 150 });
+  });
+
+  it('moves it by its body, by whole bars, its box kept', () => {
+    engine.setDrawings([image]);
+    drag([305, 250], [327, 240]);
+    expect(lastEdit()[0]?.points).toEqual([{ time: at(32), price: 260 }]);
+    expect(lastEdit()[0]?.image).toEqual(picture);
+  });
+
+  it('keeps a point between bars as it’s moved, by whole bars', () => {
+    const between = { ...image, points: [{ time: at(30) + 15, price: 250 }] };
+    engine.setDrawings([between]);
+    drag([308, 250], [328, 250]);
+    expect(lastEdit()[0]?.points).toEqual([{ time: at(32) + 15, price: 250 }]);
+  });
+
+  it('is in a box that touches it, across an edge with none of its corners in it', () => {
+    engine.setDrawings([image]);
+    drag([300, 150], [320, 220], { mod: true });
+    expect(engine.selection()).toEqual(['i']);
+    expect(edits).toHaveLength(0);
+  });
+
+  it('gives the bar and price a click places, for a new one’s point', () => {
+    expect(engine.pointOn(0, 308, 250)).toEqual({ time: at(30), price: 250 });
+    expect(engine.pointOn(1, 104, 60)).toEqual({ time: at(10), price: 70 });
+    host.series = [];
+    engine.barsChanged();
+    expect(engine.pointOn(0, 308, 250)).toBeNull();
   });
 });
 

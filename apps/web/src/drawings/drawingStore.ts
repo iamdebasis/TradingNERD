@@ -34,7 +34,6 @@ import {
   newGroupId,
   nextGroupName,
   normalizeGroups,
-  parseDrawing,
   placeDrawings,
   placeNewDrawings,
   type Resolution,
@@ -55,6 +54,7 @@ import { useSyncExternalStore } from 'react';
 import { type DrawingsApi, drawingsApi } from '../data/api';
 import { indicatorStore } from '../indicators/indicatorStore';
 import { readJson, writeJson } from '../lib/storage';
+import { heldDrawings } from './clipboard';
 import { type ToolStyles, toolStyles } from './toolStyles';
 
 /**
@@ -286,6 +286,12 @@ export interface DrawingsState {
    * moves it, typing on in one undo step.
    */
   typingCell: TableCell | null;
+  /**
+   * The Image dialog is open (D5d2). The Image is never a tool held to click the chart with:
+   * choosing it opens its dialog at once, as TradingView's does (its Help Center's image of the
+   * dialog; docs/SPEC.md §4.39).
+   */
+  imageDialog: boolean;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -340,6 +346,8 @@ export class DrawingStore {
   private cancelLoadRetry: (() => void) | null = null;
   /** Copy's drawings in this page, for when this browser's storage can't keep them. */
   private clipboard: readonly Drawing[] = [];
+  /** Whether a paste takes Copy's drawings before the computer's clipboard (D5d2). */
+  private copyFirst = false;
   /** Each tool's last style, which a style edit sets (D3b). */
   private readonly styles: Pick<ToolStyles, 'remember' | 'set'> | null;
   /** The selection the groups picked stand for, while they're picked. */
@@ -371,6 +379,7 @@ export class DrawingStore {
       picked: [],
       typing: null,
       typingCell: null,
+      imageDialog: false,
       canUndo: false,
       canRedo: false,
     };
@@ -562,27 +571,40 @@ export class DrawingStore {
 
   /**
    * Copy (Ctrl/⌘ + C, the menu): the drawings as they are, kept for Paste in this browser (and in
-   * this page, should its storage be off). True when there were any.
+   * this page, should its storage be off); the ones kept, none when none of them is here. What's
+   * kept is pasted before the computer's clipboard until `clipboardChanged` (D5d2): the menu's
+   * Copy doesn't write that clipboard, as its click fires no copy event, and ⌘C's copy event
+   * writes it too.
    */
-  copy(ids: readonly string[]): boolean {
+  copy(ids: readonly string[]): readonly Drawing[] {
     const chosen = new Set(ids);
     const drawings = this.value.drawings.filter((drawing) => chosen.has(drawing.id));
-    if (drawings.length === 0) return false;
+    if (drawings.length === 0) return drawings;
     this.clipboard = drawings;
     writeJson(DRAWINGS_CLIPBOARD_KEY, { version: 1, drawings });
-    return true;
+    this.copyFirst = true;
+    return drawings;
   }
 
   /** What Copy kept: this browser's, else this page's; none when nothing was copied. */
   copied(): readonly Drawing[] {
-    const stored = readJson(DRAWINGS_CLIPBOARD_KEY) as { version?: unknown; drawings?: unknown };
-    if (stored && stored.version === 1 && Array.isArray(stored.drawings)) {
-      return stored.drawings
-        .slice(0, MAX_DRAWINGS_PER_SYMBOL)
-        .map(parseDrawing)
-        .filter((drawing): drawing is Drawing => drawing !== null);
-    }
-    return this.clipboard;
+    return heldDrawings(readJson(DRAWINGS_CLIPBOARD_KEY)) ?? this.clipboard;
+  }
+
+  /**
+   * Whether a paste takes what Copy kept before what's on the computer's clipboard: since the
+   * last Copy, until `clipboardChanged` (D5d2).
+   */
+  copiedFirst(): boolean {
+    return this.copyFirst;
+  }
+
+  /**
+   * The computer's clipboard holds something newer than what Copy kept, or may (⌘C wrote the
+   * drawings there, something else was copied, the window lost focus): a paste takes it first.
+   */
+  clipboardChanged(): void {
+    this.copyFirst = false;
   }
 
   /**
@@ -591,15 +613,31 @@ export class DrawingStore {
    * every other, each with an id of its own and unlocked. One drawn on an indicator's pane comes
    * only while that indicator is on the chart. They join the group of what's picked, as
    * TradingView's pastes do (its Charting Library v32.0.0), not the groups they were copied
-   * from. The new drawings' ids, for the chart to select.
+   * from. The drawings are what Copy kept, or those given (copied on the computer's clipboard,
+   * D5d2). The new drawings' ids, for the chart to select.
    */
-  paste(): string[] {
+  paste(drawings: readonly Drawing[] = this.copied()): string[] {
     if (!this.value.symbol) return [];
     const panes = this.panes();
     return this.add(
-      this.copied().filter((drawing) => drawing.pane === null || panes.has(drawing.pane)),
+      drawings.filter((drawing) => drawing.pane === null || panes.has(drawing.pane)),
       joinPath(this.value.drawings, this.pickedItems()),
     );
+  }
+
+  /**
+   * A drawing the app made whole rather than one drawn on the chart (D5d2): an Image placed by
+   * its dialog, a paste or a drop, or a Text made of pasted text. It goes over every other in its
+   * layer and joins the group of what's picked, as a paste does; one undo step. Its id, or null
+   * with no symbol or no room left on it.
+   */
+  addDrawing(drawing: Drawing): string | null {
+    const before = this.value.drawings;
+    if (!this.value.symbol || before.length >= MAX_DRAWINGS_PER_SYMBOL) return null;
+    const added = { ...drawing, groups: joinPath(before, this.pickedItems()) };
+    this.apply(placeNewDrawings(before, [...before, added]), true);
+    this.showDrawings();
+    return added.id;
   }
 
   /**
@@ -971,6 +1009,12 @@ export class DrawingStore {
               ? { ...current, iconTool: tool }
               : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
+    // The Image is chosen, never held: its dialog opens, and the tool held is put down (D5d2).
+    if (tool === 'image') {
+      this.joining = [];
+      this.commit({ ...this.value, tool: null, prefs, imageDialog: true });
+      return;
+    }
     if (tool === null) this.joining = [];
     else if (this.value.tool === null) {
       this.joining = joinPath(this.value.drawings, this.pickedItems());
@@ -1005,6 +1049,11 @@ export class DrawingStore {
   rememberEmoji(emoji: string): void {
     if (!isEmoji(emoji)) return;
     this.setPrefs({ recentEmojis: usedFirst(this.value.prefs.recentEmojis, emoji) });
+  }
+
+  /** The Image dialog closed: by Ok, Cancel, ✕ or Escape (D5d2). */
+  closeImageDialog(): void {
+    if (this.value.imageDialog) this.commit({ ...this.value, imageDialog: false });
   }
 
   /** A drawing was finished (Keep drawing off) or let go: the cursor comes back. */

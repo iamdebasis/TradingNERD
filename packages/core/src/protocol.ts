@@ -47,8 +47,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 28: emojis and icons (D5d1): the Emoji and Icon tools, an emoji's or icon's look (`glyph`: its
  *     emoji or icon, size and angle) in every drawing, and a Signpost's Emoji pin (`pin` in every
  *     drawing's style).
+ * 29: the Image (D5d2): a picture of one's own on the chart (`image`: its file, its own size and
+ *     its box, in every drawing), its Transparency (`transparency` in every drawing's style), and
+ *     the pictures kept by the gateway (POST /api/images, GET /api/images/:file).
  */
-export const PROTOCOL_VERSION = 28;
+export const PROTOCOL_VERSION = 29;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

@@ -58,7 +58,16 @@ export class FillPrimitive implements ISeriesPrimitive<Time> {
   private shapes: readonly FillShape[] = [];
 
   constructor() {
-    this.views = [{ zOrder: () => 'bottom', renderer: () => ({ draw: (t) => this.draw(t) }) }];
+    // In the 'normal' layer's background pass, as the drawings under the bars are: over the
+    // grid and under every plot, and in the order the two had before (D5d2): after them on the
+    // price pane, whose candles come before any indicator; before them on an indicator's pane,
+    // where the fills are attached to the plot first.
+    this.views = [
+      {
+        zOrder: () => 'normal',
+        renderer: () => ({ drawBackground: (t) => this.draw(t), draw: () => {} }),
+      },
+    ];
   }
 
   attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void {

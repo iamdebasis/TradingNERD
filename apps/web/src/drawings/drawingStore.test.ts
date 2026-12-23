@@ -9,6 +9,7 @@ import {
   layoutDrawingOf,
   MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
+  newImageDrawing,
   recolorDrawing,
   type SymbolDrawings,
   TOOL_POINTS,
@@ -447,7 +448,7 @@ describe('several drawings at once (D3a)', () => {
     const store = storeOf(gateway);
     await ready(store);
     store.edit([line('a'), line('b')]);
-    expect(store.copy(['b'])).toBe(true);
+    expect(store.copy(['b'])).toHaveLength(1);
     expect(stored.has(DRAWINGS_CLIPBOARD_KEY)).toBe(true);
     await ready(store, 'BINANCE:ETHUSDT');
     const pasted = store.paste();
@@ -502,7 +503,7 @@ describe('several drawings at once (D3a)', () => {
         removeItem: () => {},
       },
     });
-    expect(store.copy(['a'])).toBe(true);
+    expect(store.copy(['a'])).toHaveLength(1);
     expect(store.paste()).toHaveLength(1);
   });
 
@@ -514,6 +515,94 @@ describe('several drawings at once (D3a)', () => {
     expect(store.clone(['d0', 'd1'])).toHaveLength(1);
     expect(store.clone(['d0'])).toEqual([]);
     expect(store.get().drawings).toHaveLength(MAX_DRAWINGS_PER_SYMBOL);
+  });
+
+  it('pastes what Copy kept before the computer’s clipboard, until that clipboard changes', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([line('a')]);
+    expect(store.copiedFirst()).toBe(false);
+    // Nothing copied: as it was.
+    expect(store.copy(['gone'])).toEqual([]);
+    expect(store.copiedFirst()).toBe(false);
+    expect(store.copy(['a'])).toEqual([line('a')]);
+    expect(store.copiedFirst()).toBe(true);
+    store.clipboardChanged();
+    expect(store.copiedFirst()).toBe(false);
+    // What Copy kept is still pasted when nothing else is (D5d2).
+    expect(store.paste()).toHaveLength(1);
+  });
+
+  it('pastes the drawings given (the computer’s clipboard’s) as Copy’s: new ids, unlocked, on panes here', async () => {
+    const store = storeOf(new FakeGateway(), () => new Set(['rsi-1']));
+    await ready(store);
+    const given = [{ ...line('a'), locked: true }, line('r', 'rsi-1'), line('m', 'macd-1')];
+    const pasted = store.paste(given);
+    expect(pasted).toHaveLength(2);
+    expect(store.get().drawings).toEqual([
+      { ...line('a'), id: pasted[0] },
+      { ...line('r', 'rsi-1'), id: pasted[1] },
+    ]);
+    // What Copy kept is left as it was.
+    expect(store.copied()).toEqual([]);
+  });
+});
+
+describe('a drawing made whole (D5d2)', () => {
+  const image = (id: string): Drawing =>
+    newImageDrawing(
+      id,
+      { time: 1_700_000_000, price: 1 },
+      { file: `${'a'.repeat(64)}.png`, fileWidth: 4, fileHeight: 3, width: 4, height: 3 },
+    );
+
+  it('goes over the others of its layer, saved, as one undo step', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.edit([line('a'), { ...line('u'), below: true }]);
+    expect(store.addDrawing(image('i'))).toBe('i');
+    expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'u', 'i']);
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')?.map((d) => d.id)).toEqual(['a', 'u', 'i']);
+    store.undo();
+    expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'u']);
+  });
+
+  it('joins the group of what’s picked, and brings back the drawings the Hide button hides', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([line('a'), line('b')]);
+    store.group([{ kind: 'drawing', id: 'a' }]);
+    store.setSelection(['a']);
+    store.setPrefs({ hideMode: 'drawings', hideOn: true });
+    store.addDrawing(image('i'));
+    expect(store.get().drawings.find((d) => d.id === 'i')?.groups).toEqual([
+      { id: expect.stringMatching(/^g/), name: 'Group 1' },
+    ]);
+    expect(drawingsHidden(store.get().prefs)).toBe(false);
+  });
+
+  it('is left out with no symbol, or with no room on it', async () => {
+    const none = storeOf(new FakeGateway());
+    expect(none.addDrawing(image('i'))).toBeNull();
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit(Array.from({ length: MAX_DRAWINGS_PER_SYMBOL }, (_, i) => line(`d${i}`)));
+    expect(store.addDrawing(image('i'))).toBeNull();
+    expect(store.get().drawings).toHaveLength(MAX_DRAWINGS_PER_SYMBOL);
+  });
+
+  it('opens the Image dialog for the Image tool, holding no tool, and closes it', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.setTool('trend-line');
+    store.setTool('image');
+    expect(store.get()).toMatchObject({ tool: null, imageDialog: true });
+    // The Annotation group's button now chooses it again (D5a).
+    expect(store.get().prefs.annotationTool).toBe('image');
+    store.closeImageDialog();
+    expect(store.get().imageDialog).toBe(false);
   });
 });
 

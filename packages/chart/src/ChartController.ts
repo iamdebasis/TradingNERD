@@ -2,7 +2,9 @@ import {
   type Bar,
   type BarClock,
   type Drawing,
+  type DrawingPoint,
   formatResolution,
+  imageFilesOf,
   isIntraday,
   type MarketSchedule,
   type PriceFormat,
@@ -49,6 +51,7 @@ import {
 import { DrawingLayer, type DrawingLayerHost } from './drawings/DrawingLayer';
 import { EmojiPictures, type EmojiUrl } from './drawings/emojiPictures';
 import type { Pt } from './drawings/geometry';
+import { ImagePictures, type ImageUrl } from './drawings/imagePictures';
 import { moveField, type TextField } from './drawings/textBox';
 import { formatCountdown, formatCrosshairTime, formatTickMark, formatValue } from './format';
 import {
@@ -217,6 +220,11 @@ export interface ChartControllerOptions {
    * app's own files; without it, emojis are written in the system's emoji font.
    */
   emojiUrl?: EmojiUrl;
+  /**
+   * Where an Image's picture is, by its file's name (D5d2): the gateway's; without it, an Image
+   * shows as a grey box.
+   */
+  imageUrl?: ImageUrl;
 }
 
 /** A snapshot of the chart's state for tests and diagnostics. */
@@ -233,6 +241,8 @@ export interface ChartDebugState {
   paneHeight: number;
   /** The symbol's bars drawn: false while the Object tree's eye hides them (D3c3). */
   seriesVisible: boolean;
+  /** The Image's pictures kept, in or on their way (D5d2): one for each picture shown. */
+  imagePictures: number;
   /** The last-price label as drawn on the price axis. */
   lastPriceLabel: { text: string; countdown: string | null; color: string } | null;
   /** The pre/post-market price line's label, when one shows. */
@@ -316,6 +326,7 @@ export class ChartController {
   private readonly drawings: DrawingEngine;
   private readonly drawingLayers = new Map<ISeriesApi<SeriesType>, DrawingLayer>();
   private readonly drawingLayerHost: DrawingLayerHost;
+  private readonly images: ImagePictures;
   /** Presses the drawings took: the chart's own drags leave them alone. */
   private readonly takenPresses = new WeakSet<PointerEvent>();
   /** The pointer whose press the drawings took, while it's down. */
@@ -457,9 +468,14 @@ export class ChartController {
     const pictures = new EmojiPictures(options.emojiUrl ?? null, () => {
       for (const layer of this.drawingLayers.values()) layer.requestUpdate();
     });
+    // Each Image's picture too (D5d2).
+    this.images = new ImagePictures(options.imageUrl ?? null, () => {
+      for (const layer of this.drawingLayers.values()) layer.requestUpdate();
+    });
     this.drawingLayerHost = {
       engine: this.drawings,
       pictures,
+      images: this.images,
       background: theme.background,
       fontFamily: theme.fontFamily,
       fontSize: theme.fontSize,
@@ -901,6 +917,7 @@ export class ChartController {
       paneWidth: pane.width,
       paneHeight: pane.height,
       seriesVisible: this.series.options().visible,
+      imagePictures: this.images.count(),
       lastPriceLabel: this.lastPrice.current(),
       extendedPriceLabel: extendedLabel(this.extendedPrice.current()),
       sessionBands: this.sessionShade.drawnBands(),
@@ -967,6 +984,36 @@ export class ChartController {
   /** The chart symbol's drawings, as the app keeps them (in drawing order, the last on top). */
   setDrawings(drawings: readonly Drawing[]): void {
     this.drawings.setDrawings(drawings);
+    // A picture no drawing shows any more gives its memory back (D5d2).
+    this.images.keepOnly(imageFilesOf(drawings));
+  }
+
+  /**
+   * Where a new Image goes (D5d2): its centre on the bar and price under a page point over the
+   * price pane (a picture dropped there), else at the price pane's middle (the Image dialog's Ok,
+   * a pasted picture: TradingView's pasted pictures sit at its pane's middle height, measured
+   * from the snapshots of its idea of July 2022; provisional §11); with the price pane's size,
+   * which its first box fits in. A Text made of pasted text goes at that middle too. Null while
+   * the pane has no bars or prices.
+   */
+  imagePlace(client?: {
+    x: number;
+    y: number;
+  }): { centre: DrawingPoint; room: { width: number; height: number } } | null {
+    const { width, height } = this.chart.paneSize(0);
+    let x = width / 2;
+    let y = height / 2;
+    if (client) {
+      const box = this.chart.chartElement().getBoundingClientRect();
+      const across = client.x - box.left;
+      const down = client.y - box.top;
+      if (across >= 0 && across < width && down >= 0 && down < height) {
+        x = across;
+        y = down;
+      }
+    }
+    const centre = this.drawings.pointOn(0, x, y);
+    return centre ? { centre, room: { width, height } } : null;
   }
 
   /**
@@ -1145,6 +1192,15 @@ export class ChartController {
        * from its top left round) and its picture's size across; null for any other drawing.
        */
       glyph: { centre: Pt; corners: Pt[]; picture: number } | null;
+      /**
+       * An Image as painted now (D5d2): its centre, its box, and its picture's state (loading,
+       * in, or none: the grey box; null before it's first painted); null for any other drawing.
+       */
+      image: {
+        centre: Pt;
+        box: { left: number; top: number; right: number; bottom: number };
+        picture: 'loading' | 'in' | 'none' | null;
+      } | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1231,6 +1287,11 @@ export class ChartController {
             centre: move(shape.glyph.centre),
             corners: shape.glyph.corners.map(move),
             picture: shape.glyph.picture,
+          },
+          image: shape.image && {
+            centre: move(shape.image.centre),
+            box: frame(shape.image.box),
+            picture: shape.drawing.image ? this.images.stateOf(shape.drawing.image.file) : null,
           },
         };
       }),

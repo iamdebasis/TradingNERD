@@ -221,10 +221,11 @@ test('lists the Annotation group after the Geometric shapes: "Text and notes" wi
   const menu = await openAnnotation(page);
   // 192 px wide, as TradingView's image of spring 2026 measures (docs/SPEC.md §7).
   expect((await menu.boundingBox())?.width).toBe(192);
-  await expect(menu.getByRole('heading')).toHaveText(['Text and notes']);
+  await expect(menu.getByRole('heading')).toHaveText(['Text and notes', 'Content']);
   // The Text first, the seven notes, the Table and the Signpost after it (D5b and D5c,
-  // notes.spec.ts, table.spec.ts and signpost.spec.ts).
-  await expect(menu.getByRole('menuitemradio')).toHaveCount(10);
+  // notes.spec.ts, table.spec.ts and signpost.spec.ts), then the Content section's Image (D5d2,
+  // images.spec.ts).
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(11);
   await expect(menu.getByRole('menuitemradio').first()).toHaveText('Text');
   await menu.getByRole('menuitemradio', { name: /^Text/ }).click();
   await expect(toolbarOf(page).getByRole('button', { name: 'Text', exact: true })).toHaveAttribute(

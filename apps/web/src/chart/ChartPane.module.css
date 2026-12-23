@@ -24,15 +24,25 @@
   pointer-events: none;
 }
 
-/* Drawings that couldn't load or be saved, said at the chart's foot until they are. TradingView
-   documents no such message but its size limit's: the place, look and words are ours,
-   provisional (docs/SPEC.md §11). */
-.drawingsNotice {
+/* The chart's notices at its foot: drawings that couldn't load or be saved, said until they
+   are, and above them a paste or a drop that couldn't be placed, said for a while (D5d2).
+   TradingView documents no such message but its size limit's: the place, look and words are
+   ours, provisional (docs/SPEC.md §11). */
+.notices {
   position: absolute;
   z-index: 3;
   bottom: 44px;
   left: 50%;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
   max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.drawingsNotice {
   padding: 8px 12px;
   border-radius: 6px;
   background: var(--color-popup);
@@ -40,8 +50,6 @@
   color: var(--color-text-secondary);
   font-size: 13px;
   line-height: 18px;
-  transform: translateX(-50%);
-  pointer-events: none;
 }
 
 .noticeWhat {

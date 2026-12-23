@@ -4,6 +4,7 @@ import {
   ARROW_TOOLS,
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
+  CONTENT_TOOLS,
   type DrawingTool,
   isAnnotationTool,
   isGeometricTool,
@@ -143,11 +144,13 @@ const SHAPE_SECTIONS: readonly ToolSection[] = [
 /**
  * The Annotation tools' menu: its Text and notes section, in TradingView's order (its image of
  * spring 2026, the last seen: "TEXT AND NOTES", sentence case): the Text (D5a), Note, Price note,
- * Pin, Table (D5c), Callout, Comment, Price label, Signpost (D5c), Flag mark (D5b). Its Content
- * section (the Image, the emoji and the icons) is a later milestone's (D5d).
+ * Pin, Table (D5c), Callout, Comment, Price label, Signpost (D5c), Flag mark (D5b); then its
+ * Content section ("CONTENT": Image, Post, Idea), the Image alone here (D5d2): its Post and Idea
+ * show posts fetched from X and TradingView, left out (docs/SPEC.md §3).
  */
 const ANNOTATION_SECTIONS: readonly ToolSection[] = [
   { name: 'Text and notes', tools: ANNOTATION_TOOLS },
+  { name: 'Content', tools: CONTENT_TOOLS },
 ];
 
 /**

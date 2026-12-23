@@ -172,6 +172,9 @@ const MENU = [
   'Flag mark',
 ];
 
+/** Its Content section's rows after them: the Image alone (D5d2, images.spec.ts). */
+const CONTENT = ['Image'];
+
 async function choose(page: Page, name: string): Promise<void> {
   const menu = await openAnnotation(page);
   await menu.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
@@ -324,18 +327,18 @@ test('lists the seven notes after the Text, with the Table and the Signpost, in 
 }) => {
   await openChart(page);
   const menu = await openAnnotation(page);
-  await expect(menu.getByRole('heading')).toHaveText(['Text and notes']);
+  await expect(menu.getByRole('heading')).toHaveText(['Text and notes', 'Content']);
   const rows = menu.getByRole('menuitemradio');
-  await expect(rows).toHaveCount(MENU.length);
+  await expect(rows).toHaveCount(MENU.length + CONTENT.length);
   expect(await rows.evaluateAll((items) => items.map((i) => (i.textContent ?? '').trim()))).toEqual(
-    MENU,
+    [...MENU, ...CONTENT],
   );
   // Each row has its icon: a drawing of its own, none the same as another's.
   const icons = await rows.evaluateAll((items) =>
     items.map((i) => i.querySelector('svg')?.innerHTML ?? ''),
   );
   expect(icons.every((icon) => icon.length > 0)).toBe(true);
-  expect(new Set(icons).size).toBe(MENU.length);
+  expect(new Set(icons).size).toBe(MENU.length + CONTENT.length);
   await page.keyboard.press('Escape');
   for (const [tool, name] of NOTES) {
     await choose(page, name);

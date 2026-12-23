@@ -15,6 +15,7 @@ export {
   type DrawingEvents,
   type DrawingSettings,
 } from './drawings/DrawingEngine';
+export type { ImageUrl } from './drawings/imagePictures';
 export type { MagnetMode } from './drawings/magnet';
 export { fieldBaseline } from './drawings/paint';
 export {
