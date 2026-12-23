@@ -295,7 +295,10 @@ describe('the pictures’ clean-up', () => {
     const foreign = [
       'notes.txt',
       'unused.json.invalid-2026-12-01T00-00-00-000Z',
-      `${picture.file.slice(0, -4).toUpperCase()}.png`,
+      // A picture's name in capitals, which the store never writes. Another picture's: a disk that
+      // ignores case, as a Mac's does by default, takes this one's in capitals for its own file
+      // (SPEC §11, item 428).
+      `${'AB'.repeat(32)}.png`,
       `${picture.file.slice(0, -4)}.gif`,
       `${picture.file}.bak`,
     ];
