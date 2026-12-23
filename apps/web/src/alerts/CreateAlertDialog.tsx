@@ -1,10 +1,17 @@
-import { parseResolution, resolutionLabel, type SymbolInfo, symbolName } from '@tradingnerd/core';
+import {
+  drawingsKey,
+  parseResolution,
+  resolutionLabel,
+  type SymbolInfo,
+  symbolName,
+} from '@tradingnerd/core';
 import { compileCached } from '@tradingnerd/pine';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { chartSettings } from '../chart/chartSettings';
 import { Dropdown } from '../chart/Dropdown';
 import { useGateway } from '../data/GatewayContext';
+import { useDrawings } from '../drawings/drawingStore';
 import { librariesStore } from '../pine/librariesStore';
 import { CloseIcon } from '../toolbar/icons';
 import styles from './AlertDialog.module.css';
@@ -13,13 +20,21 @@ import {
   type AlertDef,
   type AlertTrigger,
   conditionLabel,
+  type DrawingCondition,
+  type DrawingOperator,
+  drawingAlertText,
+  drawingConditionOf,
+  drawingOperators,
+  drawingTitle,
+  isAlertTool,
+  isPriceOperator,
   ORDER_FILL_MESSAGE,
   PRICE_OPERATORS,
   PRICE_TRIGGERS,
   type PriceCondition,
-  type PriceOperator,
   priceAlertText,
   TRIGGERS,
+  takesAlert,
   takesFills,
 } from './alertModel';
 import { type AlertSource, conditionKey, conditionOptions, conditionsOf } from './alertSources';
@@ -27,6 +42,12 @@ import { alertStore, type NewAlert } from './alertStore';
 
 /** The Source drop-down's first choice: the symbol's own price (chart indicator ids are "rsi-2"). */
 const PRICE_SOURCE = 'price';
+
+/**
+ * The third drop-down's first choice, a price of one's own in Value; its others are the chart's
+ * drawings, by id (no drawing's id has a colon: drawingStore's ids, core's ID rule).
+ */
+const VALUE_TARGET = ':value';
 
 /** The Message field's start for a condition (Pine docs, Alerts; provisional where undocumented). */
 function messageFor(
@@ -60,6 +81,13 @@ const roundTo = (value: number, decimals: number) => Number(value.toFixed(decima
  * trigger. Then the alert's name, its message, and how it notifies. An alert keeps the chart's
  * symbol and timeframe, and a copy of the script and its inputs; editing an alert changes those
  * settings, never its copy. The layout is provisional until measured (§11).
+ *
+ * On the price, a third drop-down offers Value or one of the chart's drawings that can take an
+ * alert (D6b), as TradingView's dialogs of 2025 and 2026 do ("Crossing" "Trend Line"): the
+ * drawing's own operators then ("Entering channel", "Inside rectangle"), its symbol and interval
+ * fixed as a script's, no Value, and the triggers of an alert on a script; a vertical line's
+ * "Crossing" only once (Help Center, How do I set an alert at a preset time?). Add alert and ⌥A
+ * open it on their drawing.
  */
 export function CreateAlertDialog({
   symbol,
@@ -67,6 +95,7 @@ export function CreateAlertDialog({
   info,
   sources,
   editing,
+  drawing,
   onClose,
 }: {
   symbol: string;
@@ -77,6 +106,8 @@ export function CreateAlertDialog({
   sources: readonly AlertSource[];
   /** The alert edited; null for a new one. */
   editing: AlertDef | null;
+  /** The drawing a new alert is on to start with (Add alert, ⌥A; D6b), or null for Value. */
+  drawing: string | null;
   onClose(): void;
 }) {
   const titleId = useId();
@@ -86,6 +117,7 @@ export function CreateAlertDialog({
   const dialog = useRef<HTMLDivElement>(null);
   const gateway = useGateway();
   const editedPrice = editing?.condition.kind === 'price' ? editing.condition : null;
+  const editedDrawing = editing?.condition.kind === 'drawing' ? editing.condition : null;
   const alertSymbol = editing?.symbol ?? symbol;
   // The chart's symbol details, when it's the alert's own symbol (an edited alert's may not be).
   const own = info?.id.toUpperCase() === alertSymbol.toUpperCase() ? info : null;
@@ -101,8 +133,21 @@ export function CreateAlertDialog({
     };
   }, [editing]);
   const [sourceId, setSourceId] = useState(PRICE_SOURCE);
-  const onPrice = editing ? editedPrice !== null : sourceId === PRICE_SOURCE;
-  const source = editing || onPrice ? null : (sources.find((s) => s.id === sourceId) ?? null);
+  // The chart's drawings that can take an alert, for a new one on the chart's symbol (D6b).
+  const shown = useDrawings();
+  const alertable = useMemo(
+    () =>
+      !editing && shown.status === 'ready' && shown.symbol === drawingsKey(symbol)
+        ? shown.drawings.filter(takesAlert)
+        : [],
+    [editing, shown, symbol],
+  );
+  const [targetId, setTargetId] = useState(drawing ?? VALUE_TARGET);
+  const target = alertable.find((d) => d.id === targetId) ?? null;
+  const onDrawing = editing ? editedDrawing !== null : sourceId === PRICE_SOURCE && target !== null;
+  const onPrice = editing ? editedPrice !== null : sourceId === PRICE_SOURCE && target === null;
+  const onScript = !onPrice && !onDrawing;
+  const source = editing || !onScript ? null : (sources.find((s) => s.id === sourceId) ?? null);
   const conditions = editing
     ? (copy?.conditions ?? [editing.condition])
     : (source?.conditions ?? []);
@@ -114,15 +159,29 @@ export function CreateAlertDialog({
       ? (compiled.program.alertConditions as readonly { message: string }[])
       : undefined;
   }, [editing, copy, source]);
-  const [key, setKey] = useState(() =>
-    editing && !editedPrice ? conditionKey(editing.condition) : '',
-  );
-  const condition = onPrice
-    ? null
-    : (conditions.find((c) => conditionKey(c) === key) ?? conditions[0] ?? null);
+  const [key, setKey] = useState(() => (editing?.script ? conditionKey(editing.condition) : ''));
+  const condition = onScript
+    ? (conditions.find((c) => conditionKey(c) === key) ?? conditions[0] ?? null)
+    : null;
 
-  // A price alert's operator and value; the value starts at the current price.
-  const [operator, setOperator] = useState<PriceOperator>(editedPrice?.operator ?? 'crossing');
+  // The operator, a price alert's or a drawing's: kept while the target has it, else the
+  // target's first ("Entering channel" for a channel).
+  const [operator, setOperator] = useState<DrawingOperator>(
+    editedPrice?.operator ?? editedDrawing?.operator ?? 'crossing',
+  );
+  const tool = editedDrawing?.tool ?? (target && isAlertTool(target.tool) ? target.tool : null);
+  const operators = tool ? drawingOperators(tool) : PRICE_OPERATORS;
+  const shownOperator = operators.some((op) => op.value === operator)
+    ? operator
+    : (operators[0]?.value ?? 'crossing');
+  const vertical = tool === 'vertical-line';
+  const drawingCondition: DrawingCondition | null = editedDrawing
+    ? { ...editedDrawing, operator: shownOperator }
+    : target
+      ? drawingConditionOf(target, shownOperator)
+      : null;
+
+  // A price alert's value, which starts at the current price.
   const [price, setPrice] = useState<number | null>(null);
   useEffect(() => {
     if (editing) return;
@@ -142,10 +201,20 @@ export function CreateAlertDialog({
   const value = Number(shownValue.trim().replace(',', '.'));
   const valueOk = shownValue.trim() !== '' && Number.isFinite(value);
   const priceCondition: PriceCondition | null = valueOk
-    ? { kind: 'price', operator, value: roundTo(value, precision), precision }
+    ? {
+        kind: 'price',
+        operator: isPriceOperator(shownOperator) ? shownOperator : 'crossing',
+        value: roundTo(value, precision),
+        precision,
+      }
     : null;
 
   const [trigger, setTrigger] = useState<AlertTrigger>(editing?.trigger ?? 'once');
+  // Each kind has its own triggers: one the other lacks shows as Only once, as does a vertical
+  // line's, which is crossed once.
+  const triggers = onPrice ? PRICE_TRIGGERS : TRIGGERS;
+  const shownTrigger: AlertTrigger =
+    !vertical && triggers.some((t) => t.value === trigger) ? trigger : 'once';
   const [name, setName] = useState(editing?.name ?? '');
   /**
    * What was typed in Message; null while it follows the condition, as an edited price alert's
@@ -154,6 +223,12 @@ export function CreateAlertDialog({
   const [message, setMessage] = useState<string | null>(() => {
     if (!editing) return null;
     if (editedPrice && editing.message === priceAlertText(editing.symbol, editedPrice)) return null;
+    if (
+      editedDrawing &&
+      editing.message === drawingAlertText(editing.symbol, editing.interval, editedDrawing)
+    ) {
+      return null;
+    }
     return editing.message;
   });
   const [popup, setPopup] = useState(editing?.popup ?? true);
@@ -161,12 +236,22 @@ export function CreateAlertDialog({
   const ticker = symbolName(alertSymbol);
   const shownInterval = editing?.interval ?? interval;
   const resolution = parseResolution(shownInterval);
-  const ownText = priceCondition ? priceAlertText(alertSymbol, priceCondition) : '';
+  const ownText = onDrawing
+    ? drawingCondition
+      ? drawingAlertText(alertSymbol, shownInterval, drawingCondition)
+      : ''
+    : priceCondition
+      ? priceAlertText(alertSymbol, priceCondition)
+      : '';
   const shownMessage =
-    message ?? (onPrice ? ownText : condition ? messageFor(condition, source, messages) : '');
+    message ?? (onScript ? (condition ? messageFor(condition, source, messages) : '') : ownText);
 
   const chooseCondition = (next: string) => {
     setKey(next);
+    setMessage(null);
+  };
+  const chooseTarget = (next: string) => {
+    setTargetId(next);
     setMessage(null);
   };
   const chooseSource = (next: string) => {
@@ -200,7 +285,9 @@ export function CreateAlertDialog({
     condition !== null && (condition.kind === 'calls' || condition.kind === 'calls-only');
   const canSave = onPrice
     ? priceCondition !== null
-    : condition !== null && (editing !== null || source !== null);
+    : onDrawing
+      ? drawingCondition !== null
+      : condition !== null && (editing !== null || source !== null);
 
   const save = () => {
     const common = {
@@ -210,20 +297,31 @@ export function CreateAlertDialog({
       popup,
       sound,
     };
+    // A stock's hours as its chart shows them; crypto trades around the clock.
+    const session = editing
+      ? editing.session
+      : own?.schedule
+        ? chartSettings.get().session
+        : undefined;
     let alert: NewAlert;
-    if (onPrice) {
+    if (onDrawing) {
+      // A new one takes the drawing as it is now, and follows it from there (drawingAlertSync).
+      if (!drawingCondition) return;
+      alert = {
+        ...common,
+        script: null,
+        condition: drawingCondition,
+        trigger: shownTrigger,
+        ...(session ? { session } : {}),
+        message: shownMessage,
+      };
+    } else if (onPrice) {
       if (!priceCondition) return;
-      // A stock's hours as its chart shows them; crypto trades around the clock.
-      const session = editing
-        ? editing.session
-        : own?.schedule
-          ? chartSettings.get().session
-          : undefined;
       alert = {
         ...common,
         script: null,
         condition: priceCondition,
-        trigger: trigger === 'every' ? 'every' : 'once',
+        trigger: shownTrigger === 'every' ? 'every' : 'once',
         ...(session ? { session } : {}),
         message: shownMessage,
       };
@@ -247,7 +345,11 @@ export function CreateAlertDialog({
     { value: PRICE_SOURCE, label: symbolName(symbol) },
     ...sources.map((s) => ({ value: s.id, label: s.title })),
   ];
-  const conditionText = onPrice
+  const targetOptions = [
+    { value: VALUE_TARGET, label: 'Value' },
+    ...alertable.map((d) => ({ value: d.id, label: drawingTitle(d) })),
+  ];
+  const conditionText = !onScript
     ? ownText
     : condition
       ? `${editing?.script?.title ?? source?.title ?? ''}: ${conditionLabel(condition)}`
@@ -284,12 +386,14 @@ export function CreateAlertDialog({
                   onChange={chooseSource}
                 />
               )}
-              {onPrice ? (
+              {vertical ? (
+                <div className={styles.fixed}>{operators[0]?.label}</div>
+              ) : !onScript ? (
                 <Dropdown
                   label="Condition"
-                  value={operator}
-                  options={PRICE_OPERATORS}
-                  onChange={(next) => setOperator(next as PriceOperator)}
+                  value={shownOperator}
+                  options={operators}
+                  onChange={(next) => setOperator(next as DrawingOperator)}
                 />
               ) : (
                 <Dropdown
@@ -299,6 +403,16 @@ export function CreateAlertDialog({
                   onChange={chooseCondition}
                 />
               )}
+              {editedDrawing ? (
+                <div className={styles.fixed}>{drawingTitle(editedDrawing)}</div>
+              ) : !editing && sourceId === PRICE_SOURCE && alertable.length > 0 ? (
+                <Dropdown
+                  label="Target"
+                  value={target ? target.id : VALUE_TARGET}
+                  options={targetOptions}
+                  onChange={chooseTarget}
+                />
+              ) : null}
             </div>
           </div>
           {onPrice ? (
@@ -335,25 +449,27 @@ export function CreateAlertDialog({
               </div>
             </div>
           )}
-          <div className={styles.field}>
-            <span className={styles.label}>Trigger</span>
-            {onPrice || condition?.kind === 'condition' ? (
-              <div className={styles.controls}>
-                <Dropdown
-                  label="Trigger"
-                  value={trigger}
-                  options={onPrice ? PRICE_TRIGGERS : TRIGGERS}
-                  onChange={(next) => setTrigger(next as AlertTrigger)}
-                />
-              </div>
-            ) : (
-              <p className={styles.note}>
-                {condition && takesFills(condition)
-                  ? 'On each order fill, and as the script’s alert() calls set'
-                  : 'As the script’s alert() calls set'}
-              </p>
-            )}
-          </div>
+          {!vertical && (
+            <div className={styles.field}>
+              <span className={styles.label}>Trigger</span>
+              {!onScript || condition?.kind === 'condition' ? (
+                <div className={styles.controls}>
+                  <Dropdown
+                    label="Trigger"
+                    value={shownTrigger}
+                    options={triggers}
+                    onChange={(next) => setTrigger(next as AlertTrigger)}
+                  />
+                </div>
+              ) : (
+                <p className={styles.note}>
+                  {condition && takesFills(condition)
+                    ? 'On each order fill, and as the script’s alert() calls set'
+                    : 'As the script’s alert() calls set'}
+                </p>
+              )}
+            </div>
+          )}
           <div className={styles.field}>
             <label className={styles.label} htmlFor={nameId}>
               Alert name

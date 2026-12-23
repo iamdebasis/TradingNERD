@@ -7,7 +7,9 @@ import {
   type TableCell,
 } from '@tradingnerd/core';
 import type { SymbolContext } from '@tradingnerd/indicators';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { drawingAlertMarks, markAlert } from '../alerts/alertModel';
+import { alertStore } from '../alerts/alertStore';
 import { imageSrc, marketApi, searchApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
 import { type ChartProblem, installChartClipboard } from '../drawings/chartClipboard';
@@ -241,6 +243,14 @@ export function ChartPane({
         // off once they've done their work (D6a).
         onMeasure: (state) => drawingStore.setMeasure(state),
         onModeDone: () => drawingStore.setMode(null),
+        // A drawing's clock mark opens its alert, as the alert manager's Edit does (D6b).
+        onAlertMark: (id) => {
+          const key = drawingStore.get().symbol;
+          const alert = key ? markAlert(alertStore.get().alerts, key, id) : null;
+          if (!alert) return;
+          drawingStore.endTyping();
+          alertStore.openDialog(alert.id);
+        },
       },
       // Zoom out's button shows while there's a view to go back to (D6a).
       onZoomSteps: (steps) => drawingStore.setZoomSteps(steps),
@@ -429,6 +439,13 @@ export function ChartPane({
   useEffect(() => {
     chart?.setDrawings(drawings.drawings);
   }, [chart, drawings.drawings]);
+
+  // The drawings with alerts on them show a clock mark (D6b): read again when the alerts change,
+  // not on each of the store's other changes (a pop-up, the log).
+  const alertList = useSyncExternalStore(alertStore.subscribe, () => alertStore.get().alerts);
+  useEffect(() => {
+    chart?.setDrawingAlerts(drawingAlertMarks(alertList, symbol));
+  }, [chart, alertList, symbol]);
 
   // The Object tree asks: select these drawings, open these settings; each answered once, in
   // order, once the chart is there.

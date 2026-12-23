@@ -1,5 +1,17 @@
-import { formatPrice } from '@tradingnerd/chart';
-import { type Bar, type SessionHours, symbolName } from '@tradingnerd/core';
+import { type AlertMarkState, formatPrice } from '@tradingnerd/chart';
+import {
+  type Bar,
+  type Drawing,
+  type DrawingPoint,
+  type DrawingTool,
+  drawingsKey,
+  parseResolution,
+  resolutionLabel,
+  type SessionHours,
+  symbolName,
+  TOOL_NAMES,
+  TOOL_POINTS,
+} from '@tradingnerd/core';
 import type { Inputs } from '@tradingnerd/indicators';
 import type { AlertEvent, AlertFreq } from '@tradingnerd/pine';
 
@@ -78,6 +90,195 @@ export interface PriceCondition {
   precision: number;
 }
 
+/**
+ * The drawings an alert can be set on (D6b): TradingView's lines, its parallel channel and its
+ * rectangle ("Currently, we support alerts for lines, channels, rectangles, and the Anchored
+ * VWAP", Help Center, Getting started with technical alerts; each of these tools' own page has
+ * an Alert section). The Anchored VWAP and the Fib retracement aren't drawn here yet
+ * (docs/SPEC.md §11).
+ */
+export const ALERT_TOOLS = [
+  'trend-line',
+  'ray',
+  'extended-line',
+  'horizontal-line',
+  'horizontal-ray',
+  'vertical-line',
+  'parallel-channel',
+  'rectangle',
+] as const satisfies readonly DrawingTool[];
+
+export type AlertTool = (typeof ALERT_TOOLS)[number];
+
+export const isAlertTool = (tool: unknown): tool is AlertTool =>
+  (ALERT_TOOLS as readonly unknown[]).includes(tool);
+
+/**
+ * A drawing alert's operator: a line's five, as a price alert's, and a channel's or rectangle's
+ * four for the price's place against the shape (Help Center, Learn how to configure alerts).
+ */
+export type DrawingOperator = PriceOperator | 'entering' | 'exiting' | 'inside' | 'outside';
+
+/**
+ * The parallel channel's operators, in the 2026 dialog's sentence case: "For channels: Entering
+ * channel / Exiting channel, Inside channel / Outside channel" (Help Center, Getting started with
+ * technical alerts, 2026). Its dialog of October 2025 wrote them in title case ("Entering
+ * Channel").
+ */
+const CHANNEL_OPERATORS: readonly { value: DrawingOperator; label: string }[] = [
+  { value: 'entering', label: 'Entering channel' },
+  { value: 'exiting', label: 'Exiting channel' },
+  { value: 'inside', label: 'Inside channel' },
+  { value: 'outside', label: 'Outside channel' },
+];
+
+/**
+ * The rectangle's, as its dialog of 2026 lists them (Help Center, Rectangle, its image): Greater
+ * Than "tracks when price is above the upper boundary of the rectangle", Less Than "below the
+ * lower boundary" (TradingView's blog, Rectangle alerts now support Greater than and Less than
+ * conditions, 21 August 2026).
+ */
+const RECTANGLE_OPERATORS: readonly { value: DrawingOperator; label: string }[] = [
+  { value: 'entering', label: 'Entering rectangle' },
+  { value: 'exiting', label: 'Exiting rectangle' },
+  { value: 'inside', label: 'Inside rectangle' },
+  { value: 'outside', label: 'Outside rectangle' },
+  { value: 'greater_than', label: 'Greater Than' },
+  { value: 'less_than', label: 'Less Than' },
+];
+
+/**
+ * A vertical line's one operator, shown fixed: "Symbol crosses Vertical Line … Once the line is
+ * crossed, the alert will trigger" (Help Center, How do I set an alert at a preset time?).
+ */
+const VERTICAL_OPERATORS: readonly { value: DrawingOperator; label: string }[] = [
+  { value: 'crossing', label: 'Crossing' },
+];
+
+/** A tool's operators, in its dialog's order. */
+export function drawingOperators(
+  tool: AlertTool,
+): readonly { value: DrawingOperator; label: string }[] {
+  if (tool === 'vertical-line') return VERTICAL_OPERATORS;
+  if (tool === 'parallel-channel') return CHANNEL_OPERATORS;
+  if (tool === 'rectangle') return RECTANGLE_OPERATORS;
+  return PRICE_OPERATORS;
+}
+
+export const isDrawingOperator = (tool: AlertTool, value: unknown): value is DrawingOperator =>
+  drawingOperators(tool).some((op) => op.value === value);
+
+/**
+ * An alert on a drawing: the price against the drawing's line, or its channel or rectangle. It
+ * keeps the drawing's points and name as last seen, and follows its edits: "Adjust the box, and
+ * the alert follows" (TradingView's blog, August 2026); its drawing's removal removes it ("Alerts
+ * set on the drawings will be removed too", Help Center, How can I remove all drawings & indicators
+ * from the chart?).
+ */
+export interface DrawingCondition {
+  kind: 'drawing';
+  /** The drawing's id, among the alert's symbol's drawings. */
+  drawing: string;
+  tool: AlertTool;
+  operator: DrawingOperator;
+  /** The drawing's own name (Rename), or '' for its tool's. */
+  name: string;
+  /** Its points, as many as its tool has. */
+  points: DrawingPoint[];
+}
+
+/**
+ * The drawing as the alert dialog's list of drawings names it: its own name, else its tool's, as
+ * the Object tree does ("Trendline"). TradingView's dialogs of September and October 2025 wrote
+ * "Trend Line" and "Vertical Line" there; its menus have since moved to the tools' new names
+ * (provisional, docs/SPEC.md §11).
+ */
+export const drawingTitle = (drawing: { name: string; tool: DrawingTool }): string =>
+  drawing.name || TOOL_NAMES[drawing.tool];
+
+/**
+ * The drawing as an alert's words name it: its own name as written, else its tool's in lower
+ * case, as TradingView's menu item "Add alert on trendline…" does (Help Center, How to create
+ * nested groups of drawings?, its image of October 2026; "Add alert on Fib retracement…" keeps
+ * the Fib's capital, Getting started with technical alerts, its image of May 2026). A drawing's
+ * own name there is ours (§11).
+ */
+export const drawingWord = (drawing: { name: string; tool: DrawingTool }): string =>
+  drawing.name || TOOL_NAMES[drawing.tool].toLowerCase();
+
+/** Whether points fit a tool: as many as it has, each finite. */
+export const fitsTool = (tool: AlertTool, points: readonly DrawingPoint[]): boolean =>
+  points.length === TOOL_POINTS[tool] &&
+  points.every((p) => Number.isFinite(p.time) && Number.isFinite(p.price));
+
+/**
+ * Whether a drawing can take an alert: one of ALERT_TOOLS, on the price pane (an indicator's pane
+ * has no price of the symbol's), its points whole.
+ */
+export const takesAlert = (drawing: Pick<Drawing, 'tool' | 'pane' | 'points'>): boolean =>
+  drawing.pane === null && isAlertTool(drawing.tool) && fitsTool(drawing.tool, drawing.points);
+
+/** An alert's condition on a drawing that takes one: its shape and name as they are now. */
+export const drawingConditionOf = (
+  drawing: Drawing,
+  operator: DrawingOperator,
+): DrawingCondition => ({
+  kind: 'drawing',
+  drawing: drawing.id,
+  tool: drawing.tool as AlertTool,
+  operator,
+  name: drawing.name,
+  points: drawing.points.map((p) => ({ time: p.time, price: p.price })),
+});
+
+/**
+ * The drawings of a chart's symbol with alerts on them, for their clock marks (D6b): each one
+ * active while one of its alerts is, else stopped (its alerts triggered or stopped).
+ */
+export function drawingAlertMarks(
+  alerts: readonly AlertDef[],
+  symbol: string,
+): Map<string, AlertMarkState> {
+  const key = drawingsKey(symbol);
+  const marks = new Map<string, AlertMarkState>();
+  for (const alert of alerts) {
+    if (alert.condition.kind !== 'drawing' || drawingsKey(alert.symbol) !== key) continue;
+    const id = alert.condition.drawing;
+    if (alert.status === 'active') marks.set(id, 'active');
+    else if (!marks.has(id)) marks.set(id, 'stopped');
+  }
+  return marks;
+}
+
+/**
+ * The alert a drawing's clock mark opens (D6b): the first active one on it among the chart
+ * symbol's alerts, else the first.
+ */
+export function markAlert(
+  alerts: readonly AlertDef[],
+  symbol: string,
+  drawing: string,
+): AlertDef | null {
+  const key = drawingsKey(symbol);
+  const on = alerts.filter(
+    (alert) =>
+      alert.condition.kind === 'drawing' &&
+      alert.condition.drawing === drawing &&
+      drawingsKey(alert.symbol) === key,
+  );
+  return on.find((alert) => alert.status === 'active') ?? on[0] ?? null;
+}
+
+/** The one drawing selected, when it can take an alert (Add alert, ⌥A); null otherwise. */
+export function alertDrawing(
+  drawings: readonly Drawing[],
+  selection: readonly string[],
+): Drawing | null {
+  if (selection.length !== 1) return null;
+  const drawing = drawings.find((d) => d.id === selection[0]);
+  return drawing && takesAlert(drawing) ? drawing : null;
+}
+
 /** What an alert listens to: the dialog's Condition (Help Center, Alerts on alert() function). */
 export type AlertCondition =
   /** The symbol's price against a value. */
@@ -90,7 +291,9 @@ export type AlertCondition =
   | { kind: 'fills' }
   | { kind: 'calls-only' }
   /** One of an indicator's alertcondition() calls, by its place and title. */
-  | { kind: 'condition'; index: number; title: string };
+  | { kind: 'condition'; index: number; title: string }
+  /** The price against a drawing (D6b). */
+  | DrawingCondition;
 
 /** A price alert's value as its label writes it: with the symbol's decimals. */
 export const priceText = (condition: Pick<PriceCondition, 'value' | 'precision'>): string =>
@@ -110,8 +313,32 @@ export const conditionLabel = (condition: AlertCondition): string => {
       return 'alert() function calls only';
     case 'condition':
       return condition.title;
+    case 'drawing':
+      return drawingConditionLabel(condition);
   }
 };
+
+/** The verbs of the operators whose own label names the channel or rectangle. */
+const SHAPE_VERBS: Partial<Record<DrawingOperator, string>> = {
+  entering: 'Entering',
+  exiting: 'Exiting',
+  inside: 'Inside',
+  outside: 'Outside',
+};
+
+/**
+ * A drawing alert's condition in words: its operator, then the drawing ("Crossing trendline",
+ * "Greater Than rectangle", "Entering parallel channel", "Crossing Neckline" for one renamed).
+ * TradingView's own isn't documented (provisional, docs/SPEC.md §11).
+ */
+function drawingConditionLabel(condition: DrawingCondition): string {
+  const verb = SHAPE_VERBS[condition.operator];
+  const label =
+    verb ??
+    drawingOperators(condition.tool).find((op) => op.value === condition.operator)?.label ??
+    condition.operator;
+  return `${label} ${drawingWord(condition)}`;
+}
 
 export const takesCalls = (condition: AlertCondition): boolean =>
   condition.kind === 'calls' || condition.kind === 'fills-calls' || condition.kind === 'calls-only';
@@ -145,10 +372,10 @@ export interface AlertDef {
    */
   symbol: string;
   interval: string;
-  /** The script's copy; null for a price alert. */
+  /** The script's copy; null for a price alert and a drawing alert. */
   script: AlertScript | null;
   condition: AlertCondition;
-  /** For an alertcondition() alert and a price alert. */
+  /** For an alertcondition() alert, a price alert and a drawing alert. */
   trigger: AlertTrigger;
   /**
    * A price alert's hours, the chart's Session setting when made: a stock's pre- and post-market
@@ -181,6 +408,16 @@ export const isPriceAlert = (alert: Pick<AlertDef, 'condition'>): boolean =>
   alert.condition.kind === 'price';
 
 /**
+ * An alert's symbol and timeframe as the list writes them: "BTCUSDT, 1h". A price alert's is the
+ * symbol alone (no timeframe given), as it triggers regardless of the interval.
+ */
+export function alertPlace(symbol: string, interval: string): string {
+  if (!interval) return symbolName(symbol);
+  const resolution = parseResolution(interval);
+  return `${symbolName(symbol)}, ${resolution ? resolutionLabel(resolution) : interval}`;
+}
+
+/**
  * A price alert's own name and message, as TradingView's alert list writes one: "XRPUSDT Crossing
  * 1.3115" (provisional: TradingView's default message isn't documented, §11).
  */
@@ -188,13 +425,27 @@ export const priceAlertText = (symbol: string, condition: PriceCondition): strin
   `${symbolName(symbol)} ${conditionLabel(condition)}`;
 
 /**
- * An alert's title as the panel and the pop-up write it: its name, else the price alert's own
- * text, or the script and its condition.
+ * A drawing alert's own name and message: its symbol and timeframe, then its condition, "XRPUSDT,
+ * 1D Crossing trendline", as it works on the timeframe it was made on (provisional: TradingView's
+ * default message isn't documented, §11).
+ */
+export const drawingAlertText = (
+  symbol: string,
+  interval: string,
+  condition: DrawingCondition,
+): string => `${alertPlace(symbol, interval)} ${conditionLabel(condition)}`;
+
+/**
+ * An alert's title as the panel and the pop-up write it: its name, else the price or drawing
+ * alert's own text, or the script and its condition.
  */
 export const alertTitle = (alert: AlertDef): string => {
   const name = alert.name.trim();
   if (name) return name;
   if (alert.condition.kind === 'price') return priceAlertText(alert.symbol, alert.condition);
+  if (alert.condition.kind === 'drawing') {
+    return drawingAlertText(alert.symbol, alert.interval, alert.condition);
+  }
   return `${alert.script?.title ?? 'Script'}: ${conditionLabel(alert.condition)}`;
 };
 

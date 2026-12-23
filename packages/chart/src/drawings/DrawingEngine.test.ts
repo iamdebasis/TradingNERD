@@ -15,6 +15,7 @@ import {
   withCellText,
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { STOPPED_MARK_COLOR } from './alertMark';
 import {
   DrawingEngine,
   type DrawingHost,
@@ -3544,5 +3545,182 @@ describe('Measure and Zoom in (D6a)', () => {
     expect(modeDone).toBe(1);
     drag([100, 100], [300, 102]);
     expect(zooms).toEqual([{ pane: 0, from: 9.5, to: 29.5, low: null, high: null }]);
+  });
+});
+
+describe('alert marks (D6b)', () => {
+  let opened: string[];
+  beforeEach(() => {
+    opened = [];
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onAlertMark: (id) => opened.push(id),
+      newId: () => `n${++ids}`,
+    });
+  });
+
+  // A trend line from (105, 300) to (205, 250): its mark 17 px above its middle, (155, 275).
+  const line = () =>
+    given('a', 'trend-line', [
+      [10, 200],
+      [20, 250],
+    ]);
+  const MARK = {
+    x: 155 - (17 * 50) / Math.hypot(100, 50),
+    y: 275 - (17 * 100) / Math.hypot(100, 50),
+  };
+
+  it('marks a drawing with alerts beside it, in its color, grey while they are all stopped', () => {
+    const a = line();
+    // On the RSI pane, at 50 and 70 (y 100 and 60).
+    const rsi = given(
+      'c',
+      'trend-line',
+      [
+        [10, 50],
+        [20, 70],
+      ],
+      { pane: 'rsi' },
+    );
+    engine.setDrawings([a, { ...line(), id: 'b' }, rsi]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    const [mark, ...others] = engine.alertMarksOn(0);
+    expect(others).toEqual([]);
+    expect(mark?.id).toBe('a');
+    expect(mark?.x).toBeCloseTo(MARK.x, 6);
+    expect(mark?.y).toBeCloseTo(MARK.y, 6);
+    expect(mark?.color).toBe(a.style.color.slice(0, 7));
+    expect(mark?.state).toBe('active');
+    engine.setAlertMarks(new Map([['a', 'stopped']]));
+    expect(engine.alertMarksOn(0)[0]?.color).toBe(STOPPED_MARK_COLOR);
+    // An indicator pane's drawing is marked on its own pane alone.
+    engine.setAlertMarks(new Map([['c', 'active']]));
+    expect(engine.alertMarksOn(0)).toEqual([]);
+    expect(engine.alertMarksOn(1).map((m) => m.id)).toEqual(['c']);
+  });
+
+  it('shows no mark while its drawing is hidden, or every drawing is', () => {
+    engine.setDrawings([{ ...line(), hidden: true }]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    expect(engine.alertMarksOn(0)).toEqual([]);
+    engine.setDrawings([line()]);
+    expect(engine.alertMarksOn(0)).toHaveLength(1);
+    engine.setSettings({ hideAll: true });
+    expect(engine.alertMarksOn(0)).toEqual([]);
+    click(MARK.x, MARK.y);
+    expect(opened).toEqual([]);
+  });
+
+  it('repaints when the marks change, not when the same ones come again', () => {
+    engine.setDrawings([line()]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    const updates = host.updates;
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    expect(host.updates).toBe(updates);
+    engine.setAlertMarks(new Map([['a', 'stopped']]));
+    expect(host.updates).toBe(updates + 1);
+    engine.setAlertMarks(new Map());
+    expect(host.updates).toBe(updates + 2);
+  });
+
+  it('opens its alert with a click on it, over the drawing under it, which stays unselected', () => {
+    // A horizontal line at 240 runs through the mark's middle (y 260).
+    const level = given('h', 'horizontal-line', [[0, 500 - MARK.y]]);
+    engine.setDrawings([line(), level]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    expect(engine.pointerDown(input(MARK.x + 3, MARK.y - 3))).toBe(true);
+    expect(host.panning).toEqual([false]);
+    engine.pointerUp(input(MARK.x + 3, MARK.y - 3));
+    expect(opened).toEqual(['a']);
+    expect(host.panning).toEqual([false, true]);
+    expect(engine.selection()).toEqual([]);
+    expect(selections).toEqual([]);
+    expect(edits).toEqual([]);
+    // Off the mark, the line under it is selected as before.
+    click(MARK.x + 40, MARK.y);
+    expect(engine.selection()).toEqual(['h']);
+    expect(opened).toEqual(['a']);
+  });
+
+  it('opens nothing when the press is let go off it, or cancelled, and the chart pans again', () => {
+    engine.setDrawings([line()]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.pointerDown(input(MARK.x, MARK.y));
+    engine.pointerMove(input(MARK.x + 30, MARK.y), true);
+    engine.pointerUp(input(MARK.x + 30, MARK.y));
+    expect(opened).toEqual([]);
+    expect(host.panning).toEqual([false, true]);
+    engine.pointerDown(input(MARK.x, MARK.y));
+    engine.pointerCancel();
+    engine.pointerUp(input(MARK.x, MARK.y));
+    expect(opened).toEqual([]);
+    expect(host.panning).toEqual([false, true, false, true]);
+    expect(edits).toEqual([]);
+  });
+
+  it('leaves a press to a tool held, the eraser, and Measure', () => {
+    engine.setDrawings([line()]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setSettings({ cursor: 'eraser' });
+    click(MARK.x, MARK.y);
+    engine.setSettings({ cursor: 'arrow', mode: 'measure' });
+    click(MARK.x, MARK.y);
+    engine.setSettings({ mode: null, tool: 'ray' });
+    click(MARK.x, MARK.y);
+    expect(opened).toEqual([]);
+    expect(engine.debug().placing?.tool).toBe('ray');
+  });
+
+  it('shows a pointer over it, not the drawing’s hover, and the cursor mode’s off it', () => {
+    // A horizontal line under the mark: hovered off the mark alone.
+    engine.setDrawings([line(), given('h', 'horizontal-line', [[0, 500 - MARK.y]])]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setSettings({ cursor: 'cross' });
+    engine.pointerMove(input(MARK.x, MARK.y), false);
+    expect(host.cursor).toBe('pointer');
+    expect(engine.debug().hover).toBeNull();
+    engine.pointerMove(input(MARK.x + 40, MARK.y), false);
+    expect(engine.debug().hover).toBe('h');
+    engine.pointerMove(input(600, 50), false);
+    expect(host.cursor).toBe('crosshair');
+    // Its alerts gone, the mark's pointer goes with it.
+    engine.pointerMove(input(MARK.x, MARK.y), false);
+    engine.setAlertMarks(new Map());
+    expect(host.cursor).toBe('crosshair');
+  });
+
+  it('opens the topmost of two marks in one place', () => {
+    engine.setDrawings([line(), { ...line(), id: 'b' }]);
+    engine.setAlertMarks(
+      new Map([
+        ['a', 'active'],
+        ['b', 'active'],
+      ]),
+    );
+    click(MARK.x, MARK.y);
+    expect(opened).toEqual(['b']);
+  });
+
+  it('marks a vertical line on its own pane alone, though it crosses every pane', () => {
+    engine.setDrawings([given('v', 'vertical-line', [[30, 200]])]);
+    engine.setAlertMarks(new Map([['v', 'active']]));
+    // Left of it, halfway down its pane: x 305 − 17.
+    expect(engine.alertMarksOn(0).map(({ id, x, y }) => ({ id, x, y }))).toEqual([
+      { id: 'v', x: 288, y: 250 },
+    ]);
+    expect(engine.shapes(1)).toHaveLength(1);
+    expect(engine.alertMarksOn(1)).toEqual([]);
+  });
+
+  it('follows its drawing while the drawing is dragged', () => {
+    engine.setDrawings([line()]);
+    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.pointerDown(input(155, 275));
+    engine.pointerMove(input(205, 275), true);
+    const [mark] = engine.alertMarksOn(0);
+    expect(mark?.x).toBeCloseTo(MARK.x + 50, 6);
+    expect(mark?.y).toBeCloseTo(MARK.y, 6);
+    engine.pointerUp(input(205, 275));
   });
 });

@@ -1,0 +1,220 @@
+import {
+  type Drawing,
+  type DrawingPoint,
+  type DrawingsRemoved,
+  newDrawing,
+  type SymbolDrawings,
+} from '@tradingnerd/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DrawingStore } from '../drawings/drawingStore';
+import type { AlertDef, AlertTool, DrawingCondition } from './alertModel';
+import { AlertStore, type NewAlert } from './alertStore';
+import { DrawingAlertSync } from './drawingAlertSync';
+
+/**
+ * The alerts on drawings kept in step with their drawings (D6b): "Adjust the box, and the alert
+ * follows" (TradingView's blog, 21 August 2026); "Alerts set on the drawings will be removed too"
+ * (Help Center, How can I remove all drawings & indicators from the chart?).
+ */
+
+let stored: Map<string, string>;
+beforeEach(() => {
+  stored = new Map();
+  vi.stubGlobal('window', {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    },
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const T = 1_700_000_000;
+const pts = (a: number, b: number): DrawingPoint[] => [
+  { time: T, price: a },
+  { time: T + 3_600, price: b },
+];
+
+/** The gateway's drawings, by hand. */
+class FakeGateway {
+  held = new Map<string, Drawing[]>();
+  load = async (symbol: string): Promise<SymbolDrawings> => ({
+    symbol,
+    drawings: this.held.get(symbol) ?? [],
+  });
+  save = async (value: SymbolDrawings): Promise<SymbolDrawings> => {
+    this.held.set(value.symbol, value.drawings.slice());
+    return value;
+  };
+  removeOn = async (symbol: string, ids: readonly string[] | null): Promise<DrawingsRemoved> => {
+    const held = this.held.get(symbol) ?? [];
+    const kept = ids ? held.filter((d) => !ids.includes(d.id)) : [];
+    this.held.set(symbol, kept);
+    return { symbol, removed: held.length - kept.length };
+  };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const on = (symbol: string, drawing: Drawing, created: number): NewAlert & { created: number } => ({
+  name: '',
+  symbol,
+  interval: '1D',
+  script: null,
+  condition: {
+    kind: 'drawing',
+    drawing: drawing.id,
+    tool: drawing.tool as AlertTool,
+    operator: 'crossing',
+    name: drawing.name,
+    points: drawing.points.map((p) => ({ ...p })),
+  },
+  trigger: 'once',
+  message: '',
+  popup: true,
+  sound: false,
+  created,
+});
+
+/** A drawing store and an alert store kept in step, on BINANCE:BTCUSDT with two lines. */
+async function setup() {
+  const gateway = new FakeGateway();
+  const line = newDrawing('line-1', 'trend-line', pts(100, 110), null);
+  const other = newDrawing('line-2', 'horizontal-line', [{ time: T, price: 90 }], null);
+  gateway.held.set('BINANCE:BTCUSDT', [line, other]);
+  gateway.held.set('BINANCE:ETHUSDT', [newDrawing('eth-1', 'rectangle', pts(1, 2), null)]);
+  const drawings = new DrawingStore(gateway);
+  const alerts = new AlertStore(false);
+  const make = (symbol: string, drawing: Drawing, created: number) => {
+    const { created: at, ...alert } = on(symbol, drawing, created);
+    return alerts.create(alert, at);
+  };
+  const first = make('BINANCE:BTCUSDT', line, 1);
+  const second = make('BINANCE:BTCUSDT', other, 2);
+  const third = make('BINANCE:BTCUSDT', line, 3);
+  const eth = make('BINANCE:ETHUSDT', gateway.held.get('BINANCE:ETHUSDT')?.[0] as Drawing, 4);
+  const sync = new DrawingAlertSync(alerts);
+  drawings.onKept(sync.kept);
+  drawings.onRemovedOn(sync.removedOn);
+  drawings.setSymbol('BINANCE:BTCUSDT');
+  await settle();
+  const list = () => alerts.get().alerts;
+  const ids = () => list().map((a) => a.id);
+  const points = (alert: AlertDef) =>
+    (list().find((a) => a.id === alert.id)?.condition as DrawingCondition | undefined)?.points;
+  return { gateway, drawings, alerts, first, second, third, eth, list, ids, points };
+}
+
+describe('the alerts on drawings, kept in step with them', () => {
+  it('follow their drawing when it’s moved, and take its name when it’s renamed', async () => {
+    const { drawings, first, second, third, list, points } = await setup();
+    drawings.update('line-1', (d) => ({ ...d, points: pts(120, 130) }));
+    expect(points(first)).toEqual(pts(120, 130));
+    expect(points(third)).toEqual(pts(120, 130));
+    expect(points(second)).toEqual([{ time: T, price: 90 }]);
+    drawings.rename('line-1', 'Neckline');
+    expect((list()[0] as AlertDef).condition).toMatchObject({ name: 'Neckline' });
+    // Only what they run on changes: their status, names and messages stay.
+    expect(list().map((a) => a.status)).toEqual(['active', 'active', 'active', 'active']);
+  });
+
+  it('go with their drawing, and come back with it on undo, in their place; redo takes them again', async () => {
+    const { drawings, ids, first, second, third, eth } = await setup();
+    drawings.remove(['line-1']);
+    expect(ids()).toEqual([second.id, eth.id]);
+    drawings.undo();
+    expect(ids()).toEqual([first.id, second.id, third.id, eth.id]);
+    drawings.redo();
+    expect(ids()).toEqual([second.id, eth.id]);
+  });
+
+  it('come back on undo on the shape their drawing has then', async () => {
+    const { drawings, first, points } = await setup();
+    drawings.update('line-1', (d) => ({ ...d, points: pts(120, 130) }));
+    drawings.remove(['line-1']);
+    drawings.undo();
+    expect(points(first)).toEqual(pts(120, 130));
+    drawings.undo();
+    expect(points(first)).toEqual(pts(100, 110));
+  });
+
+  it('are gone for good once the chart shows another symbol', async () => {
+    const { drawings, ids, second, eth } = await setup();
+    drawings.remove(['line-1']);
+    drawings.setSymbol('BINANCE:ETHUSDT');
+    await settle();
+    drawings.setSymbol('BINANCE:BTCUSDT');
+    await settle();
+    expect(ids()).toEqual([second.id, eth.id]);
+  });
+
+  it('stay when their drawing isn’t there as its symbol loads: a load never removes them', async () => {
+    const gateway = new FakeGateway();
+    const alerts = new AlertStore(false);
+    const line = newDrawing('line-1', 'trend-line', pts(100, 110), null);
+    const { created, ...alert } = on('BINANCE:BTCUSDT', line, 1);
+    alerts.create(alert, created);
+    const drawings = new DrawingStore(gateway);
+    const sync = new DrawingAlertSync(alerts);
+    drawings.onKept(sync.kept);
+    drawings.setSymbol('BINANCE:BTCUSDT');
+    await settle();
+    expect(alerts.get().alerts).toHaveLength(1);
+    // Nor does an edit of the others: its drawing wasn't there the last time they were kept.
+    drawings.addDrawing(newDrawing('line-9', 'ray', pts(1, 2), null));
+    expect(alerts.get().alerts).toHaveLength(1);
+  });
+
+  it('stay when their drawing is gone from a load of the same symbol again (another tab’s edit)', async () => {
+    const { gateway, drawings, ids, first, second, third, eth } = await setup();
+    gateway.held.set('BINANCE:BTCUSDT', gateway.held.get('BINANCE:BTCUSDT')?.slice(1) ?? []);
+    await drawings.load();
+    expect(drawings.get().drawings.map((d) => d.id)).toEqual(['line-2']);
+    expect(ids()).toEqual([first.id, second.id, third.id, eth.id]);
+  });
+
+  it('go for good with drawings removed from another symbol, named or every one', async () => {
+    const { drawings, ids, first, second, third } = await setup();
+    await drawings.removeOn('BINANCE:ETHUSDT', ['eth-1']);
+    expect(ids()).toEqual([first.id, second.id, third.id]);
+    await drawings.removeOn('BINANCE:BTCUSDT', null);
+    // The chart's own symbol: an edit, which undo can bring back.
+    expect(ids()).toEqual([]);
+    drawings.undo();
+    expect(ids()).toEqual([first.id, second.id, third.id]);
+  });
+
+  it('leave another symbol’s alerts be, even on a drawing of the same id', async () => {
+    const { drawings, alerts, list } = await setup();
+    const twin = newDrawing('line-1', 'trend-line', pts(5, 6), null);
+    const { created, ...alert } = on('BINANCE:ETHUSDT', twin, 5);
+    const made = alerts.create(alert, created);
+    drawings.update('line-1', (d) => ({ ...d, points: pts(120, 130) }));
+    drawings.remove(['line-1']);
+    const kept = list().find((a) => a.id === made.id);
+    expect(kept?.condition).toMatchObject({ points: pts(5, 6) });
+  });
+
+  it('keep the alerts of a symbol’s other drawings when named ones are removed from it', async () => {
+    const { gateway, drawings, alerts, ids, first, second, third, eth } = await setup();
+    const box = newDrawing('eth-2', 'rectangle', pts(3, 4), null);
+    gateway.held.set('BINANCE:ETHUSDT', [...(gateway.held.get('BINANCE:ETHUSDT') ?? []), box]);
+    const { created, ...alert } = on('BINANCE:ETHUSDT', box, 5);
+    const other = alerts.create(alert, created);
+    await drawings.removeOn('BINANCE:ETHUSDT', ['eth-1']);
+    expect(ids()).toEqual([first.id, second.id, third.id, other.id]);
+    expect(ids()).not.toContain(eth.id);
+    // Every one of its drawings: its alerts go, the chart's own stay.
+    await drawings.removeOn('BINANCE:ETHUSDT', null);
+    expect(ids()).toEqual([first.id, second.id, third.id]);
+  });
+
+  it('let go of an alert whose drawing can no longer take it', async () => {
+    const { drawings, ids, second, eth } = await setup();
+    drawings.update('line-1', (d) => ({ ...d, points: [{ time: T, price: 1 }] }));
+    expect(ids()).toEqual([second.id, eth.id]);
+  });
+});

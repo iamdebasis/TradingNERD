@@ -1,4 +1,4 @@
-import { isSessionHours } from '@tradingnerd/core';
+import { type DrawingPoint, drawingName, isSessionHours } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
 import { readJson, writeJson } from '../lib/storage';
 import {
@@ -9,6 +9,10 @@ import {
   type AlertStatus,
   type AlertTrigger,
   alertTitle,
+  type DrawingCondition,
+  fitsTool,
+  isAlertTool,
+  isDrawingOperator,
   isPriceAlert,
   isPriceOperator,
   type PriceCondition,
@@ -41,8 +45,11 @@ export interface AlertsState {
   toasts: readonly AlertToast[];
   /** The Alerts panel's tab. */
   tab: AlertsTab;
-  /** The Create Alert dialog: open, and the alert it edits (null: a new one). */
-  dialog: { editing: string | null } | null;
+  /**
+   * The Create Alert dialog: open, the alert it edits (null: a new one), and the drawing a new one
+   * is set on (null: the chart's price or a script, as the dialog's Condition picks).
+   */
+  dialog: { editing: string | null; drawing: string | null } | null;
   /** Why an alert can't run, by its id (its script's error, an unknown symbol): not kept. */
   errors: Readonly<Record<string, string>>;
 }
@@ -61,6 +68,27 @@ function readPriceCondition(raw: Partial<PriceCondition>): PriceCondition | null
       ? Math.min(10, Math.max(0, raw.precision))
       : 2;
   return { kind: 'price', operator: raw.operator, value: raw.value, precision };
+}
+
+/** A drawing's id as the drawings' file keeps them. */
+const DRAWING_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * A drawing alert's condition read back: a known tool and one of its operators, and as many
+ * finite points as the tool has.
+ */
+function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition | null {
+  const { tool, operator } = raw;
+  if (!isAlertTool(tool) || !isDrawingOperator(tool, operator)) return null;
+  if (typeof raw.drawing !== 'string' || !DRAWING_ID.test(raw.drawing)) return null;
+  if (!Array.isArray(raw.points)) return null;
+  const points: DrawingPoint[] = raw.points.map((p: Partial<DrawingPoint> | null) => ({
+    time: typeof p?.time === 'number' ? p.time : Number.NaN,
+    price: typeof p?.price === 'number' ? p.price : Number.NaN,
+  }));
+  if (!fitsTool(tool, points)) return null;
+  const name = typeof raw.name === 'string' ? drawingName(raw.name) : '';
+  return { kind: 'drawing', drawing: raw.drawing, tool, operator, name, points };
 }
 
 /** An alert read back from storage: only well-formed ones are kept. */
@@ -93,6 +121,21 @@ function readAlert(raw: unknown): AlertDef | null {
       script: null,
       condition: price,
       trigger: a.trigger === 'every' ? 'every' : 'once',
+      ...(isSessionHours(a.session) ? { session: a.session } : {}),
+    };
+  }
+  if (condition?.kind === 'drawing') {
+    const drawing = readDrawingCondition(condition as Partial<DrawingCondition>);
+    if (!drawing) return null;
+    const trigger = TRIGGERS.includes(a.trigger as AlertTrigger)
+      ? (a.trigger as AlertTrigger)
+      : 'once';
+    return {
+      ...common,
+      script: null,
+      condition: drawing,
+      // A vertical line's alert triggers once, when the line is crossed: its dialog has no Trigger.
+      trigger: drawing.tool === 'vertical-line' ? 'once' : trigger,
       ...(isSessionHours(a.session) ? { session: a.session } : {}),
     };
   }
@@ -170,8 +213,8 @@ export class AlertStore {
     return this.value.alerts.find((alert) => alert.id === id);
   }
 
-  openDialog(editing: string | null = null): void {
-    this.commit({ ...this.value, dialog: { editing } });
+  openDialog(editing: string | null = null, drawing: string | null = null): void {
+    this.commit({ ...this.value, dialog: { editing, drawing } });
   }
 
   closeDialog(): void {
@@ -197,6 +240,14 @@ export class AlertStore {
 
   remove(id: string): void {
     this.commitAlerts(this.value.alerts.filter((a) => a.id !== id));
+  }
+
+  /**
+   * The list as its drawings' edits leave it (drawingAlertSync): alerts following their drawing,
+   * or gone with it. Kept as given; the runner restarts those whose condition changed.
+   */
+  setAlerts(alerts: readonly AlertDef[]): void {
+    if (alerts !== this.value.alerts) this.commitAlerts(alerts);
   }
 
   stop(id: string): void {
@@ -232,17 +283,18 @@ export class AlertStore {
         ].slice(-TOAST_LIMIT)
       : this.value.toasts;
     // alert() calls and order fills set no trigger of their own here.
-    const once = (alert.condition.kind === 'condition' || price) && alert.trigger === 'once';
+    const kind = alert.condition.kind;
+    const once = (kind === 'condition' || kind === 'drawing' || price) && alert.trigger === 'once';
     const alerts = once
       ? this.value.alerts.map((a) =>
           a.id === alert.id ? { ...a, status: 'triggered' as const } : a,
         )
       : this.value.alerts;
-    this.commit({ ...this.value, log, toasts, alerts });
     if (this.persist) {
       writeJson(ALERTS_LOG_KEY, log);
       if (once) writeJson(ALERTS_KEY, alerts);
     }
+    this.commit({ ...this.value, log, toasts, alerts });
     return entry;
   }
 
@@ -261,8 +313,8 @@ export class AlertStore {
   }
 
   clearLog(): void {
-    this.commit({ ...this.value, log: [] });
     if (this.persist) writeJson(ALERTS_LOG_KEY, []);
+    this.commit({ ...this.value, log: [] });
   }
 
   private setStatus(id: string, status: AlertDef['status']): void {
@@ -270,10 +322,15 @@ export class AlertStore {
   }
 
   private commitAlerts(alerts: readonly AlertDef[]): void {
-    this.commit({ ...this.value, alerts });
     if (this.persist) writeJson(ALERTS_KEY, alerts);
+    this.commit({ ...this.value, alerts });
   }
 
+  /**
+   * The new state, then its listeners. A change is saved before this: the runner hears of it at
+   * once (AlertsHost), and an alert it triggers then saves a newer state, which a save after this
+   * call would undo (the real check of 2026-12-23, D6b).
+   */
   private commit(next: AlertsState): void {
     this.value = next;
     for (const listener of this.listeners) listener();

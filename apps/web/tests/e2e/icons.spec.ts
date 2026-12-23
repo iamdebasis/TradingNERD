@@ -609,3 +609,87 @@ test("the Text's T is TradingView's size (its Annotation menu of spring 2026)", 
   expect(span(all.map((y) => inked(30, y))), 'the stem').toEqual([10, 45]);
   expect(span(all.map((x) => inked(x, 44))), 'the foot').toEqual([26, 35]);
 });
+
+/**
+ * TradingView's Add Alert icon, fitted stroke by stroke to its Help Center's image of the
+ * rectangle's floating toolbar (43000516984, 7 November 2025, 1.5×; docs/SPEC.md §7.8), in CSS px
+ * of its 28 px box: a ring of radius 8 round (13.5, 14.5), open from 3 to 6 o'clock, hands to 12
+ * and 9, a bell either side, the plus crossing at (19.5, 20.5), 77.5 px² of ink in all.
+ */
+const ALERT_BELLS: [x1: number, y1: number, x2: number, y2: number][] = [
+  [3.87, 9.18, 7.83, 4.84],
+  [23.13, 9.18, 19.17, 4.84],
+];
+
+test("the Add Alert icon is TradingView's (its rectangle toolbar of November 2025)", async ({
+  page,
+  market,
+}) => {
+  await openWith(page, market, [
+    [
+      'box',
+      'rectangle',
+      [
+        [0.3, 0.3],
+        [0.6, 0.6],
+      ],
+    ],
+  ]);
+  const bar = await selected(page, 'box');
+  const icon = await boxOf(
+    bar.getByRole('button', { name: 'Add Alert', exact: true }).locator('svg').first(),
+  );
+  expect([icon.width, icon.height]).toEqual([28, 28]);
+  expect(onDevicePixels(icon)).toBe(true);
+  const shot = await around(page, icon, 0);
+  // Ink per device px between the floating toolbar's #131313 and its icons' #B8B8B8.
+  const ink = (x: number, y: number) => coverage(shot.png, shot.x + x, shot.y + y, 19, 184);
+  const inked = (x: number, y: number) => ink(x, y) > 0.5;
+  const span = (from: number, to: number, at: (i: number) => boolean) => {
+    const hits = [...Array(to - from + 1).keys()].map((i) => from + i).filter(at);
+    return [hits[0], hits.at(-1)];
+  };
+  // The most ink in the 2 × 2 device px round a point in CSS px: 1 on a stroke, 0 off it.
+  const near = (x: number, y: number) => {
+    const [i, j] = [Math.floor(x * 2 - 0.5), Math.floor(y * 2 - 0.5)];
+    return Math.max(ink(i, j), ink(i + 1, j), ink(i, j + 1), ink(i + 1, j + 1));
+  };
+
+  // The hands, device px: to 12 from y 9, to 9 from x 10, meeting at the ring's centre.
+  expect(
+    span(14, 40, (y) => inked(27, y)),
+    'the hand to 12',
+  ).toEqual([18, 29]);
+  expect(
+    span(12, 36, (x) => inked(x, 29)),
+    'the hand to 9',
+  ).toEqual([20, 27]);
+  // The plus: 9 px arms, x 15 to 24 and y 16 to 25.
+  expect(
+    span(28, 55, (y) => inked(39, y)),
+    'the plus, up and down',
+  ).toEqual([32, 49]);
+  expect(
+    span(28, 55, (x) => inked(x, 41)),
+    'the plus, across',
+  ).toEqual([30, 47]);
+  // The ring: inked from 6 o'clock round by 9 and 12 to 3, and open from 3 to 6 but for the plus.
+  for (let angle = 0; angle < 360; angle += 5) {
+    const x = 13.5 + 8 * Math.sin((angle * Math.PI) / 180);
+    const y = 14.5 - 8 * Math.cos((angle * Math.PI) / 180);
+    if (angle <= 90 || angle >= 180)
+      expect(near(x, y), `the ring at ${angle}°`).toBeGreaterThan(0.5);
+    else if (angle >= 100 && angle <= 170 && Math.abs(x - 19.5) > 1.5 && Math.abs(y - 20.5) > 1.5)
+      expect(near(x, y), `the ring's gap at ${angle}°`).toBeLessThan(0.25);
+  }
+  // The bells: along each stroke, and nothing past its ends.
+  for (const [x1, y1, x2, y2] of ALERT_BELLS) {
+    const at = (t: number) => near(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+    for (const t of [0.1, 0.5, 0.9]) expect(at(t), `a bell at ${t}`).toBeGreaterThan(0.5);
+    for (const t of [-0.25, 1.25]) expect(at(t), `past a bell's end, ${t}`).toBeLessThan(0.25);
+  }
+  // Its ink, within 8% of TradingView's.
+  let total = 0;
+  for (let y = 0; y < 56; y++) for (let x = 0; x < 56; x++) total += ink(x, y);
+  expect(Math.abs(total / 4 / 77.5 - 1), 'its ink').toBeLessThan(0.08);
+});

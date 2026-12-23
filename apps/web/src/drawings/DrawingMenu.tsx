@@ -19,10 +19,13 @@ import {
   VISUAL_ORDER_MOVES,
   VISUAL_ORDER_NAMES,
 } from '@tradingnerd/core';
-import { commandShortcut, dragShortcut, isMac } from '../lib/platform';
+import { drawingWord, takesAlert } from '../alerts/alertModel';
+import { alertStore } from '../alerts/alertStore';
+import { altShortcut, commandShortcut, dragShortcut, isMac } from '../lib/platform';
 import { PopupMenu, type PopupMenuEntry } from '../watchlist/PopupMenu';
 import { drawingStore, type ToolbarPrefs, useDrawings } from './drawingStore';
 import {
+  AddAlertIcon,
   AddColumnIcon,
   AddRowIcon,
   CloneIcon,
@@ -56,7 +59,10 @@ export const removeShortcut = () => (isMac() ? '⌫' : 'Del');
  * greyed out. Each acts on every drawing given; Remove leaves the locked ones, as the Delete key
  * does. The chart's menu of Texts has Anchor, checked while they're anchored, in its own section
  * before Lock (TradingView's image of a table's menu, 2025: "Anchor" ✓; D5a). The chart's menu of
- * a Table opens with its rows and columns (`tableEntries`; D5c).
+ * a Table opens with its rows and columns (`tableEntries`; D5c). One line, parallel channel or
+ * rectangle opens with "Add alert on trendline…" and ⌥A, then a line (D6b), on the chart and in
+ * the Object tree alike: TradingView's Help Center images of October 2026 ("Add alert on
+ * trendline…") and May 2026 ("Add alert on Fib retracement…", ⌥ A, first).
  */
 export function drawingEntries({
   chosen,
@@ -179,7 +185,20 @@ export function drawingEntries({
     chart && oneDrawing && first.table
       ? tableEntries(first, first.table, chart.drawingPickedCell(first.id))
       : [];
+  const alert: PopupMenuEntry[] =
+    oneDrawing && takesAlert(first)
+      ? [
+          {
+            label: `Add alert on ${drawingWord(first)}…`,
+            icon: <AddAlertIcon />,
+            shortcut: altShortcut('A'),
+            onSelect: () => alertStore.openDialog(null, first.id),
+          },
+          'separator',
+        ]
+      : [];
   return [
+    ...alert,
     ...table,
     ...(oneDrawing || !onObjectTree
       ? [...template, ...visualOrder, intervals, ...objectTree]

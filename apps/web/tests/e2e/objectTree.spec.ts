@@ -473,8 +473,10 @@ test.describe('the menus (D3c)', () => {
     // One drawing: its right-click selects it.
     await rowOf(page, 'd:a').click({ button: 'right' });
     await expect.poll(() => selectionOf(page)).toEqual(['a']);
-    // TradingView's tree menu (43000795451 image 2): Create a group of drawings before Clone.
+    // TradingView's tree menu (43000795451 image 2): Create a group of drawings before Clone. Its
+    // image of October 2026 has "Add alert on trendline…" first (D6b).
     await expect(menuItems(treeMenu(page))).toHaveText([
+      /^Add alert on trendline…(⌥ A|Alt \+ A)$/,
       'Template',
       'Visual order',
       'Visibility on intervals',

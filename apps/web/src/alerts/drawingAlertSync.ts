@@ -1,0 +1,131 @@
+import { type Drawing, drawingsKey } from '@tradingnerd/core';
+import { type AlertDef, type DrawingCondition, fitsTool, isAlertTool } from './alertModel';
+
+/** The alert store, as the alerts on drawings are kept in step with it. */
+export interface AlertList {
+  get(): { readonly alerts: readonly AlertDef[] };
+  setAlerts(alerts: readonly AlertDef[]): void;
+}
+
+type OnDrawing = AlertDef & { condition: DrawingCondition };
+
+const onDrawing = (alert: AlertDef): alert is OnDrawing => alert.condition.kind === 'drawing';
+
+/**
+ * Keeps the alerts on drawings in step with their drawings (D6b), from the drawing store's kept
+ * lists (DrawingStore.onKept):
+ *
+ * - an edited drawing's alerts follow it: "Adjust the box, and the alert follows" (TradingView's
+ *   blog, Rectangle alerts now support Greater than and Less than conditions, 21 August 2026),
+ *   a renamed one's take its name, and the runner starts each afresh on its new shape;
+ * - a removed drawing's go with it: "Alerts set on the drawings will be removed too" (Help
+ *   Center, How can I remove all drawings & indicators from the chart?). Removed on the chart,
+ *   they're held while it shows the symbol, so undo brings them back with their drawing;
+ *   removed from another symbol (Manage layout drawings), they go for good, as its drawings do
+ *   ("drawings removed from a symbol that isn't open on the chart can't be restored with undo").
+ *
+ * A drawing is removed when it was there the last time its symbol's drawings were kept and isn't
+ * now: a load never removes alerts (their drawings may be another tab's, or not saved yet).
+ * Whether undo brings a removed drawing's alerts back in TradingView isn't documented:
+ * provisional (docs/SPEC.md §11).
+ */
+export class DrawingAlertSync {
+  private readonly alerts: AlertList;
+  /** The symbol whose drawings were last kept, and their ids then. */
+  private symbol: string | null = null;
+  private ids = new Set<string>();
+  /** Alerts whose drawing was removed on the chart, by its id, as they were. */
+  private readonly held = new Map<string, OnDrawing[]>();
+
+  constructor(alerts: AlertList) {
+    this.alerts = alerts;
+  }
+
+  /** A symbol's drawings as they're kept: once loaded (`loaded`), then after each change. */
+  kept = (symbol: string, drawings: readonly Drawing[], loaded: boolean): void => {
+    const key = drawingsKey(symbol);
+    if (key !== this.symbol) {
+      // Another symbol: its undo starts afresh, so what was held is gone.
+      this.symbol = key;
+      this.ids = new Set();
+      this.held.clear();
+    }
+    const byId = new Map(drawings.map((drawing) => [drawing.id, drawing]));
+    let list: AlertDef[] = [];
+    let changed = false;
+    for (const alert of this.alerts.get().alerts) {
+      if (!onDrawing(alert) || drawingsKey(alert.symbol) !== key) {
+        list.push(alert);
+        continue;
+      }
+      const id = alert.condition.drawing;
+      const drawing = byId.get(id);
+      if (drawing) {
+        const next = follow(alert, drawing);
+        if (next !== alert) changed = true;
+        if (next) list.push(next);
+        continue;
+      }
+      if (loaded || !this.ids.has(id)) {
+        list.push(alert);
+        continue;
+      }
+      // Its drawing was removed on the chart: held for undo.
+      this.held.set(id, [...(this.held.get(id) ?? []), alert]);
+      changed = true;
+    }
+    // Undo or redo brought a drawing back: its alerts with it, on its shape now, in their place.
+    for (const [id, held] of [...this.held]) {
+      const drawing = byId.get(id);
+      if (!drawing) continue;
+      this.held.delete(id);
+      for (const alert of held) {
+        const next = follow(alert, drawing);
+        if (!next) continue;
+        list = placed(list, next);
+        changed = true;
+      }
+    }
+    this.ids = new Set(byId.keys());
+    if (changed) this.alerts.setAlerts(list);
+  };
+
+  /** Drawings removed from a symbol not on the chart (null: every one): their alerts go too. */
+  removedOn = (symbol: string, ids: readonly string[] | null): void => {
+    const key = drawingsKey(symbol);
+    const going = ids ? new Set(ids) : null;
+    const gone = (alert: AlertDef) =>
+      onDrawing(alert) &&
+      drawingsKey(alert.symbol) === key &&
+      (going === null || going.has(alert.condition.drawing));
+    const before = this.alerts.get().alerts;
+    const list = before.filter((alert) => !gone(alert));
+    if (list.length !== before.length) this.alerts.setAlerts(list);
+    if (key !== this.symbol) return;
+    for (const id of [...this.held.keys()])
+      if (going === null || going.has(id)) this.held.delete(id);
+  };
+}
+
+/**
+ * An alert on its drawing as the drawing is now: the same alert when nothing it runs on changed,
+ * null when the drawing can no longer take it (it isn't on the price pane, say).
+ */
+function follow(alert: OnDrawing, drawing: Drawing): OnDrawing | null {
+  const c = alert.condition;
+  if (drawing.pane !== null || !isAlertTool(drawing.tool) || drawing.tool !== c.tool) return null;
+  const points = drawing.points.map((p) => ({ time: p.time, price: p.price }));
+  if (!fitsTool(c.tool, points)) return null;
+  const same =
+    c.name === drawing.name &&
+    c.points.length === points.length &&
+    c.points.every((p, i) => p.time === points[i]?.time && p.price === points[i]?.price);
+  if (same) return alert;
+  return { ...alert, condition: { ...c, points, name: drawing.name } };
+}
+
+/** The list with an alert put back where it was: before the first one made after it. */
+function placed(list: AlertDef[], alert: AlertDef): AlertDef[] {
+  const at = list.findIndex((a) => a.created > alert.created);
+  return at < 0 ? [...list, alert] : [...list.slice(0, at), alert, ...list.slice(at)];
+}

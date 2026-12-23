@@ -3,9 +3,9 @@ import { compileScript } from '@tradingnerd/pine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BarHandlers } from '../data/GatewayConnection';
 import { AlertRunner, PRICE_RESOLUTION } from './AlertRunner';
-import { alertPlace } from './AlertsPanel';
 import {
   type AlertDef,
+  alertPlace,
   alertTitle,
   conditionLabel,
   EVERY_TIME_GAP_MS,

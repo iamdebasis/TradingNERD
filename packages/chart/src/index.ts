@@ -9,6 +9,7 @@ export {
   type HoverInfo,
   instrumentSymbol,
 } from './ChartController';
+export type { AlertMarkState } from './drawings/alertMark';
 export {
   type CursorMode,
   DEFAULT_DRAWING_SETTINGS,
@@ -28,6 +29,7 @@ export {
   type TextField,
   turned,
 } from './drawings/textBox';
+export { TimeMap } from './drawings/timeMap';
 export {
   formatCountdown,
   formatCrosshairTime,

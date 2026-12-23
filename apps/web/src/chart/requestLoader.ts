@@ -76,6 +76,8 @@ export class RequestLoader implements RequestFeed {
   private readonly options: RequestLoaderOptions;
   private readonly entries = new Map<string, Entry>();
   private reach: ChartReach = { firstBarTime: null, timeframe: '1D' };
+  /** How far back some contexts' bars must reach of their own, UTC seconds, by key text. */
+  private reaches: ReadonlyMap<string, number> = new Map();
   private disposed = false;
 
   constructor(options: RequestLoaderOptions) {
@@ -95,11 +97,19 @@ export class RequestLoader implements RequestFeed {
 
   /**
    * The contexts the chart's scripts ask for: those not loaded start loading, those loaded go back
-   * far enough for the chart, and those no longer asked for are let go.
+   * far enough for the chart, and those no longer asked for are let go. `reaches` gives some keys
+   * a time their bars must reach back to as well (UTC seconds, by requestKeyText): an alert's
+   * drawing's first point, so its line crosses the same bars as on the chart (D6b).
    */
-  want(missing: readonly RequestKey[], used: readonly RequestKey[], reach: ChartReach): void {
+  want(
+    missing: readonly RequestKey[],
+    used: readonly RequestKey[],
+    reach: ChartReach,
+    reaches: ReadonlyMap<string, number> = new Map(),
+  ): void {
     if (this.disposed) return;
     this.reach = reach;
+    this.reaches = reaches;
     const wanted = new Map<string, RequestKey>();
     for (const key of [...used, ...missing]) wanted.set(requestKeyText(key), key);
     for (const [text, entry] of this.entries) {
@@ -148,7 +158,7 @@ export class RequestLoader implements RequestFeed {
     if (entry.state !== 'ready' || !entry.hasMore || !data || !info) return false;
     // A page that failed isn't coming: its scripts run on what's in until it's asked again.
     if (!entry.loadingOlder && Date.now() < entry.retryAt) return false;
-    return this.short(data.bars, entry.key.timeframe);
+    return this.short(data.bars, entry.key);
   }
 
   dispose(): void {
@@ -201,7 +211,7 @@ export class RequestLoader implements RequestFeed {
           : 'regular';
       let page = await api.getBars(info.id, key.timeframe, null, REQUEST_PAGE_BARS, signal, hours);
       let bars = page.bars;
-      while (page.hasMore && this.short(bars, key.timeframe)) {
+      while (page.hasMore && this.short(bars, key)) {
         const first = bars[0]?.time;
         if (first === undefined) break;
         page = await api.getBars(info.id, key.timeframe, first, REQUEST_PAGE_BARS, signal, hours);
@@ -249,7 +259,7 @@ export class RequestLoader implements RequestFeed {
     if (!data || !info || entry.loadingOlder || !entry.hasMore) return;
     // A page that failed is asked again after a while, as a failed load is.
     if (Date.now() < entry.retryAt) return;
-    if (!this.short(data.bars, entry.key.timeframe)) return;
+    if (!this.short(data.bars, entry.key)) return;
     const first = data.bars[0]?.time;
     if (first === undefined) return;
     entry.loadingOlder = true;
@@ -293,17 +303,21 @@ export class RequestLoader implements RequestFeed {
 
   /**
    * Whether a context's bars don't reach back far enough: to the chart's first bar for a lower
-   * timeframe's intrabars, WARMUP_BARS before it otherwise; never past MAX_REQUEST_BARS.
+   * timeframe's intrabars, WARMUP_BARS before it otherwise, and to its own reach if it has one;
+   * never past MAX_REQUEST_BARS.
    */
-  private short(bars: readonly Bar[], timeframe: string): boolean {
-    const chartFirst = this.reach.firstBarTime;
+  private short(bars: readonly Bar[], key: RequestKey): boolean {
     const first = bars[0]?.time;
-    if (chartFirst === null || first === undefined || bars.length >= MAX_REQUEST_BARS) return false;
-    const own = parseResolution(timeframe);
+    if (first === undefined || bars.length >= MAX_REQUEST_BARS) return false;
+    const own = this.reaches.get(requestKeyText(key));
+    if (own !== undefined && first > own) return true;
+    const chartFirst = this.reach.firstBarTime;
+    if (chartFirst === null) return false;
+    const ownResolution = parseResolution(key.timeframe);
     const chart = parseResolution(this.reach.timeframe);
-    if (!own || !chart) return false;
-    const lower = spanMs(own) < spanMs(chart);
-    const reach = lower ? chartFirst : chartFirst - (WARMUP_BARS * spanMs(own)) / 1000;
+    if (!ownResolution || !chart) return false;
+    const lower = spanMs(ownResolution) < spanMs(chart);
+    const reach = lower ? chartFirst : chartFirst - (WARMUP_BARS * spanMs(ownResolution)) / 1000;
     return first > reach;
   }
 

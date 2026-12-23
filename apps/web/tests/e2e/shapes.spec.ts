@@ -711,7 +711,15 @@ test('gives every shape its buttons on the floating toolbar in TradingView’s o
       }),
     ),
   );
-  const rest = ['Settings', 'Lock', 'Remove', 'More'];
+  // Then Settings, the rectangle's Add Alert (its Help Center image of 7 November 2025; D6b), Lock,
+  // Remove and More: of the shapes, only the rectangle takes an alert.
+  const rest = (tool: DrawingTool) => [
+    'Settings',
+    ...(tool === 'rectangle' ? ['Add Alert'] : []),
+    'Lock',
+    'Remove',
+    'More',
+  ];
   const filled = ['Templates', 'Line color', 'Background color', 'Line thickness'];
   const styled = ['Templates', 'Line color', 'Line thickness', 'Line style'];
   const want: Record<string, string[]> = {
@@ -742,7 +750,7 @@ test('gives every shape its buttons on the floating toolbar in TradingView’s o
           .getByRole('button')
           .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label'))),
       )
-      .toEqual([...(want[tool] ?? []), ...rest]);
+      .toEqual([...(want[tool] ?? []), ...rest(tool)]);
     // Its thickness in pixels.
     if (tool !== 'highlighter') {
       await expect(bar.getByRole('button', { name: 'Line thickness' })).toHaveText('2px');

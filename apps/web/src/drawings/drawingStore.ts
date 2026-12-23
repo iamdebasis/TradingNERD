@@ -92,6 +92,14 @@ export const DRAWINGS_CLIPBOARD_KEY = 'tn.drawings.clipboard';
 /** Runs `run` after `ms`; the function it returns cancels it. */
 export type Later = (run: () => void, ms: number) => () => void;
 
+/**
+ * A symbol's drawings as they're kept (D6b: the alerts on drawings follow them): once they've
+ * loaded (`loaded`), then each time a change is saved, or held to be.
+ */
+export type KeptListener = (symbol: string, drawings: readonly Drawing[], loaded: boolean) => void;
+/** Drawings removed from a symbol not on the chart (null: every one), which no undo brings back. */
+export type RemovedListener = (symbol: string, ids: readonly string[] | null) => void;
+
 const later: Later = (run, ms) => {
   const timer = setTimeout(run, ms);
   return () => clearTimeout(timer);
@@ -355,6 +363,8 @@ type StoreApi = Pick<DrawingsApi, 'load' | 'save'> &
 export class DrawingStore {
   private value: DrawingsState;
   private readonly listeners = new Set<() => void>();
+  private readonly keptListeners = new Set<KeptListener>();
+  private readonly removedListeners = new Set<RemovedListener>();
   private readonly api: StoreApi;
   /** Panes of indicators that left the chart, to drop from every symbol at the gateway. */
   private readonly droppedPanes = new Set<string>();
@@ -434,6 +444,21 @@ export class DrawingStore {
     return () => this.listeners.delete(listener);
   };
 
+  /**
+   * Told each time a symbol's drawings are kept: once loaded, then as each change is saved. A
+   * drawing dragged on the chart is told of when it's let go, not as it moves.
+   */
+  onKept(listener: KeptListener): () => void {
+    this.keptListeners.add(listener);
+    return () => this.keptListeners.delete(listener);
+  }
+
+  /** Told when drawings are removed from a symbol not on the chart (Manage layout drawings). */
+  onRemovedOn(listener: RemovedListener): () => void {
+    this.removedListeners.add(listener);
+    return () => this.removedListeners.delete(listener);
+  }
+
   /** The chart shows another symbol: its drawings load, and undo starts afresh. */
   setSymbol(symbol: string): void {
     const key = drawingsKey(symbol);
@@ -491,6 +516,7 @@ export class DrawingStore {
         loadError: null,
         ...this.undoFlags(),
       });
+      for (const listener of [...this.keptListeners]) listener(key, drawings, true);
       if (kept.length !== base.length || early.length > 0) this.queueSave();
     } catch (error) {
       if (controller.signal.aborted || key !== this.value.symbol) return;
@@ -1258,6 +1284,7 @@ export class DrawingStore {
     if (failed) this.unsaved.set(key, keep(failed));
     await this.whenSaved();
     await this.api.removeOn?.(key, ids);
+    for (const listener of [...this.removedListeners]) listener(key, ids);
     // The chart's symbol, not loaded yet: loaded again, without them.
     if (key === this.value.symbol) void this.load(key);
   }
@@ -1306,6 +1333,7 @@ export class DrawingStore {
     // The newest list takes the place of one whose save failed.
     this.unsaved.delete(symbol);
     this.drainSoon();
+    for (const listener of [...this.keptListeners]) listener(symbol, drawings, false);
   }
 
   private drainSoon(): void {

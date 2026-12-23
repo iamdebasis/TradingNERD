@@ -1,13 +1,14 @@
 import { isBlank } from '@tradingnerd/chart';
 import { canAdd, type Drawing, type DrawingLineStyle, TOOL_OPTIONS } from '@tradingnerd/core';
+import { takesAlert } from '../alerts/alertModel';
 import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
 
 /**
  * The floating toolbar's buttons for the drawings selected (docs/SPEC.md §5.27, §7.8), in
  * TradingView's order after the grip: Templates, a Table's Add column and Add row, Line color,
  * Background color, Text color, a Text's Font size, Line thickness ("— 2px"), Line style; each
- * null (or false) where it isn't shown. Settings, Lock, a Text's anchor, Remove and More (⋯)
- * follow.
+ * null (or false) where it isn't shown. Settings, Add alert (D6b), Lock, a Text's anchor, Remove
+ * and More (⋯) follow.
  *
  * TradingView's own toolbars: a circle's and an ellipse's just drawn, Templates, Line color,
  * Background, the thickness, no Line style; a circle's with its text, Text color between
@@ -23,8 +24,9 @@ import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
  * vertical line and Arrow; the info line's isn't seen, §11 item 301; typing on lines); a Text's,
  * Templates, Text color, its size (GIFs of November 2024); a Table's, Templates, Add column, Add
  * row, its border's color (the pencil), Background, Text color, then Settings, Lock, the anchor,
- * Remove, More (its Help Center image of September 2025; D5c). A rectangle's T and every
- * drawing's Add alert aren't ours yet (docs/SPEC.md §11, items 294 and 296).
+ * Remove, More (its Help Center image of September 2025; D5c). Add alert is a line's, a channel's
+ * and a rectangle's, one selected alone (D6b; §11, item 294). A rectangle's T isn't ours yet
+ * (§11, item 296).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */
@@ -58,6 +60,11 @@ export interface ToolbarButtons {
   lineStyle: Shared<DrawingLineStyle> | null;
   /** A Text's anchor (D5a), pressed while they're all anchored; null for any other tool. */
   anchor: { pressed: boolean } | null;
+  /**
+   * Add alert, between Settings and Lock (D6b): one drawing selected alone that can take an alert,
+   * a line, a parallel channel or a rectangle on the price pane (alertModel's takesAlert).
+   */
+  alert: boolean;
 }
 
 /**
@@ -92,6 +99,7 @@ export function toolbarButtons(
       oneTool && options?.anchor
         ? { pressed: drawings.every((drawing) => drawing.anchored !== null) }
         : null,
+    alert: drawings.length === 1 && first !== undefined && takesAlert(first),
   };
 }
 

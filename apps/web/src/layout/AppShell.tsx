@@ -3,6 +3,7 @@ import type { SymbolContext } from '@tradingnerd/indicators';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertsHost } from '../alerts/AlertsHost';
 import { AlertsPanel } from '../alerts/AlertsPanel';
+import { alertDrawing } from '../alerts/alertModel';
 import { alertSources } from '../alerts/alertSources';
 import { alertStore, useAlerts } from '../alerts/alertStore';
 import { CreateAlertDialog } from '../alerts/CreateAlertDialog';
@@ -13,6 +14,7 @@ import { type ChartRoute, withInterval, withSymbol } from '../chart/route';
 import { olderCapsApi } from '../data/api';
 import { useGateway, useGatewayStatus } from '../data/GatewayContext';
 import { DrawingToolbar } from '../drawings/DrawingToolbar';
+import { drawingStore } from '../drawings/drawingStore';
 import { ObjectTree } from '../drawings/ObjectTree';
 import { treeSymbolLabel } from '../drawings/objectTreeModel';
 import { objectTreeStore, useObjectTree } from '../drawings/objectTreeStore';
@@ -188,10 +190,13 @@ export function AppShell({ route }: { route: ChartRoute }) {
         setIndicatorsOpen(true);
         return;
       }
-      // TradingView's Create alert: Alt+A (the key's place, as Alt changes the letter on a Mac).
+      // TradingView's Create alert: Alt+A (the key's place, as Alt changes the letter on a Mac),
+      // on the drawing selected alone when it can take one ("Add alert on Fib retracement… ⌥ A",
+      // its Help Center image of May 2026; D6b), else on the price.
       if (event.altKey && event.code === 'KeyA' && !event.ctrlKey && !event.metaKey) {
         event.preventDefault();
-        alertStore.openDialog();
+        const { drawings, selection } = drawingStore.get();
+        alertStore.openDialog(null, alertDrawing(drawings, selection)?.id ?? null);
         return;
       }
       const digits = promptKey(event);
@@ -295,12 +300,13 @@ export function AppShell({ route }: { route: ChartRoute }) {
       <AlertsHost />
       {alerts.dialog && (
         <CreateAlertDialog
-          key={alerts.dialog.editing ?? 'new'}
+          key={alerts.dialog.editing ?? `new:${alerts.dialog.drawing ?? ''}`}
           symbol={symbol}
           interval={resolution}
           info={chartInfo?.id.toUpperCase() === symbol.toUpperCase() ? chartInfo : null}
           sources={alertSources(indicatorStore.get().list, librariesStore.compileOptions())}
           editing={alerts.dialog.editing ? (alertStore.find(alerts.dialog.editing) ?? null) : null}
+          drawing={alerts.dialog.drawing}
           onClose={() => alertStore.closeDialog()}
         />
       )}

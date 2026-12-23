@@ -317,3 +317,30 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(toolbarButtons([circle], null).lineStyle).toBeNull();
   });
 });
+
+describe('the floating toolbar’s Add alert (D6b)', () => {
+  it('is a line’s, a channel’s and a rectangle’s, selected alone', () => {
+    // TradingView's rectangle toolbar has it between Settings and Lock (its Help Center image of
+    // 7 November 2025); its lines' and channels' menus add alerts too.
+    for (const tool of [
+      'trend-line',
+      'ray',
+      'extended-line',
+      'horizontal-line',
+      'horizontal-ray',
+      'vertical-line',
+      'parallel-channel',
+      'rectangle',
+    ] as const) {
+      expect(toolbarButtons([make('a', tool)], null).alert, tool).toBe(true);
+    }
+  });
+
+  it('isn’t there for several, on an indicator’s pane, or for a tool alerts aren’t on', () => {
+    expect(toolbarButtons([make('a', 'trend-line'), make('b', 'ray')], null).alert).toBe(false);
+    expect(toolbarButtons([{ ...make('a', 'trend-line'), pane: 'rsi-2' }], null).alert).toBe(false);
+    for (const tool of ['info-line', 'circle', 'text', 'regression-trend', 'pitchfork'] as const) {
+      expect(toolbarButtons([make('a', tool)], null).alert, tool).toBe(false);
+    }
+  });
+});

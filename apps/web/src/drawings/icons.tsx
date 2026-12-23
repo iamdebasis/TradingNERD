@@ -1082,6 +1082,28 @@ export function SettingsIcon() {
   );
 }
 
+/**
+ * Add alert (D6b): an alarm clock with a plus, on the floating toolbar between Settings and Lock
+ * and first in a drawing's menu. Fitted to TradingView's rectangle toolbar in its Help Center
+ * image of 7 November 2025 (1.5×; measured 2026-12-23, docs/SPEC.md §7.8): a ring of radius 8
+ * round (13.5, 14.5), cut 1 px clear of the plus's box, so open from 3 to 6 o'clock; hands to 12
+ * and 9; two straight bells, mirrored, a little steeper than 45°; the plus's arms 9 px long; every
+ * stroke 1 px with flat ends (round ones fit its image four times worse). Drawn by Chromium at
+ * 1.5×, it differs from that image by 0.94 gray levels per device px, our earlier one by 25.9.
+ */
+export function AddAlertIcon() {
+  return (
+    <Icon>
+      <g strokeLinecap="butt" strokeLinejoin="miter">
+        <path d="M14 22.48A8 8 0 1 1 21.48 15" />
+        <path d="M13.5 9v5.5H10" />
+        <path d="M3.87 9.18 7.83 4.84M23.13 9.18 19.17 4.84" />
+        <path d="M19.5 16v9M15 20.5h9" />
+      </g>
+    </Icon>
+  );
+}
+
 /** Templates (D3b): three rounded squares and a plus, TradingView's (fitted, §7.8). */
 export function TemplatesIcon() {
   return (

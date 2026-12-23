@@ -7,6 +7,7 @@ import { RequestLoader } from '../chart/requestLoader';
 import { alertScripts } from '../chart/scriptRunner';
 import { marketApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
+import { drawingStore } from '../drawings/drawingStore';
 import { librariesStore } from '../pine/librariesStore';
 import { darkTheme } from '../theme/tokens';
 import { CloseIcon } from '../toolbar/icons';
@@ -14,6 +15,7 @@ import { AlertRunner } from './AlertRunner';
 import styles from './AlertToasts.module.css';
 import { playAlertSound } from './alertSound';
 import { alertStore, useAlerts } from './alertStore';
+import { DrawingAlertSync } from './drawingAlertSync';
 import { AlarmIcon } from './icons';
 
 /** The chart's background, as scripts' chart.bg_color reads it in an alert's copy. */
@@ -21,8 +23,8 @@ const BACKGROUND = toChartTheme(darkTheme).background;
 
 /**
  * Runs the alerts while the app is open (AlertRunner: scripts on a request loader of its own on
- * the gateway, each in a worker of its own; price alerts on the gateway's live bars), and shows
- * their pop-ups. When one
+ * the gateway, each in a worker of its own; price alerts on the gateway's live bars; drawing
+ * alerts on their symbol's bars, following their drawings), and shows their pop-ups. When one
  * triggers: a log entry, a pop-up and a sound as its notifications ask. Scripts that import
  * libraries compile again when the libraries change.
  */
@@ -49,6 +51,12 @@ export function AlertsHost() {
       },
       onError: (alert, message) => alertStore.setError(alert.id, message),
     });
+    // The alerts on drawings follow their drawings (D6b), from the drawings shown now on.
+    const sync = new DrawingAlertSync(alertStore);
+    const shown = drawingStore.get();
+    if (shown.symbol && shown.status === 'ready') sync.kept(shown.symbol, shown.drawings, true);
+    const stopKept = drawingStore.onKept(sync.kept);
+    const stopRemoved = drawingStore.onRemovedOn(sync.removedOn);
     let alerts = alertStore.get().alerts;
     runner.setAlerts(alerts);
     const stopAlerts = alertStore.subscribe(() => {
@@ -65,6 +73,8 @@ export function AlertsHost() {
       runner.reset(alertStore.get().alerts);
     });
     return () => {
+      stopKept();
+      stopRemoved();
       stopAlerts();
       stopLibraries();
       runner.dispose();
