@@ -1770,7 +1770,7 @@ The icons they replace differ by 45% to 215% on the floating toolbar, 43% to 130
   - the plus's arms 9 px long, crossing at (19.5, 20.5);
   - every stroke 1 px with flat ends (round ends fit 4.61, square 6.58);
   - 77.5 px² of ink.
-  
+
   Ours, drawn by Chromium at 1.5× in its place, differs from it by 0.94 gray levels per device px; the one drawn by eye before differed by 25.9.
 
 **Third-party** (for comparison only, never copied):
