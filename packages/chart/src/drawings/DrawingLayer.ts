@@ -8,7 +8,14 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
-import type { AxisPoint, DrawingEngine, Measured, PlacedShape } from './DrawingEngine';
+import { ALERT_MARK_RADIUS } from './alertMark';
+import type {
+  AxisPoint,
+  DrawingEngine,
+  Measured,
+  PlacedAlertMark,
+  PlacedShape,
+} from './DrawingEngine';
 import type { EmojiPictures } from './emojiPictures';
 import { along, type Pt, type Rect, type Size } from './geometry';
 import type { GlyphParts } from './glyph';
@@ -262,7 +269,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       if (shapes.length === 0 && (under || (all.length === 0 && !box && !measured))) return;
       target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
         for (const shape of shapes) this.drawShape(ctx, shape, under);
-        if (!under) this.drawOverlay(ctx, all, box, measured, mediaSize);
+        if (!under) this.drawOverlay(ctx, pane, all, box, measured, mediaSize);
       });
       return;
     }
@@ -282,27 +289,30 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
         ctx.save();
         ctx.scale(h, v);
         const size = { width: bitmapSize.width / h, height: bitmapSize.height / v };
-        this.drawOverlay(ctx, all, box, measured, size);
+        this.drawOverlay(ctx, pane, all, box, measured, size);
         ctx.restore();
       },
     );
   }
 
   /**
-   * Over every drawing: a Pin's text box while it shows (D5b), the handles, the selecting box or
-   * Zoom in's area, then a measurement (D6a).
+   * Over every drawing: a Pin's text box while it shows (D5b), the alert marks (D6b), the
+   * handles, the selecting box or Zoom in's area, then a measurement (D6a).
    */
   private drawOverlay(
     ctx: CanvasRenderingContext2D,
+    pane: number,
     shapes: readonly PlacedShape[],
     box: Rect | null,
     measured: Measured | null,
     size: Size,
   ): void {
+    const { engine } = this.host;
     for (const shape of shapes) {
-      const tip = this.host.engine.pinTip(shape);
+      const tip = engine.pinTip(shape);
       if (tip) this.drawPinTip(ctx, tip);
     }
+    for (const mark of engine.alertMarksOn(pane, shapes)) drawAlertMark(ctx, mark);
     this.drawHandles(ctx, shapes);
     if (box) this.drawBox(ctx, box);
     if (measured) this.drawMeasure(ctx, measured, size);
@@ -924,4 +934,34 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       }
     });
   }
+}
+
+/**
+ * A drawing's alert mark (D6b): a disc in the drawing's color, or grey while its alerts are all
+ * stopped, with an alarm clock drawn on it in white, its face, hands and two bells. Ours, in
+ * TradingView's line style: its own mark isn't documented (provisional, docs/SPEC.md §11).
+ */
+export function drawAlertMark(ctx: CanvasRenderingContext2D, mark: PlacedAlertMark): void {
+  const { x, y } = mark;
+  ctx.save();
+  ctx.fillStyle = mark.color;
+  ctx.beginPath();
+  ctx.arc(x, y, ALERT_MARK_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 1;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  // The face, a little low in the disc, under its bells.
+  ctx.arc(x, y + 0.5, 3.25, 0, Math.PI * 2);
+  ctx.moveTo(x, y - 1.25);
+  ctx.lineTo(x, y + 0.5);
+  ctx.lineTo(x + 1.5, y + 0.5);
+  ctx.moveTo(x - 4, y - 3);
+  ctx.lineTo(x - 2.75, y - 4.25);
+  ctx.moveTo(x + 4, y - 3);
+  ctx.lineTo(x + 2.75, y - 4.25);
+  ctx.stroke();
+  ctx.restore();
 }

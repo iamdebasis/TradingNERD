@@ -1,4 +1,5 @@
 import type { Bar, BarsResponse, SymbolInfo } from '@tradingnerd/core';
+import { requestKeyText } from '@tradingnerd/pine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type MarketApi } from '../data/api';
 import type { BarHandlers, LiveFeed } from '../data/GatewayConnection';
@@ -390,6 +391,71 @@ describe("RequestLoader: the data scripts' requests ask for (docs/SPEC.md §6.18
     const deep = loader.data(ETH);
     if (!deep || deep === 'invalid') throw new Error('not loaded');
     expect(deep.bars).toHaveLength(2 * REQUEST_PAGE_BARS);
+  });
+});
+
+describe('RequestLoader: a context’s own reach (an alert’s drawing, D6b)', () => {
+  it('pages back to a key’s own reach with no chart, and others load one page', async () => {
+    const series = {
+      'BINANCE:ETHUSDT@1D': days(20_000),
+      'BINANCE:BTCUSDT@1D': days(20_000),
+    };
+    const { api, calls } = fakeApi(series);
+    const { feed } = fakeFeed();
+    const loader = new RequestLoader({
+      api,
+      feed,
+      background: '#0F0F0F',
+      onHistory: () => {},
+      onLive: () => {},
+    });
+    const BTC = { symbol: 'BINANCE:BTCUSDT', timeframe: '1D' };
+    const bars = series['BINANCE:ETHUSDT@1D'];
+    // A trend line's first point 11,000 days back: three pages reach it.
+    const point = (bars[9_000] as Bar).time;
+    const reaches = new Map([[requestKeyText(ETH), point]]);
+    const none = { firstBarTime: null, timeframe: '1D' };
+    loader.want([ETH, BTC], [], none, reaches);
+    await settle();
+    const eth = loader.data(ETH);
+    const btc = loader.data(BTC);
+    if (!eth || eth === 'invalid' || !btc || btc === 'invalid') throw new Error('not loaded');
+    expect(eth.bars[0]?.time).toBeLessThanOrEqual(point);
+    expect(eth.bars).toHaveLength(3 * REQUEST_PAGE_BARS);
+    expect(btc.bars).toHaveLength(REQUEST_PAGE_BARS);
+    expect(calls.filter((call) => call.startsWith('bars BINANCE:BTCUSDT'))).toHaveLength(1);
+    expect(loader.settling(ETH)).toBe(false);
+    // The line moved further back: older pages come, and it settles once they're in.
+    const further = new Map([[requestKeyText(ETH), (bars[4_000] as Bar).time]]);
+    loader.want([], [ETH, BTC], none, further);
+    expect(loader.settling(ETH)).toBe(true);
+    await settle();
+    loader.want([], [ETH, BTC], none, further);
+    await settle();
+    const deeper = loader.data(ETH);
+    if (!deeper || deeper === 'invalid') throw new Error('not loaded');
+    expect(deeper.bars[0]?.time).toBeLessThanOrEqual((bars[4_000] as Bar).time);
+    expect(loader.settling(ETH)).toBe(false);
+  });
+
+  it('stops at the symbol’s first bar when the reach is before its listing', async () => {
+    const series = { 'BINANCE:ETHUSDT@1D': days(7_000) };
+    const { api } = fakeApi(series);
+    const { feed } = fakeFeed();
+    const loader = new RequestLoader({
+      api,
+      feed,
+      background: '#0F0F0F',
+      onHistory: () => {},
+      onLive: () => {},
+    });
+    const reaches = new Map([[requestKeyText(ETH), START - 1_000 * DAY]]);
+    loader.want([ETH], [], { firstBarTime: null, timeframe: '1D' }, reaches);
+    await settle();
+    const eth = loader.data(ETH);
+    if (!eth || eth === 'invalid') throw new Error('not loaded');
+    expect(eth.bars).toHaveLength(7_000);
+    expect(loader.settling(ETH)).toBe(false);
   });
 });
 

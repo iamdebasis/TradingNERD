@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { alertStore } from '../alerts/alertStore';
 import { isEditable } from '../lib/dom';
 import { readJson, writeJson } from '../lib/storage';
 import { PopupMenu } from '../watchlist/PopupMenu';
@@ -15,6 +16,7 @@ import { ColorEditor, LineStyles, LineWidths } from './ColorEditor';
 import styles from './Drawings.module.css';
 import { drawingStore } from './drawingStore';
 import {
+  AddAlertIcon,
   AddColumnIcon,
   AddRowIcon,
   AnchorIcon,
@@ -72,7 +74,8 @@ function readPlace(): Place | null {
  * it has text or while it's typed in; a Text's size; the line's thickness, "— 2px", its line as
  * thick as the drawing's; the Line style, for the tools whose line has one (a rectangle's and a
  * rotated rectangle's, not a circle's, ellipse's, triangle's, arc's or brush's; a highlighter's
- * color alone, D4b); then the settings, Lock, a Text's anchor,
+ * color alone, D4b); then the settings, Add Alert for a line, a channel or a rectangle alone (its
+ * Help Center image of 7 November 2025; D6b), Lock, a Text's anchor,
  * pressed while it's anchored (TradingView's images of a Pin's and a Table's toolbars, 2025 and
  * 2026; D5a), Remove and More (⋯), the drawings' menu (D3a). No separators, the buttons 38 px
  * apart (TradingView's GIFs of November 2024 and the user's screenshots of 30 November 2026,
@@ -136,6 +139,7 @@ export function FloatingToolbar({
     width,
     lineStyle,
     anchor,
+    alert,
   } = toolbarButtons(drawings, typing);
 
   // Gone while its color was being changed (deselected, removed): what was chosen stays.
@@ -381,6 +385,17 @@ export function FloatingToolbar({
       >
         <SettingsIcon />
       </button>
+      {alert && (
+        <button
+          type="button"
+          className={styles.tool}
+          aria-label="Add Alert"
+          title="Add Alert"
+          onClick={() => alertStore.openDialog(null, drawing.id)}
+        >
+          <AddAlertIcon />
+        </button>
+      )}
       <button
         type="button"
         className={styles.tool}

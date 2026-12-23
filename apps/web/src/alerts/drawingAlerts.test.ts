@@ -1,0 +1,754 @@
+import { type Bar, type DrawingPoint, newDrawing } from '@tradingnerd/core';
+import {
+  type ContextData,
+  compileScript,
+  DEFAULT_SYMBOL,
+  type RequestKey,
+  requestKeyText,
+} from '@tradingnerd/pine';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type AlertFeed, AlertRunner } from './AlertRunner';
+import {
+  ALERT_TOOLS,
+  type AlertDef,
+  type AlertTool,
+  alertDrawing,
+  alertTitle,
+  conditionLabel,
+  type DrawingCondition,
+  type DrawingOperator,
+  drawingAlertMarks,
+  drawingAlertText,
+  drawingConditionOf,
+  drawingOperators,
+  drawingTitle,
+  isAlertTool,
+  markAlert,
+  takesAlert,
+} from './alertModel';
+import { ALERTS_KEY, AlertStore, type NewAlert } from './alertStore';
+
+/**
+ * The alert runner on drawing alerts (D6b): each on its symbol's bars on the timeframe it was made
+ * on, the price's moves checked against the drawing's place on those bars (Help Center, Getting
+ * started with technical alerts; How do I set an alert at a preset time?).
+ */
+
+const DAY = 86_400;
+const T0 = Date.UTC(2026, 0, 5) / 1000;
+const BTC: RequestKey = { symbol: 'BINANCE:BTCUSDT', timeframe: '1D' };
+
+const daily = (closes: readonly number[]): Bar[] =>
+  closes.map((close, i) => ({
+    time: T0 + i * DAY,
+    open: close,
+    high: close,
+    low: close,
+    close,
+    volume: 5,
+  }));
+
+/** A feed of one symbol's daily bars, moved by hand: the runner's loader stand-in. */
+function fakeFeed(bars: Bar[], key: RequestKey = BTC) {
+  const held = bars;
+  const ticker = key.symbol.slice(key.symbol.indexOf(':') + 1);
+  let data: ContextData | 'invalid' = {
+    symbol: { ...DEFAULT_SYMBOL, tickerid: key.symbol, ticker, timeframe: key.timeframe },
+    bars,
+    live: true,
+    fromListing: true,
+    version: 1,
+    history: 1,
+  };
+  let loaded = true;
+  let settling = false;
+  let callbacks: { onHistory(): void; onLive(): void } = { onHistory() {}, onLive() {} };
+  const wants: { used: string[]; reaches: Map<string, number> }[] = [];
+  const asked: RequestKey[] = [];
+  const feed: AlertFeed = {
+    data: (k) => {
+      asked.push(k);
+      if (!loaded) return null;
+      return requestKeyText(k) === requestKeyText(key) ? data : null;
+    },
+    settling: () => settling,
+    want: (_missing, used, _reach, reaches) => {
+      wants.push({ used: used.map(requestKeyText), reaches: new Map(reaches) });
+    },
+    dispose: () => {},
+  };
+  const live = () => data as ContextData;
+  return {
+    make(next: { onHistory(): void; onLive(): void }) {
+      callbacks = next;
+      return feed;
+    },
+    wants,
+    asked,
+    /** Not loaded yet, or still paging back. */
+    hold(state: 'unloaded' | 'settling' | 'ready') {
+      loaded = state !== 'unloaded';
+      settling = state === 'settling';
+      callbacks.onHistory();
+    },
+    invalid() {
+      data = 'invalid';
+      callbacks.onHistory();
+    },
+    /** The live bar trades between `low` and `high`, ending at `close`. */
+    move(low: number, high: number, close: number) {
+      const last = held.at(-1) as Bar;
+      held[held.length - 1] = {
+        ...last,
+        low: Math.min(last.low, low),
+        high: Math.max(last.high, high),
+        close,
+      };
+      data = { ...live(), version: live().version + 1 };
+      callbacks.onLive();
+    },
+    tick(close: number) {
+      this.move(close, close, close);
+    },
+    /** A new bar opens at `close`: the last one closes. */
+    open(close: number) {
+      const last = held.at(-1) as Bar;
+      held.push({ ...last, time: last.time + DAY, open: close, high: close, low: close, close });
+      data = { ...live(), version: live().version + 1 };
+      callbacks.onLive();
+    },
+    /** A new bar opens at `time` (a stock's Monday after its Friday), at `close`. */
+    openAt(time: number, close: number) {
+      const last = held.at(-1) as Bar;
+      held.push({ ...last, time, open: close, high: close, low: close, close });
+      data = { ...live(), version: live().version + 1 };
+      callbacks.onLive();
+    },
+    /** Older bars came in: new history. */
+    older(list: Bar[]) {
+      held.unshift(...list);
+      data = { ...live(), version: live().version + 1, history: live().history + 1 };
+      callbacks.onHistory();
+    },
+  };
+}
+
+const runners: AlertRunner[] = [];
+afterEach(() => {
+  for (const r of runners.splice(0)) r.dispose();
+  vi.useRealTimers();
+});
+
+function runner(feed: ReturnType<typeof fakeFeed>, now = () => Date.UTC(2026, 0, 9, 12)) {
+  const fired: { alert: string; message: string }[] = [];
+  const errors: (string | null)[] = [];
+  const r = new AlertRunner({
+    makeFeed: (callbacks) => feed.make(callbacks),
+    compile: (source) => compileScript(source),
+    onFire: (alert, message) => fired.push({ alert: alert.id, message }),
+    onError: (_alert, message) => errors.push(message),
+    now,
+  });
+  runners.push(r);
+  return { r, fired, errors };
+}
+
+const pt = (day: number, price: number): DrawingPoint => ({ time: T0 + day * DAY, price });
+
+const condition = (
+  tool: AlertTool,
+  operator: DrawingOperator,
+  points: DrawingPoint[],
+  name = '',
+): DrawingCondition => ({ kind: 'drawing', drawing: 'd1', tool, operator, name, points });
+
+const def = (c: DrawingCondition, overrides: Partial<AlertDef> = {}): AlertDef => ({
+  id: 'a1',
+  name: '',
+  symbol: 'BINANCE:BTCUSDT',
+  interval: '1D',
+  script: null,
+  condition: c,
+  trigger: 'once',
+  message: '',
+  popup: true,
+  sound: false,
+  status: 'active',
+  created: 0,
+  ...overrides,
+});
+
+/** A rising trend line: 100 on day 0, up 1 a day; today (day 4) it's at 104. */
+const RISING = [pt(0, 100), pt(2, 102)];
+
+describe('the alert runner, on a drawing alert', () => {
+  it('triggers Crossing a rising trend line once, named for its drawing', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 103]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(condition('trend-line', 'crossing', RISING))]);
+    expect(r.isRunning('a1')).toBe(true);
+    // The first price seen crosses nothing: 103, below the line at 104.
+    expect(fired).toEqual([]);
+    feed.tick(103.9);
+    expect(fired).toEqual([]);
+    feed.tick(104.2);
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing trendline' }]);
+    expect(r.isRunning('a1')).toBe(false);
+    feed.tick(103);
+    feed.tick(105);
+    expect(fired).toHaveLength(1);
+  });
+
+  it('measures each price against the line on its own bar: the next bar’s line is a step up', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 103.5]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(condition('trend-line', 'crossing_up', RISING), { trigger: 'bar' })]);
+    // A new bar opens at 104.5: above today's 104, below tomorrow's 105. Not crossed.
+    feed.open(104.5);
+    expect(fired).toEqual([]);
+    feed.tick(105);
+    expect(fired).toHaveLength(1);
+  });
+
+  it('crosses a line rising through a price that stands still', () => {
+    // Today (day 4) the line is at 104 and the price 104.5, above it; tomorrow the line is at 105.
+    const feed = fakeFeed(daily([90, 91, 92, 93, 104.5]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([
+      def(condition('trend-line', 'crossing', RISING)),
+      def(condition('trend-line', 'crossing_up', RISING), { id: 'a2' }),
+    ]);
+    feed.open(104.5);
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing trendline' }]);
+  });
+
+  it('a stock’s next bar after a weekend is one step of its line, as on its chart', () => {
+    // Weekdays from Monday 5 January: Thursday 8th at 100, Friday 9th at 101, a point a bar.
+    const days = [0, 1, 2, 3, 4];
+    const bars = days.map((d) => ({ ...(daily([100.5])[0] as Bar), time: T0 + d * DAY }));
+    const feed = fakeFeed(bars);
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(condition('trend-line', 'crossing_up', [pt(3, 100), pt(4, 101)]))]);
+    // Monday 12th opens at 103: above the line's 102 there, one bar on (not 104, three days on).
+    feed.openAt(T0 + 7 * DAY, 103);
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing Up trendline' }]);
+  });
+
+  it('asks its loader for its bars back to a sloped drawing’s first point, and lets go when done', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 103]));
+    const { r } = runner(feed);
+    const early = [pt(-400, 50), pt(2, 102)];
+    r.setAlerts([
+      def(condition('trend-line', 'crossing', early)),
+      def(condition('horizontal-line', 'crossing', [pt(1, 120)]), { id: 'a2' }),
+    ]);
+    const last = feed.wants.at(-1);
+    expect(last?.used).toEqual([requestKeyText(BTC), requestKeyText(BTC)]);
+    expect([...(last?.reaches ?? [])]).toEqual([[requestKeyText(BTC), T0 - 400 * DAY]]);
+    // The line is at about 102.26 today: 100 crosses it down, and the alert is done.
+    feed.tick(100);
+    expect(r.isRunning('a1')).toBe(false);
+    expect(feed.wants.at(-1)?.used).toEqual([requestKeyText(BTC)]);
+    expect(feed.wants.at(-1)?.reaches.size).toBe(0);
+  });
+
+  it('waits for its bars, then takes the first price where it stands: Greater Than meets it', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 130]));
+    feed.hold('unloaded');
+    const { r, fired } = runner(feed);
+    r.setAlerts([
+      def(condition('horizontal-ray', 'greater_than', [pt(1, 120)])),
+      def(condition('horizontal-ray', 'crossing', [pt(1, 120)]), { id: 'a2' }),
+    ]);
+    expect(fired).toEqual([]);
+    feed.hold('settling');
+    expect(fired).toEqual([]);
+    feed.hold('ready');
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Greater Than horizontal ray' }]);
+  });
+
+  it('triggers Once per bar once a bar, and Once per minute at most once a minute', () => {
+    let now = Date.UTC(2026, 0, 9, 12);
+    const feed = fakeFeed(daily([90, 91, 92, 93, 99]));
+    const { r, fired } = runner(feed, () => now);
+    const above = condition('horizontal-line', 'greater_than', [pt(0, 100)]);
+    r.setAlerts([def(above, { trigger: 'bar' }), def(above, { id: 'a2', trigger: 'minute' })]);
+    feed.tick(101);
+    now += 30_000;
+    feed.tick(102);
+    expect(fired.map((f) => f.alert)).toEqual(['a1', 'a2']);
+    now += 31_000;
+    feed.tick(103);
+    expect(fired.map((f) => f.alert)).toEqual(['a1', 'a2', 'a2']);
+    feed.open(104);
+    expect(fired.map((f) => f.alert)).toEqual(['a1', 'a2', 'a2', 'a1']);
+  });
+
+  it('triggers Once per bar close on the bar that closed beyond, as the next bar opens', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 103]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(condition('trend-line', 'crossing_up', RISING), { trigger: 'close' })]);
+    // Through the line and back within the bar: its close stays below.
+    feed.move(103, 106, 103.5);
+    feed.open(104.5);
+    expect(fired).toEqual([]);
+    // Today's line is 105: the bar closes at 106 above it, from 104.5 below the line before.
+    feed.tick(106);
+    expect(fired).toEqual([]);
+    feed.open(107);
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing Up trendline' }]);
+    // The bar that closed is checked once, not again on the next bar's ticks.
+    feed.tick(108);
+    expect(fired).toHaveLength(1);
+  });
+
+  it('a parallel channel: Exiting as the price leaves it, Inside while it’s in', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 106]));
+    const { r, fired } = runner(feed);
+    // The lower line rises from 100 (day 0) a point a day; the upper is 10 above it.
+    const channel = [pt(0, 100), pt(2, 102), pt(1, 111)];
+    r.setAlerts([
+      def(condition('parallel-channel', 'exiting', channel)),
+      def(condition('parallel-channel', 'inside', channel), { id: 'a2' }),
+    ]);
+    expect(fired.map((f) => f.message)).toEqual(['BTCUSDT, 1D Inside parallel channel']);
+    feed.tick(110);
+    expect(fired).toHaveLength(1);
+    feed.tick(114.5);
+    expect(fired.map((f) => f.message)).toEqual([
+      'BTCUSDT, 1D Inside parallel channel',
+      'BTCUSDT, 1D Exiting parallel channel',
+    ]);
+  });
+
+  it('a rectangle: Entering from below its bottom, Less Than below it', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 95]));
+    const { r, fired } = runner(feed);
+    const box = [pt(1, 110), pt(3, 100)];
+    r.setAlerts([
+      def(condition('rectangle', 'entering', box), { trigger: 'bar' }),
+      def(condition('rectangle', 'less_than', box), { id: 'a2', trigger: 'bar' }),
+    ]);
+    // Less Than meets the first price, 95; Entering doesn't.
+    expect(fired.map((f) => f.alert)).toEqual(['a2']);
+    feed.tick(99.99);
+    feed.tick(100);
+    expect(fired.map((f) => f.alert)).toEqual(['a2', 'a1']);
+  });
+
+  it('a vertical line triggers at its time, whether or not the symbol trades then', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(Date.UTC(2026, 0, 9, 12));
+    const feed = fakeFeed(daily([90, 91, 92, 93, 95]));
+    const { r, fired } = runner(feed, Date.now);
+    const at = Date.UTC(2026, 0, 9, 12, 30) / 1000;
+    r.setAlerts([def(condition('vertical-line', 'crossing', [{ time: at, price: 0 }]))]);
+    vi.advanceTimersByTime(30 * 60_000 - 1);
+    expect(fired).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing vertical line' }]);
+    expect(r.isRunning('a1')).toBe(false);
+  });
+
+  it('a vertical line already behind when its alert starts never triggers', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(Date.UTC(2026, 0, 9, 12));
+    const feed = fakeFeed(daily([90, 91, 92, 93, 95]));
+    const { r, fired } = runner(feed, Date.now);
+    const at = Date.UTC(2026, 0, 9, 11) / 1000;
+    r.setAlerts([def(condition('vertical-line', 'crossing', [{ time: at, price: 0 }]))]);
+    feed.tick(96);
+    vi.advanceTimersByTime(DAY * 1000);
+    feed.tick(97);
+    expect(fired).toEqual([]);
+    expect(r.isRunning('a1')).toBe(true);
+  });
+
+  it('fills in its message’s placeholders, and keeps its own text when the message is empty', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 99]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([
+      def(condition('horizontal-line', 'crossing', [pt(0, 100)], 'Neckline'), {
+        message: '{{ticker}} at {{close}}',
+      }),
+      def(condition('horizontal-line', 'crossing', [pt(0, 100)], 'Neckline'), { id: 'a2' }),
+    ]);
+    feed.tick(100.5);
+    expect(fired.map((f) => f.message)).toEqual([
+      'BTCUSDT at 100.5',
+      'BTCUSDT, 1D Crossing Neckline',
+    ]);
+  });
+
+  it('runs on when only its name or message changes, and starts afresh when its drawing moves', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 99]));
+    const { r, fired, errors } = runner(feed);
+    const alert = def(condition('horizontal-line', 'crossing', [pt(0, 100)]), { trigger: 'bar' });
+    r.setAlerts([alert]);
+    expect(errors).toEqual([null]);
+    const renamed = condition('horizontal-line', 'crossing', [pt(0, 100)], 'Neckline');
+    r.setAlerts([{ ...alert, name: 'Mine', condition: renamed }]);
+    expect(errors).toEqual([null]);
+    feed.tick(100.5);
+    expect(fired.map((f) => f.message)).toEqual(['BTCUSDT, 1D Crossing Neckline']);
+    // Moved to 105: it restarts, its first price crossing nothing.
+    r.setAlerts([{ ...alert, condition: condition('horizontal-line', 'crossing', [pt(0, 105)]) }]);
+    expect(errors).toEqual([null, null]);
+    feed.tick(104);
+    feed.tick(106);
+    expect(fired).toHaveLength(2);
+    // Stopped, it no longer looks.
+    r.setAlerts([{ ...alert, status: 'stopped' }]);
+    expect(r.isRunning('a1')).toBe(false);
+    feed.tick(99);
+    expect(fired).toHaveLength(2);
+  });
+
+  it('says why it can’t run on a symbol that doesn’t exist', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 99]));
+    const { r, errors } = runner(feed);
+    r.setAlerts([def(condition('horizontal-line', 'crossing', [pt(0, 100)]))]);
+    feed.invalid();
+    expect(errors.at(-1)).toBe('Invalid symbol "BINANCE:BTCUSDT"');
+    expect(r.isRunning('a1')).toBe(false);
+  });
+
+  it('runs on the hours its chart showed: a stock’s extended hours', () => {
+    const key: RequestKey = { symbol: 'NASDAQ:AAPL', timeframe: '5', session: 'extended' };
+    const feed = fakeFeed(daily([90, 91, 92, 93, 99]), key);
+    const { r } = runner(feed);
+    const alert = def(condition('horizontal-line', 'crossing', [pt(0, 100)]), {
+      symbol: 'NASDAQ:AAPL',
+      interval: '5',
+      session: 'extended',
+    });
+    r.setAlerts([alert]);
+    expect(feed.wants.at(-1)?.used).toEqual([requestKeyText(key)]);
+    expect(r.isRunning('a1')).toBe(true);
+  });
+
+  it('its own text is the symbol, the interval and its condition', () => {
+    const c = condition('rectangle', 'outside', [pt(0, 1), pt(1, 2)]);
+    expect(drawingAlertText('BINANCE:BTCUSDT', '240', c)).toBe('BTCUSDT, 4h Outside rectangle');
+  });
+});
+
+it('keeps older bars that came in while it ran, the line still on the same bars', () => {
+  const feed = fakeFeed(daily([90, 91, 92, 93, 103]));
+  const { r, fired } = runner(feed);
+  r.setAlerts([def(condition('trend-line', 'crossing', RISING))]);
+  const older = daily([80, 81]).map((b) => ({ ...b, time: b.time - 2 * DAY }));
+  feed.older(older);
+  expect(fired).toEqual([]);
+  feed.tick(104.2);
+  expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing trendline' }]);
+});
+
+describe('a drawing alert’s words', () => {
+  it('takes the eight tools TradingView takes, each with its operators', () => {
+    expect(ALERT_TOOLS).toEqual([
+      'trend-line',
+      'ray',
+      'extended-line',
+      'horizontal-line',
+      'horizontal-ray',
+      'vertical-line',
+      'parallel-channel',
+      'rectangle',
+    ]);
+    expect(isAlertTool('fib-retracement')).toBe(false);
+    const labels = (tool: AlertTool) => drawingOperators(tool).map((op) => op.label);
+    expect(labels('trend-line')).toEqual([
+      'Crossing',
+      'Crossing Up',
+      'Crossing Down',
+      'Greater Than',
+      'Less Than',
+    ]);
+    expect(labels('vertical-line')).toEqual(['Crossing']);
+    expect(labels('parallel-channel')).toEqual([
+      'Entering channel',
+      'Exiting channel',
+      'Inside channel',
+      'Outside channel',
+    ]);
+    expect(labels('rectangle')).toEqual([
+      'Entering rectangle',
+      'Exiting rectangle',
+      'Inside rectangle',
+      'Outside rectangle',
+      'Greater Than',
+      'Less Than',
+    ]);
+  });
+
+  it('names its condition by the operator and the drawing, or the drawing’s own name', () => {
+    const on = (tool: AlertTool, operator: DrawingOperator, name = '') =>
+      conditionLabel(condition(tool, operator, [], name));
+    expect(on('trend-line', 'crossing')).toBe('Crossing trendline');
+    expect(on('extended-line', 'crossing_down')).toBe('Crossing Down extended line');
+    expect(on('parallel-channel', 'entering')).toBe('Entering parallel channel');
+    expect(on('rectangle', 'greater_than')).toBe('Greater Than rectangle');
+    expect(on('rectangle', 'inside')).toBe('Inside rectangle');
+    expect(on('horizontal-line', 'crossing', 'Neckline')).toBe('Crossing Neckline');
+    expect(drawingTitle(condition('ray', 'crossing', []))).toBe('Ray');
+    expect(drawingTitle(condition('ray', 'crossing', [], 'Support'))).toBe('Support');
+    const alert = def(condition('trend-line', 'crossing_up', RISING), { interval: '60' });
+    expect(alertTitle(alert)).toBe('BTCUSDT, 1h Crossing Up trendline');
+  });
+});
+
+describe('the drawings an alert can be on', () => {
+  const line = newDrawing('line-1', 'trend-line', [pt(0, 100), pt(2, 102)]);
+  const level = newDrawing('level-1', 'horizontal-line', [pt(1, 101)]);
+
+  it('are the eight tools on the price pane, their points whole', () => {
+    expect(takesAlert(line)).toBe(true);
+    expect(takesAlert(level)).toBe(true);
+    expect(takesAlert({ ...line, pane: 'rsi-2' })).toBe(false);
+    expect(takesAlert({ ...line, points: [pt(0, 100)] })).toBe(false);
+    expect(takesAlert({ ...line, points: [pt(0, 100), { time: 60, price: Number.NaN }] })).toBe(
+      false,
+    );
+    // Tools TradingView takes no alert on, or that aren't ours yet: the info line, a pitchfork.
+    expect(takesAlert(newDrawing('info-1', 'info-line', [pt(0, 100), pt(2, 102)]))).toBe(false);
+    const fork = newDrawing('fork-1', 'pitchfork', [pt(0, 100), pt(1, 104), pt(2, 98)]);
+    expect(takesAlert(fork)).toBe(false);
+  });
+
+  it('are one selected alone, for Add alert and ⌥A', () => {
+    const drawings = [line, level];
+    expect(alertDrawing(drawings, ['level-1'])).toBe(level);
+    expect(alertDrawing(drawings, ['line-1', 'level-1'])).toBeNull();
+    expect(alertDrawing(drawings, [])).toBeNull();
+    expect(alertDrawing(drawings, ['gone'])).toBeNull();
+    expect(alertDrawing([{ ...line, pane: 'rsi-2' }], ['line-1'])).toBeNull();
+  });
+
+  it('give the alert their shape and name as they are, a copy of the points', () => {
+    const named = { ...line, name: 'Neckline' };
+    const made = drawingConditionOf(named, 'crossing_up');
+    expect(made).toEqual({
+      kind: 'drawing',
+      drawing: 'line-1',
+      tool: 'trend-line',
+      operator: 'crossing_up',
+      name: 'Neckline',
+      points: [pt(0, 100), pt(2, 102)],
+    });
+    expect(made.points).not.toBe(named.points);
+    expect(made.points[0]).not.toBe(named.points[0]);
+  });
+});
+
+describe('the clock marks of a chart’s drawings', () => {
+  const on = (
+    id: string,
+    drawing: string,
+    status: AlertDef['status'],
+    symbol = 'BINANCE:BTCUSDT',
+  ) => def({ ...condition('trend-line', 'crossing', RISING), drawing }, { id, status, symbol });
+
+  it('mark each drawing of the symbol with alerts, active while one of them is', () => {
+    const alerts = [
+      on('a', 'line-1', 'triggered'),
+      on('b', 'line-1', 'active'),
+      // An active one marks it active, whatever comes after it.
+      on('f', 'line-1', 'stopped'),
+      on('c', 'line-2', 'stopped'),
+      on('d', 'line-3', 'active', 'BINANCE:ETHUSDT'),
+      {
+        ...on('e', 'line-4', 'active'),
+        condition: { kind: 'price', operator: 'crossing', value: 100, precision: 2 },
+      } as AlertDef,
+    ];
+    expect([...drawingAlertMarks(alerts, 'binance:btcusdt')]).toEqual([
+      ['line-1', 'active'],
+      ['line-2', 'stopped'],
+    ]);
+    expect([...drawingAlertMarks(alerts, 'BINANCE:ETHUSDT')]).toEqual([['line-3', 'active']]);
+  });
+
+  it('open the drawing’s first active alert, else its first', () => {
+    const alerts = [
+      on('a', 'line-1', 'triggered'),
+      on('b', 'line-1', 'active'),
+      on('c', 'line-2', 'stopped'),
+      on('d', 'line-2', 'triggered'),
+    ];
+    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'line-1')?.id).toBe('b');
+    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'line-2')?.id).toBe('c');
+    expect(markAlert(alerts, 'BINANCE:ETHUSDT', 'line-1')).toBeNull();
+    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'gone')).toBeNull();
+  });
+});
+
+describe('drawing alerts in the store', () => {
+  let stored: Map<string, string>;
+  beforeEach(() => {
+    stored = new Map();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+        removeItem: (key: string) => stored.delete(key),
+      },
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const made = (overrides: Partial<NewAlert> = {}): NewAlert => ({
+    name: '',
+    symbol: 'BINANCE:BTCUSDT',
+    interval: '1D',
+    script: null,
+    condition: condition('trend-line', 'crossing', RISING, 'Neckline'),
+    trigger: 'bar',
+    message: '',
+    popup: true,
+    sound: false,
+    ...overrides,
+  });
+
+  it('are kept across a reload, with their drawing, shape, trigger and hours', () => {
+    const store = new AlertStore();
+    const alert = store.create(made({ session: 'extended' }));
+    const channel = store.create(
+      made({ condition: condition('parallel-channel', 'exiting', [pt(0, 1), pt(1, 2), pt(0, 3)]) }),
+    );
+    expect(new AlertStore().get().alerts).toEqual([alert, channel]);
+  });
+
+  it('leave out a damaged one: an unknown tool, an operator not its own, a shape that doesn’t fit', () => {
+    const store = new AlertStore();
+    const alert = store.create(made());
+    const bad = (c: Record<string, unknown>) => ({
+      ...alert,
+      condition: { ...alert.condition, ...c },
+    });
+    stored.set(
+      ALERTS_KEY,
+      JSON.stringify([
+        bad({ tool: 'fib-retracement' }),
+        bad({ operator: 'entering' }),
+        bad({ points: [pt(0, 1)] }),
+        bad({ points: [pt(0, 1), { time: 'x', price: 2 }] }),
+        bad({ drawing: '../../etc' }),
+        bad({ drawing: 7 }),
+      ]),
+    );
+    expect(new AlertStore().get().alerts).toEqual([]);
+  });
+
+  it('read a vertical line’s as Only once, and a missing trigger as Only once', () => {
+    const store = new AlertStore();
+    const vertical = store.create(
+      made({ condition: condition('vertical-line', 'crossing', [pt(9, 0)]), trigger: 'bar' }),
+    );
+    const plain = store.create(made());
+    stored.set(ALERTS_KEY, JSON.stringify([vertical, { ...plain, trigger: 'sometimes' }]));
+    expect(new AlertStore().get().alerts.map((a) => a.trigger)).toEqual(['once', 'once']);
+  });
+
+  it('stop after triggering when Only once, and stay active otherwise', () => {
+    const store = new AlertStore(false);
+    const once = store.create(made({ trigger: 'once' }));
+    const bar = store.create(made());
+    store.fire(once, 'hit', 1);
+    store.fire(bar, 'hit', 2);
+    expect(store.get().alerts.map((a) => a.status)).toEqual(['triggered', 'active']);
+  });
+
+  it('replace their list at once (the drawings’ edits), saving only a change', () => {
+    const store = new AlertStore();
+    const alert = store.create(made());
+    const before = stored.get(ALERTS_KEY);
+    store.setAlerts(store.get().alerts);
+    expect(stored.get(ALERTS_KEY)).toBe(before);
+    const moved = {
+      ...alert,
+      condition: condition('trend-line', 'crossing', [pt(0, 1), pt(3, 4)]),
+    };
+    store.setAlerts([moved]);
+    expect(new AlertStore().get().alerts).toEqual([moved]);
+  });
+
+  /**
+   * The store and the runner as AlertsHost wires them: each change of the alerts reaches the
+   * runner at once, within the store's own change, so a drawing alert can trigger inside it.
+   */
+  function hosted(feed: ReturnType<typeof fakeFeed>): AlertStore {
+    const store = new AlertStore();
+    const r = new AlertRunner({
+      makeFeed: (callbacks) => feed.make(callbacks),
+      compile: (source) => compileScript(source),
+      onFire: (alert, message, time) => store.fire(alert, message, time),
+      onError: (alert, message) => store.setError(alert.id, message),
+      now: () => Date.UTC(2026, 0, 9, 12),
+    });
+    runners.push(r);
+    let alerts = store.get().alerts;
+    r.setAlerts(alerts);
+    store.subscribe(() => {
+      const next = store.get().alerts;
+      if (next === alerts) return;
+      alerts = next;
+      r.setAlerts(alerts);
+    });
+    return store;
+  }
+
+  /** Today (day 4) line A has fallen to 98, under the price of 100; line B has risen to 102. */
+  const lineA = (operator: DrawingOperator): DrawingCondition => ({
+    ...condition('trend-line', operator, [pt(1, 104), pt(2, 102)]),
+    drawing: 'A',
+  });
+  const lineB = (operator: DrawingOperator): DrawingCondition => ({
+    ...condition('trend-line', operator, [pt(1, 96), pt(2, 98)]),
+    drawing: 'B',
+  });
+  const statuses = (alerts: readonly AlertDef[]) => alerts.map((a) => a.status);
+
+  it('save an alert that triggers as it is made, its bars already in, as triggered', () => {
+    const store = hosted(fakeFeed(daily([90, 91, 92, 93, 100])));
+    store.create(made({ condition: lineA('greater_than'), trigger: 'once' }));
+    expect(statuses(store.get().alerts)).toEqual(['triggered']);
+    // Saved as it stands: a reload doesn't bring it back to trigger again.
+    const reloaded = new AlertStore().get();
+    expect(statuses(reloaded.alerts)).toEqual(['triggered']);
+    expect(reloaded.log).toHaveLength(1);
+  });
+
+  it('save both of two alerts one update triggers, each in the log', () => {
+    // The real check of 2026-12-23: the second triggered within the first one's change, and the
+    // first's save, made after, put back its status and log as they were before the second.
+    const feed = fakeFeed(daily([90, 91, 92, 93, 100]));
+    const store = hosted(feed);
+    feed.hold('unloaded');
+    const over = store.create(made({ condition: lineA('greater_than'), trigger: 'once' }));
+    store.create(made({ condition: lineB('greater_than'), trigger: 'once' }));
+    const under = store.create(made({ condition: lineB('less_than'), trigger: 'once' }));
+    feed.hold('ready');
+    expect(statuses(store.get().alerts)).toEqual(['triggered', 'active', 'triggered']);
+    const reloaded = new AlertStore().get();
+    expect(statuses(reloaded.alerts)).toEqual(['triggered', 'active', 'triggered']);
+    expect(reloaded.log.map((entry) => entry.alert).sort()).toEqual([over.id, under.id].sort());
+  });
+
+  it('save a change a listener makes as it hears of another: the log cleared, then an alert', () => {
+    const store = new AlertStore();
+    const alert = store.create(made({ trigger: 'once' }));
+    let heard = false;
+    store.subscribe(() => {
+      if (heard) return;
+      heard = true;
+      store.fire(alert, 'hit', 1);
+    });
+    store.clearLog();
+    const reloaded = new AlertStore().get();
+    expect(reloaded.log.map((entry) => entry.message)).toEqual(['hit']);
+    expect(statuses(reloaded.alerts)).toEqual(['triggered']);
+  });
+});

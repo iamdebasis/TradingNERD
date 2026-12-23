@@ -6,6 +6,8 @@ import {
   type TableCell,
 } from '@tradingnerd/core';
 import { afterEach, describe, expect, it } from 'vitest';
+import { alertStore } from '../alerts/alertStore';
+import { altShortcut } from '../lib/platform';
 import type { PopupMenuEntry, PopupMenuItem } from '../watchlist/PopupMenu';
 import { drawingEntries } from './DrawingMenu';
 import type { TemplatesState } from './templateStore';
@@ -141,5 +143,60 @@ describe('the drawings’ menu for a Table (D5c)', () => {
       expect(rows).not.toContain('Add column to right');
       expect(rows).not.toContain('Remove row');
     }
+  });
+});
+
+describe('the drawings’ menu for a drawing that takes an alert (D6b)', () => {
+  const alertRows = (entries: readonly PopupMenuEntry[]) =>
+    labels(entries).filter((label) => label.startsWith('Add alert'));
+
+  it('opens with Add alert on its tool and ⌥A, then a line, as TradingView’s menus do', () => {
+    // "Add alert on trendline…" (its Help Center image of October 2026), first with "⌥ A" and a
+    // line after it ("Add alert on Fib retracement…", its image of May 2026).
+    const entries = entriesOf([line]);
+    expect(labels(entries).slice(0, 3)).toEqual(['Add alert on trendline…', '—', 'Template']);
+    const add = entries[0] as PopupMenuItem;
+    expect(add.shortcut).toBe(altShortcut('A'));
+    expect(add.icon).toBeDefined();
+  });
+
+  it('names each tool that takes one in lower case, and a renamed drawing by its name', () => {
+    const one = (tool: Parameters<typeof newDrawing>[1], points: number) =>
+      newDrawing(
+        'x',
+        tool,
+        Array.from({ length: points }, (_, i) => ({ time: 600 + i * 60, price: 10 + i })),
+      );
+    expect(alertRows(entriesOf([one('ray', 2)]))).toEqual(['Add alert on ray…']);
+    expect(alertRows(entriesOf([one('horizontal-line', 1)]))).toEqual([
+      'Add alert on horizontal line…',
+    ]);
+    expect(alertRows(entriesOf([one('vertical-line', 1)]))).toEqual([
+      'Add alert on vertical line…',
+    ]);
+    expect(alertRows(entriesOf([one('parallel-channel', 3)]))).toEqual([
+      'Add alert on parallel channel…',
+    ]);
+    expect(alertRows(entriesOf([one('rectangle', 2)]))).toEqual(['Add alert on rectangle…']);
+    expect(alertRows(entriesOf([{ ...line, name: 'Neckline' }]))).toEqual([
+      'Add alert on Neckline…',
+    ]);
+  });
+
+  it('opens the Create alert dialog on the drawing', () => {
+    const add = entriesOf([line])[0] as PopupMenuItem;
+    add.onSelect?.();
+    expect(alertStore.get().dialog).toEqual({ editing: null, drawing: 'a' });
+    alertStore.closeDialog();
+  });
+
+  it('has none for several, one on an indicator’s pane, or a tool alerts aren’t on', () => {
+    const level = newDrawing('b', 'horizontal-line', [{ time: 600, price: 10 }]);
+    expect(alertRows(entriesOf([line, level]))).toEqual([]);
+    expect(alertRows(entriesOf([{ ...line, pane: 'rsi-2' }]))).toEqual([]);
+    expect(alertRows(entriesOf([text]))).toEqual([]);
+    expect(alertRows(entriesOf([table]))).toEqual([]);
+    // Without the chart too: the Object tree's menu has it the same.
+    expect(alertRows(entriesOf([line], false))).toEqual(['Add alert on trendline…']);
   });
 });

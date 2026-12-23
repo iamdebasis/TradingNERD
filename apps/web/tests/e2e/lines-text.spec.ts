@@ -1248,21 +1248,24 @@ test('shows the T between the line color and the thickness on all eight lines, a
       'Up',
     ),
   ]);
-  // TradingView's images of 8 to 19 September 2025: a line's T, with text or without.
-  const want = [
+  // TradingView's images of 8 to 19 September 2025: a line's T, with text or without. A line that
+  // takes an alert has Add Alert between Settings and Lock (D6b); the info line and the Arrow
+  // take none.
+  const want = (id: string) => [
     'Templates',
     'Line color',
     'Text color',
     'Line thickness',
     'Line style',
     'Settings',
+    ...(id === 'info-line' || id === 'arrow' ? [] : ['Add Alert']),
     'Lock',
     'Remove',
     'More',
   ];
   for (const id of [...LINES, 'with-text']) {
     await select(page, [id]);
-    await expect.poll(() => floatingNames(page), id).toEqual(want);
+    await expect.poll(() => floatingNames(page), id).toEqual(want(id));
   }
   // Its color chosen while typing goes on the text; Esc closes the colors first, the typing
   // going on, then ends it.

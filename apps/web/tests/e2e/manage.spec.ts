@@ -383,6 +383,8 @@ test.describe('a drawing’s menu (D3a)', () => {
     // The right-click selects the drawing it's on.
     expect(await selectionOf(page)).toEqual(['a']);
     await expect(menu.locator(':scope > [role="menuitem"]')).toHaveText([
+      // D6b's, first for a drawing that takes an alert (drawingAlerts.spec.ts).
+      /^Add alert on trendline…(⌥ A|Alt \+ A)$/,
       // D3b's, while the drawings selected are all of one tool.
       'Template',
       'Visual order',
@@ -439,6 +441,9 @@ test.describe('a drawing’s menu (D3a)', () => {
     await toolbarOf(page).getByRole('button', { name: 'More' }).click();
     const menu = page.getByRole('menu', { name: 'Drawing', exact: true });
     await expect(menu).toBeVisible();
+    // The trend line's Add alert first (D6b), then the rest.
+    await expect(menu.getByRole('menuitem', { name: /^Add alert on trendline…/ })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
     await expect(menu.getByRole('menuitem', { name: 'Template' })).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(menu.getByRole('menuitem', { name: 'Visual order' })).toBeFocused();

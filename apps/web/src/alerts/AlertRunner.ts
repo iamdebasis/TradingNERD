@@ -19,18 +19,34 @@ import type { ChartReach } from '../chart/requestLoader';
 import type { LiveFeed } from '../data/GatewayConnection';
 import {
   type AlertDef,
+  type DrawingCondition,
+  drawingAlertText,
   ORDER_FILL_MESSAGE,
   type PriceCondition,
+  type PriceMove,
   PriceTrigger,
+  PriceWatch,
   priceAlertText,
   TriggerState,
   takesCalls,
   takesFills,
 } from './alertModel';
+import {
+  barTime,
+  DrawingLevels,
+  drawingConditionMet,
+  isSloped,
+  verticalCrossed,
+} from './drawingLevels';
 
 /** The data alerts run on: the app's request loader, or a test's. */
 export interface AlertFeed extends RequestFeed {
-  want(missing: readonly RequestKey[], used: readonly RequestKey[], reach: ChartReach): void;
+  want(
+    missing: readonly RequestKey[],
+    used: readonly RequestKey[],
+    reach: ChartReach,
+    reaches?: ReadonlyMap<string, number>,
+  ): void;
   dispose(): void;
 }
 
@@ -72,6 +88,52 @@ interface PriceWatching {
   error: string | null;
 }
 
+/**
+ * One drawing alert watching its symbol's bars on its timeframe (D6b): each live update's move of
+ * the price against the drawing's place on the bars (drawingLevels.ts).
+ */
+interface DrawingWatching {
+  def: AlertDef;
+  condition: DrawingCondition;
+  key: RequestKey;
+  /** What it runs on (drawingRunKey): an edit that changes it starts the alert afresh. */
+  runKey: string;
+  /** The data it last saw: its version and history, and how many bars. */
+  version: number;
+  history: number;
+  length: number;
+  levels: DrawingLevels | null;
+  watch: PriceWatch;
+  /** The time of the bar the update before was on (barTime): where its price was measured. */
+  lastBar: number | null;
+  /** When it last looked, ms: a vertical line's crossing. */
+  lastNow: number | null;
+  /** A vertical line's look at its time, when that's still ahead. */
+  timer: ReturnType<typeof setTimeout> | null;
+  state: TriggerState;
+  /** An "Only once" alert that triggered: it waits to be stopped. */
+  done: boolean;
+  error: string | null;
+}
+
+/**
+ * What a drawing alert runs on: its symbol, timeframe and hours, its drawing's shape, its operator
+ * and trigger. Its name, message and notifications aren't: an edit of those leaves it running.
+ */
+const drawingRunKey = (def: AlertDef): string => {
+  const c = def.condition as DrawingCondition;
+  return JSON.stringify([
+    def.symbol.toUpperCase(),
+    def.interval,
+    def.session ?? 'regular',
+    c.drawing,
+    c.tool,
+    c.operator,
+    c.points,
+    def.trigger,
+  ]);
+};
+
 /** An alert's copy of its script: run here, or in its worker (whose results come later). */
 type AlertRun = ScriptRun | RemoteRun;
 
@@ -105,6 +167,9 @@ interface Running {
   rerunFor: string;
 }
 
+/** The longest a timer waits: setTimeout's most, 2^31 − 1 ms. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 /** The chart's reach doesn't apply: an alert's data is one page back from now. */
 const REACH: ChartReach = { firstBarTime: null, timeframe: '1D' };
 
@@ -122,6 +187,7 @@ export class AlertRunner {
   private readonly options: AlertRunnerOptions;
   private readonly running = new Map<string, Running>();
   private readonly prices = new Map<string, PriceWatching>();
+  private readonly drawings = new Map<string, DrawingWatching>();
   private readonly feed: AlertFeed;
   private readonly now: () => number;
 
@@ -149,9 +215,25 @@ export class AlertRunner {
       this.stopWatching(watching);
       this.prices.delete(id);
     }
+    for (const [id, w] of [...this.drawings]) {
+      const def = active.get(id);
+      if (def?.condition.kind === 'drawing' && drawingRunKey(def) === w.runKey) {
+        // Its name, message or notifications changed, or its drawing's name: it runs on.
+        w.def = def;
+        w.condition = def.condition;
+        continue;
+      }
+      // Stopped, or its drawing or settings changed: "the alert automatically restarts with the
+      // updated values" (TradingView's blog, Alerts come to long and short position drawings).
+      this.dropDrawing(w);
+    }
     for (const def of active.values()) {
       if (def.condition.kind === 'price') {
         if (!this.prices.has(def.id)) this.prices.set(def.id, this.watchPrice(def));
+        continue;
+      }
+      if (def.condition.kind === 'drawing') {
+        if (!this.drawings.has(def.id)) this.drawings.set(def.id, this.watchDrawing(def));
         continue;
       }
       const current = this.running.get(def.id);
@@ -173,7 +255,7 @@ export class AlertRunner {
 
   /** Whether an alert is running now (tests and the panel). */
   isRunning(id: string): boolean {
-    const watching = this.prices.get(id);
+    const watching = this.prices.get(id) ?? this.drawings.get(id);
     if (watching) return !watching.done && watching.error === null;
     return this.running.get(id)?.run != null;
   }
@@ -183,6 +265,7 @@ export class AlertRunner {
     this.running.clear();
     for (const watching of this.prices.values()) this.stopWatching(watching);
     this.prices.clear();
+    for (const w of [...this.drawings.values()]) this.dropDrawing(w);
     this.feed.dispose();
   }
 
@@ -253,7 +336,12 @@ export class AlertRunner {
    */
   private priceMessage(def: AlertDef, bar: Bar, now: number): string {
     const condition = def.condition as PriceCondition;
-    const template = def.message.trim() ? def.message : priceAlertText(def.symbol, condition);
+    return this.barMessage(def, priceAlertText(def.symbol, condition), bar, now);
+  }
+
+  /** An alert's message on a bar, its placeholders filled in; when empty, its own text. */
+  private barMessage(def: AlertDef, own: string, bar: Bar, now: number): string {
+    const template = def.message.trim() ? def.message : own;
     const symbol = def.symbol.toUpperCase();
     const colon = symbol.indexOf(':');
     return fillPlaceholders(template, {
@@ -271,6 +359,148 @@ export class AlertRunner {
       now,
       plots: [],
     });
+  }
+
+  /**
+   * A drawing alert: its symbol's bars on the timeframe it was made on, as the chart showed them
+   * (its hours too), each live update checked against the drawing's place on them.
+   */
+  private watchDrawing(def: AlertDef): DrawingWatching {
+    // Restarted, it starts without an earlier run's error.
+    this.options.onError?.(def, null);
+    return {
+      def,
+      condition: def.condition as DrawingCondition,
+      key: {
+        symbol: def.symbol.toUpperCase(),
+        timeframe: canonicalTimeframe(def.interval) ?? def.interval,
+        ...(def.session === 'extended' ? { session: 'extended' as const } : {}),
+      },
+      runKey: drawingRunKey(def),
+      version: -1,
+      history: -1,
+      length: 0,
+      levels: null,
+      watch: new PriceWatch(),
+      lastBar: null,
+      lastNow: null,
+      timer: null,
+      state: new TriggerState(),
+      done: false,
+      error: null,
+    };
+  }
+
+  private dropDrawing(w: DrawingWatching): void {
+    if (w.timer !== null) clearTimeout(w.timer);
+    w.timer = null;
+    this.drawings.delete(w.def.id);
+  }
+
+  /**
+   * A vertical line's look at its time, whether or not its symbol trades then (a polled feed's
+   * updates come 30 s apart). Timers wait at most about 24.8 days: a later time is waited for in
+   * steps.
+   */
+  private lookAt(w: DrawingWatching, delay: number): void {
+    if (w.timer !== null) return;
+    w.timer = setTimeout(
+      () => {
+        w.timer = null;
+        if (this.drawings.get(w.def.id) !== w || w.done || w.error !== null) return;
+        const data = this.feed.data(w.key);
+        if (data && data !== 'invalid') this.advanceDrawing(w, data);
+      },
+      Math.min(Math.max(delay, 0), MAX_TIMER_MS),
+    );
+  }
+
+  private drawingError(w: DrawingWatching, message: string | null): void {
+    if (w.error === message) return;
+    w.error = message;
+    this.options.onError?.(w.def, message);
+  }
+
+  /**
+   * A drawing alert's look at its bars. A vertical line's is the clock: crossed once its time
+   * passes between two looks. The others' first look places the drawing on the bars and takes the
+   * price where it stands (the first price seen); a new bar or new history places it again (a
+   * stock's next bar after a weekend is one step of a line, as on the chart); each live update is
+   * a move of the price, history reloading or not. "Once per bar close" looks at each bar's close
+   * as the next bar opens, against the close before it.
+   */
+  private advanceDrawing(w: DrawingWatching, data: ContextData): void {
+    const { def, condition } = w;
+    const bars = data.bars;
+    const last = bars.at(-1);
+    if (!last) return;
+    const now = this.now();
+    if (condition.tool === 'vertical-line') {
+      const before = w.lastNow;
+      w.lastNow = now;
+      const time = condition.points[0]?.time ?? Number.NaN;
+      if (before !== null && verticalCrossed(time, before, now)) this.fireDrawing(w, last, now);
+      else if (now < time * 1000) this.lookAt(w, time * 1000 - now);
+      return;
+    }
+    const fresh = w.levels === null;
+    const reloaded = !fresh && data.history !== w.history;
+    if (!fresh && !reloaded && data.version === w.version) return;
+    // A bar opened on a live update; a reload's lengths say nothing (older pages came in).
+    const opened = !fresh && !reloaded && bars.length === w.length + 1;
+    if (fresh || reloaded || bars.length !== w.length) {
+      w.levels = new DrawingLevels(condition, bars, def.interval);
+    }
+    w.history = data.history;
+    w.version = data.version;
+    w.length = bars.length;
+    const move = w.watch.move(last);
+    if (def.trigger !== 'close') {
+      if (move) this.checkDrawing(w, move, last, false, now);
+      return;
+    }
+    if (!opened) return;
+    // The bar before closed: its close against the close before it, closes only.
+    const closed = bars.at(-2) as Bar;
+    const prior = bars.at(-3);
+    w.lastBar = prior ? barTime(prior) : null;
+    const from = prior ? prior.close : Number.NaN;
+    this.checkDrawing(
+      w,
+      { from, low: closed.close, high: closed.close, close: closed.close },
+      closed,
+      true,
+      now,
+    );
+  }
+
+  /**
+   * Whether one move meets a drawing alert's condition, against the drawing where the move ended
+   * (`bar`) and where the update before it was; when its trigger lets it, the alert triggers.
+   */
+  private checkDrawing(
+    w: DrawingWatching,
+    move: PriceMove,
+    bar: Bar,
+    final: boolean,
+    now: number,
+  ): void {
+    const levels = w.levels as DrawingLevels;
+    const time = barTime(bar);
+    const before = w.lastBar === null ? null : levels.at(w.lastBar);
+    w.lastBar = time;
+    const band = levels.at(time);
+    if (!band) return;
+    const met = drawingConditionMet(w.condition.operator, move, before, band);
+    if (!w.state.conditionFires(w.def.trigger, met, final, time, now)) return;
+    this.fireDrawing(w, bar, now);
+  }
+
+  private fireDrawing(w: DrawingWatching, bar: Bar, now: number): void {
+    const { def, condition } = w;
+    if (def.trigger === 'once') w.done = true;
+    const own = drawingAlertText(def.symbol, def.interval, condition);
+    this.options.onFire(def, this.barMessage(def, own, bar, now), now);
   }
 
   private start(def: AlertDef): Running {
@@ -327,7 +557,10 @@ export class AlertRunner {
     if (r.run instanceof RemoteRun) r.run.dispose();
   }
 
-  /** Its loader keeps each alert's symbol and the contexts its script requests. */
+  /**
+   * Its loader keeps each alert's symbol and the contexts its script requests, and each drawing
+   * alert's bars, back to its sloped drawing's first point.
+   */
   private want(): void {
     const used: RequestKey[] = [];
     const missing: RequestKey[] = [];
@@ -338,7 +571,16 @@ export class AlertRunner {
         missing.push(...r.run.missing);
       }
     }
-    this.feed.want(missing, used, REACH);
+    const reaches = new Map<string, number>();
+    for (const w of this.drawings.values()) {
+      if (w.done) continue;
+      used.push(w.key);
+      if (!isSloped(w.condition.tool)) continue;
+      const text = requestKeyText(w.key);
+      const first = Math.min(...w.condition.points.map((p) => p.time));
+      reaches.set(text, Math.min(reaches.get(text) ?? first, first));
+    }
+    this.feed.want(missing, used, REACH, reaches);
   }
 
   private refresh(kind: 'history' | 'live'): void {
@@ -353,6 +595,18 @@ export class AlertRunner {
       // A context its script waited for came in: it runs afresh.
       const waited = kind === 'history' && r.run !== null && r.run.waiting;
       this.advance(r, data, waited);
+    }
+    for (const w of this.drawings.values()) {
+      if (w.done) continue;
+      const data = this.feed.data(w.key);
+      // Its bars still reaching back to its drawing: it waits for them.
+      if (!data || (data !== 'invalid' && this.feed.settling?.(w.key))) continue;
+      if (data === 'invalid') {
+        this.drawingError(w, `Invalid symbol "${w.key.symbol}"`);
+        continue;
+      }
+      this.drawingError(w, null);
+      this.advanceDrawing(w, data);
     }
     this.want();
   }

@@ -40,6 +40,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
+import type { AlertMarkState } from './drawings/alertMark';
 import { crosshairLinesShow, cursorCss } from './drawings/cursors';
 import {
   DrawingEngine,
@@ -1043,6 +1044,15 @@ export class ChartController {
   }
 
   /**
+   * The chart symbol's drawings that have alerts on them (D6b), by id: each one's clock mark,
+   * in its color while one of its alerts is active, grey while they're all stopped. A click on
+   * a mark tells the app (DrawingEvents' onAlertMark).
+   */
+  setDrawingAlerts(marks: ReadonlyMap<string, AlertMarkState>): void {
+    this.drawings.setAlertMarks(marks);
+  }
+
+  /**
    * Where a new Image goes (D5d2): its centre on the bar and price under a page point over the
    * price pane (a picture dropped there), else at the price pane's middle (the Image dialog's Ok,
    * a pasted picture: TradingView's pasted pictures sit at its pane's middle height, measured
@@ -1164,6 +1174,18 @@ export class ChartController {
    * (their points, handles and lines in chart px from the chart's top left).
    */
   debugDrawings(): ReturnType<DrawingEngine['debug']> & {
+    /**
+     * The drawings' alert marks as painted now (D6b): each one's middle from the chart's top
+     * left, its pane, its disc's color and its alerts' state.
+     */
+    alertMarks: {
+      id: string;
+      pane: number;
+      x: number;
+      y: number;
+      color: string;
+      state: AlertMarkState;
+    }[];
     /**
      * The ranges' and Measure's labels as last painted (D6a), by drawing id ('measure' for
      * Measure's): their rows and boxes, from the chart's top left.
@@ -1378,7 +1400,14 @@ export class ChartController {
         };
       }
     }
-    return { ...this.drawings.debug(), labels, shapes };
+    const alertMarks = this.chart
+      .panes()
+      .flatMap((_, pane) =>
+        this.drawings
+          .alertMarksOn(pane)
+          .map((mark) => ({ ...mark, pane, y: mark.y + (tops[pane] ?? 0) })),
+      );
+    return { ...this.drawings.debug(), alertMarks, labels, shapes };
   }
 
   destroy(): void {
