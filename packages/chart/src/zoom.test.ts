@@ -4,6 +4,7 @@ import {
   indexAtX,
   normalizeWheel,
   panRange,
+  rangeShowing,
   WHEEL_PAN_FACTOR,
   wheelZoomScale,
   zoomRange,
@@ -111,5 +112,21 @@ describe('wheel normalization', () => {
     expect(wheelZoomScale(-25)).toBe(0.25);
     expect(wheelZoomScale(300)).toBe(-1);
     expect(wheelZoomScale(0)).toBe(0);
+  });
+});
+
+describe('rangeShowing (Zoom in, D6a)', () => {
+  it('puts the area’s first bar on the pane’s first pixel and its last on the last', () => {
+    const range = rangeShowing(2850.3, 2900.7, WIDTH, LIMITS);
+    expect(indexAtX(range, WIDTH, 0)).toBeCloseTo(2850.3, 9);
+    expect(indexAtX(range, WIDTH, WIDTH - 1)).toBeCloseTo(2900.7, 9);
+  });
+
+  it('keeps an area too narrow for the widest bars in the middle of the view', () => {
+    const range = rangeShowing(2900, 2900.5, WIDTH, LIMITS);
+    expect(barSpacingOf(range, WIDTH)).toBeCloseTo(LIMITS.max, 9);
+    expect(indexAtX(range, WIDTH, (WIDTH - 1) / 2)).toBeCloseTo(2900.25, 9);
+    const none = rangeShowing(2900, 2900, WIDTH, LIMITS);
+    expect(barSpacingOf(none, WIDTH)).toBeCloseTo(LIMITS.max, 9);
   });
 });

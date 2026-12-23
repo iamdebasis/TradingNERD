@@ -247,6 +247,73 @@ export function InsidePitchforkIcon() {
 }
 
 /*
+ * The measurers' icons (D6a). The Price range's is traced from TradingView's own image of its
+ * left toolbar at 2× (Help Center, Drawing tools available on TradingView, image 4, June 2025):
+ * two lines a range apart, each ending in a ring at opposite sides, a filled arrow up between
+ * them. The Date range's is it turned to the right, and the Date and price range's its two
+ * arrows crossed between rings at opposite corners, as the drawing itself shows: TradingView's
+ * own aren't seen (ours, provisional: docs/SPEC.md §11).
+ */
+export function PriceRangeIcon() {
+  return (
+    <Icon>
+      <path d="M4.5 4.5h16M8.5 24.5h16M14.5 9v13" />
+      <path d="M14.5 6 12 9h5z" fill="currentColor" stroke="none" />
+      <Point x={22.5} y={4.5} />
+      <Point x={6.5} y={24.5} />
+    </Icon>
+  );
+}
+
+export function DateRangeIcon() {
+  return (
+    <Icon>
+      <path d="M24.5 4.5v16M4.5 8.5v16M20 14.5H7" />
+      <path d="M23 14.5 20 12v5z" fill="currentColor" stroke="none" />
+      <Point x={24.5} y={22.5} />
+      <Point x={4.5} y={6.5} />
+    </Icon>
+  );
+}
+
+export function DatePriceRangeIcon() {
+  return (
+    <Icon>
+      <path d="M14.5 9v14.5M5.5 14.5H20" />
+      <path d="M14.5 6 12 9h5zM23 14.5 20 12v5z" fill="currentColor" stroke="none" />
+      <Point x={4.5} y={24.5} />
+      <Point x={24.5} y={4.5} />
+    </Icon>
+  );
+}
+
+/**
+ * Measure's ruler and Zoom in's magnifier, traced from the same image of TradingView's toolbar
+ * at 2×: a ruler 25.5 px long and 7 px wide turned 45°, five ticks along its upper side; a ring
+ * 8 px round with a + inside and its handle to the lower right. Zoom out's has a − (ours: its
+ * button isn't seen in TradingView's own images, provisional §11).
+ */
+export function MeasureIcon() {
+  return (
+    <Icon>
+      <path d="M2.5 20.5 7.5 25.5 25.5 7.5 20.5 2.5z" />
+      <path d="m5 18 2 2M8 15l2 2M11 12l2 2M14 9l2 2M17 6l2 2" />
+    </Icon>
+  );
+}
+
+export function ZoomIcon({ out = false }: { out?: boolean }) {
+  return (
+    <Icon>
+      <circle cx="12.5" cy="12.5" r="8" />
+      <path
+        d={out ? 'M9.5 12.5h6M18.2 18.2l3.3 3.3' : 'M9.5 12.5h6M12.5 9.5v6M18.2 18.2l3.3 3.3'}
+      />
+    </Icon>
+  );
+}
+
+/*
  * The geometric shapes' icons (D4a), traced from TradingView's own image of its Geometric shapes
  * menu (Help Center, Rectangle drawing tool, image 1, September 2025, at 2.5×): their handles as
  * rings, their lines stopping at them. Ours; provisional until compared with the user's
@@ -774,6 +841,9 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'schiff-pitchfork': SchiffPitchforkIcon,
   'modified-schiff-pitchfork': ModifiedSchiffPitchforkIcon,
   'inside-pitchfork': InsidePitchforkIcon,
+  'price-range': PriceRangeIcon,
+  'date-range': DateRangeIcon,
+  'date-price-range': DatePriceRangeIcon,
   brush: BrushIcon,
   highlighter: HighlighterIcon,
   'arrow-marker': ArrowMarkerIcon,

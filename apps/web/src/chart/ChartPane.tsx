@@ -237,7 +237,13 @@ export function ChartPane({
         // Its text typed on the chart, in the field over it (D5a); a Table's in its cell picked
         // (D5c).
         onType: (id, added) => drawingStore.beginTyping(id, added, created.drawingPickedCell(id)),
+        // A measurement lights the ruler and hides the legend; the ruler and the magnifier go
+        // off once they've done their work (D6a).
+        onMeasure: (state) => drawingStore.setMeasure(state),
+        onModeDone: () => drawingStore.setMode(null),
       },
+      // Zoom out's button shows while there's a view to go back to (D6a).
+      onZoomSteps: (steps) => drawingStore.setZoomSteps(steps),
     });
     values.chart = created;
     // The user's gesture settings (the top bar's Gestures popup), now and as they change.
@@ -440,10 +446,12 @@ export function ChartPane({
     }
   }, [chart, treeRequests]);
 
-  const { tool, prefs } = drawings;
+  const { tool, mode, prefs } = drawings;
   useEffect(() => {
     chart?.setDrawingSettings({
       tool,
+      // The ruler or the magnifier, on (D6a).
+      mode,
       cursor: prefs.cursor,
       magnetOn: prefs.magnetOn,
       magnet: prefs.magnet,
@@ -454,7 +462,23 @@ export function ChartPane({
       emoji: prefs.emoji,
       icon: prefs.icon,
     });
-  }, [chart, tool, prefs]);
+  }, [chart, tool, mode, prefs]);
+
+  // The toolbar asks (D6a): the measurement let go (the lit ruler clicked), a view zoomed out of.
+  // Each rise of a count answered once, none from before the chart was there.
+  const measureAnswered = useRef(drawings.endMeasureAsked);
+  const zoomAnswered = useRef(drawings.zoomOutAsked);
+  const { endMeasureAsked, zoomOutAsked } = drawings;
+  useEffect(() => {
+    if (!chart || endMeasureAsked === measureAnswered.current) return;
+    measureAnswered.current = endMeasureAsked;
+    chart.cancelDrawing();
+  }, [chart, endMeasureAsked]);
+  useEffect(() => {
+    if (!chart || zoomOutAsked === zoomAnswered.current) return;
+    zoomAnswered.current = zoomOutAsked;
+    chart.zoomOut();
+  }, [chart, zoomOutAsked]);
 
   // The drawing tools' keys (drawingKeys.ts): not while a field or a dialog has them.
   useEffect(() => {
@@ -597,31 +621,35 @@ export function ChartPane({
           cell={drawings.typingCell}
         />
       )}
-      <Legend
-        ref={legend}
-        seriesHidden={settings.seriesHidden}
-        onShowSeries={() => chartSettings.set({ seriesHidden: false })}
-      >
-        <PriceLegendRows
-          indicators={inPricePane}
-          folded={indicators.folded}
-          onFold={(folded) => indicatorStore.setFolded(folded)}
+      {/* Hidden while a measurement shows, as TradingView's GIF of January 2025 hides its
+          legend from the Shift+click until the measurement goes (D6a). */}
+      <div className={styles.legends} data-measuring={drawings.measure !== null}>
+        <Legend
+          ref={legend}
+          seriesHidden={settings.seriesHidden}
+          onShowSeries={() => chartSettings.set({ seriesHidden: false })}
+        >
+          <PriceLegendRows
+            indicators={inPricePane}
+            folded={indicators.folded}
+            onFold={(folded) => indicatorStore.setFolded(folded)}
+            symbol={symbolContext}
+            values={values}
+            actions={actions}
+            errors={errors}
+            waiting={waiting}
+          />
+        </Legend>
+        <PaneLegends
+          panes={panes}
+          indicators={shownIndicators}
           symbol={symbolContext}
           values={values}
           actions={actions}
           errors={errors}
           waiting={waiting}
         />
-      </Legend>
-      <PaneLegends
-        panes={panes}
-        indicators={shownIndicators}
-        symbol={symbolContext}
-        values={values}
-        actions={actions}
-        errors={errors}
-        waiting={waiting}
-      />
+      </div>
       {editing !== null && (
         <IndicatorSettingsDialog id={editing} onClose={() => setEditing(null)} />
       )}

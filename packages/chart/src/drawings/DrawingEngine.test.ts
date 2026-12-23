@@ -15,7 +15,13 @@ import {
   withCellText,
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DrawingEngine, type DrawingHost, type PointerInput } from './DrawingEngine';
+import {
+  DrawingEngine,
+  type DrawingHost,
+  type MeasureState,
+  type PointerInput,
+  type ZoomArea,
+} from './DrawingEngine';
 import { edgeHandle } from './table';
 
 const T0 = 1_700_000_000;
@@ -3230,3 +3236,313 @@ function newTableOf(drawing: Drawing) {
   if (!drawing.table) throw new Error(`${drawing.id} isn't a Table`);
   return drawing.table;
 }
+
+describe('the measurers (D6a)', () => {
+  /** A drawing's shape on a pane, as the engine has it now. */
+  function shapeOn(id: string, pane = 0) {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  }
+
+  it('places a range by two clicks or a press and drag, from its first point to its second', () => {
+    engine.setSettings({ tool: 'price-range' });
+    click(105, 300);
+    click(305, 200);
+    expect(lastEdit().map((drawing) => [drawing.tool, drawing.points])).toEqual([
+      [
+        'price-range',
+        [
+          { time: at(10), price: 200 },
+          { time: at(30), price: 300 },
+        ],
+      ],
+    ]);
+    expect(toolDone).toBe(1);
+    engine.setSettings({ tool: 'date-range' });
+    drag([105, 300], [405, 250]);
+    expect(lastEdit()[1]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(40), price: 250 },
+    ]);
+  });
+
+  it('holds no point to 45° with Shift, as its box takes each point as it is', () => {
+    engine.setSettings({ tool: 'date-price-range' });
+    click(105, 300);
+    click(305, 250, { shift: true });
+    expect(lastEdit()[0]?.points[1]).toEqual({ time: at(30), price: 250 });
+  });
+
+  it('draws a Price range’s lines at both prices, its middle line and arrow, two handles', () => {
+    engine.setDrawings([
+      given('p', 'price-range', [
+        [10, 200],
+        [30, 300],
+      ]),
+    ]);
+    const shape = shapeOn('p');
+    expect(shape.lines).toEqual([
+      [
+        { x: 105, y: 300 },
+        { x: 305, y: 300 },
+      ],
+      [
+        { x: 105, y: 200 },
+        { x: 305, y: 200 },
+      ],
+      [
+        { x: 205, y: 300 },
+        { x: 205, y: 200 },
+      ],
+    ]);
+    expect(shape.arrows).toEqual([
+      [
+        { x: 205, y: 200 },
+        { x: 205, y: 300 },
+      ],
+    ]);
+    expect(shape.range).toEqual({
+      measures: 'price',
+      box: { left: 105, top: 200, right: 305, bottom: 300 },
+    });
+    expect(shape.handles.map((handle) => handle.point)).toEqual([0, 1]);
+    // Its points on the axes while selected, as a two-point drawing's.
+    expect(shape.axis.map((point) => point.price)).toEqual([200, 300]);
+  });
+
+  it('cuts its middle lines round its text, in its box’s middle', () => {
+    const range = given('d', 'date-price-range', [
+      [10, 200],
+      [30, 300],
+    ]);
+    range.style.text.value = 'Halving';
+    engine.setDrawings([range]);
+    const shape = shapeOn('d');
+    const field = shape.field;
+    expect(field?.lines).toEqual(['Halving']);
+    // Centred on the box's middle, (205, 250).
+    expect((field?.left ?? 0) + (field?.width ?? 0) / 2).toBeCloseTo(205);
+    expect((field?.top ?? 0) + (field?.height ?? 0) / 2).toBeCloseTo(250);
+    // Each middle line in two pieces, none of it through the text.
+    expect(shape.lines).toHaveLength(4);
+    const top = (field?.top ?? 0) - 4;
+    const bottom = (field?.top ?? 0) + (field?.height ?? 0) + 4;
+    for (const [a, b] of shape.lines.filter(([a, b]) => a.x === b.x)) {
+      expect(Math.max(a.y, b.y) <= top || Math.min(a.y, b.y) >= bottom).toBe(true);
+    }
+  });
+
+  it('takes the pointer on its lines, and in its box only while it’s filled', () => {
+    const range = given('r', 'date-range', [
+      [10, 200],
+      [30, 300],
+    ]);
+    engine.setDrawings([range]);
+    expect(engine.hitTest(0, 150, 220)).toEqual({ id: 'r', handle: null });
+    expect(engine.hitTest(0, 106, 230)).toEqual({ id: 'r', handle: null });
+    expect(engine.hitTest(0, 150, 320)).toBeNull();
+    range.style.fill.on = false;
+    engine.setDrawings([{ ...range }]);
+    expect(engine.hitTest(0, 150, 220)).toBeNull();
+    expect(engine.hitTest(0, 106, 230)).toEqual({ id: 'r', handle: null });
+  });
+
+  it('moves one point by its handle, the other staying', () => {
+    engine.setDrawings([
+      given('p', 'price-range', [
+        [10, 200],
+        [30, 300],
+      ]),
+    ]);
+    engine.select(['p']);
+    drag([305, 200], [405, 150]);
+    expect(lastEdit()[0]?.points).toEqual([
+      { time: at(10), price: 200 },
+      { time: at(40), price: 350 },
+    ]);
+  });
+
+  it('adds the volume traded from the earlier point’s bar to the later one’s, none without volume', () => {
+    // Both ends counted, as TradingView's Measure GIF of January 2025 shows: bars 10 to 30.
+    expect(engine.volumeBetween(at(10), at(30))).toBe(21);
+    expect(engine.volumeBetween(at(30), at(10))).toBe(21);
+    expect(engine.volumeBetween(at(10), at(10))).toBe(1);
+    (host as FakeHost & { hasVolume?: () => boolean }).hasVolume = () => false;
+    expect(engine.volumeBetween(at(10), at(30))).toBeNull();
+  });
+
+  it('counts the bar a point inside it is in, at either end, as a range seen on another interval has', () => {
+    // A range drawn on 1h and seen on 4h has a point at 13:00 inside the 4h bar of 12:00: that
+    // bar is the point's, counted whichever end the point is (the real check of 23 December).
+    expect(engine.volumeBetween(at(10) + 30, at(30) + 30)).toBe(21);
+    expect(engine.volumeBetween(at(30) + 30, at(10) + 30)).toBe(21);
+    expect(engine.volumeBetween(at(10) + 15, at(10) + 45)).toBe(1);
+    // Inside the last bar, and past it: real bars only.
+    expect(engine.volumeBetween(at(99) + 30, at(120))).toBe(1);
+    expect(engine.volumeBetween(at(100), at(120))).toBe(0);
+  });
+});
+
+describe('Measure and Zoom in (D6a)', () => {
+  let told: (MeasureState | null)[];
+  let zooms: ZoomArea[];
+  let modeDone: number;
+
+  beforeEach(() => {
+    told = [];
+    zooms = [];
+    modeDone = 0;
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onToolDone: () => toolDone++,
+      newId: () => `n${++ids}`,
+      onMeasure: (state) => told.push(state),
+      onZoom: (area) => zooms.push(area),
+      onModeDone: () => modeDone++,
+    });
+  });
+
+  it('measures from a Shift+click, its end following the pointer to the next click', () => {
+    // TradingView's GIF of January 2025: Shift+click, move, click; the measurement stays.
+    expect(engine.pointerDown(input(105, 300, { shift: true }))).toBe(true);
+    engine.pointerUp(input(105, 300, { shift: true }));
+    expect(told).toEqual(['measuring']);
+    expect(host.panning.at(-1)).toBe(false);
+    engine.pointerMove(input(303, 98), false);
+    // On the bar under the pointer, at its price: whole bars, as its "169 bars" counts them.
+    const following = engine.measured(0);
+    expect(following?.from).toEqual({ time: at(10), price: 200 });
+    expect(following?.to).toEqual({ time: at(30), price: 402 });
+    expect(following?.bars).toBe(20);
+    expect(following?.volume).toBe(21);
+    expect(following?.done).toBe(false);
+    expect(following?.a).toEqual({ x: 105, y: 300 });
+    click(305, 100);
+    expect(told).toEqual(['measuring', 'shown']);
+    expect(engine.measured(0)?.done).toBe(true);
+    expect(engine.measured(0)?.to).toEqual({ time: at(30), price: 400 });
+    expect(engine.measured(1)).toBeNull();
+    expect(host.panning.at(-1)).toBe(true);
+    // A measurement isn't a drawing: nothing is kept or selected.
+    expect(edits).toHaveLength(0);
+    expect(engine.selection()).toEqual([]);
+    // The next press takes it away, and goes on as it would have (the chart's own drag).
+    expect(engine.pointerDown(input(500, 250))).toBe(false);
+    engine.pointerUp(input(500, 250));
+    expect(engine.measured(0)).toBeNull();
+    expect(told).toEqual(['measuring', 'shown', null]);
+  });
+
+  it('measures in one Shift + drag, set where it’s let go, kept on its pane', () => {
+    drag([105, 300], [205, 400], { shift: true });
+    expect(told).toEqual(['measuring', 'shown']);
+    const set = engine.measured(0);
+    expect(set?.to).toEqual({ time: at(20), price: 100 });
+    expect(set?.bars).toBe(10);
+    expect(set?.done).toBe(true);
+    engine.cancel();
+    drag([105, 300], [905, 650], { shift: true });
+    // Its last pixels' bar and price: bar 79 under x 799, the price at y 499.
+    expect(engine.measured(0)?.b).toEqual({ x: 795, y: 499 });
+  });
+
+  it('measures from a plain click with the ruler on, which goes off once it’s set', () => {
+    engine.setSettings({ cursor: 'arrow' });
+    expect(host.cursor).toBe('default');
+    engine.setSettings({ mode: 'measure' });
+    expect(host.cursor).toBe('crosshair');
+    click(105, 300);
+    expect(told).toEqual(['measuring']);
+    expect(modeDone).toBe(0);
+    click(305, 100);
+    expect(told).toEqual(['measuring', 'shown']);
+    expect(modeDone).toBe(1);
+  });
+
+  it('leaves Shift on a drawing to the drawing, with Ctrl/⌘ to the box, with a tool to the tool', () => {
+    const line = given('a', 'trend-line', [
+      [10, 200],
+      [30, 400],
+    ]);
+    engine.setDrawings([line]);
+    engine.pointerDown(input(205, 200, { shift: true }));
+    engine.pointerUp(input(205, 200, { shift: true }));
+    expect(engine.measured(0)).toBeNull();
+    expect(engine.selection()).toEqual(['a']);
+    engine.pointerDown(input(600, 450, { shift: true, mod: true }));
+    engine.pointerMove(input(650, 480, { shift: true, mod: true }), true);
+    expect(engine.measured(0)).toBeNull();
+    expect(engine.selectionBox(0)).not.toBeNull();
+    engine.pointerUp(input(650, 480, { shift: true, mod: true }));
+    engine.setSettings({ tool: 'trend-line' });
+    click(605, 300, { shift: true });
+    expect(engine.measured(0)).toBeNull();
+    expect(engine.debug().placing).not.toBeNull();
+    expect(told).toEqual([]);
+  });
+
+  it('lets a measurement go on Escape or a right-click, the ruler going off', () => {
+    engine.setSettings({ mode: 'measure' });
+    click(105, 300);
+    expect(engine.cancel()).toBe(true);
+    expect(engine.measured(0)).toBeNull();
+    expect(told).toEqual(['measuring', null]);
+    expect(modeDone).toBe(1);
+    expect(host.panning.at(-1)).toBe(true);
+    engine.setSettings({ mode: null });
+    click(105, 300, { shift: true });
+    expect(engine.rightClick()).toBe(true);
+    expect(engine.measured(0)).toBeNull();
+    // One left on the chart: Escape takes it away too.
+    click(105, 300, { shift: true });
+    click(305, 100);
+    expect(engine.cancel()).toBe(true);
+    expect(engine.measured(0)).toBeNull();
+    expect(modeDone).toBe(1);
+    // The ruler on, nothing measured yet: Escape turns it off.
+    engine.setSettings({ mode: 'measure' });
+    expect(engine.cancel()).toBe(true);
+    expect(modeDone).toBe(2);
+  });
+
+  it('lets one being made go when a tool is picked, and one left go with the chart’s new bars', () => {
+    click(105, 300, { shift: true });
+    engine.setSettings({ tool: 'trend-line' });
+    expect(engine.measured(0)).toBeNull();
+    expect(host.panning.at(-1)).toBe(true);
+    engine.setSettings({ tool: null });
+    click(105, 300, { shift: true });
+    click(305, 100);
+    engine.dropMeasurement();
+    expect(engine.measured(0)).toBeNull();
+    expect(told.at(-1)).toBeNull();
+  });
+
+  it('zooms into the area dragged with the magnifier, between bars, which goes off', () => {
+    engine.setSettings({ mode: 'zoom' });
+    engine.pointerDown(input(100, 100));
+    engine.pointerMove(input(300, 400), true);
+    expect(engine.zoomBox(0)).toEqual({ left: 100, top: 100, right: 300, bottom: 400 });
+    engine.pointerUp(input(300, 400));
+    expect(zooms).toEqual([{ pane: 0, from: 9.5, to: 29.5, low: 100, high: 400 }]);
+    expect(engine.zoomBox(0)).toBeNull();
+    expect(modeDone).toBe(1);
+    expect(told).toEqual([]);
+    // On an indicator's pane, at its values; chosen click by click.
+    click(300, 150, { pane: 1 });
+    engine.pointerMove(input(100, 50, { pane: 1 }), false);
+    click(100, 50, { pane: 1 });
+    expect(zooms[1]).toEqual({ pane: 1, from: 9.5, to: 29.5, low: 25, high: 75 });
+  });
+
+  it('zooms into no area under 3 px across, and keeps the prices of one under 3 px tall', () => {
+    engine.setSettings({ mode: 'zoom' });
+    drag([100, 100], [102, 300]);
+    expect(zooms).toEqual([]);
+    expect(modeDone).toBe(1);
+    drag([100, 100], [300, 102]);
+    expect(zooms).toEqual([{ pane: 0, from: 9.5, to: 29.5, low: null, high: null }]);
+  });
+});

@@ -50,8 +50,12 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 29: the Image (D5d2): a picture of one's own on the chart (`image`: its file, its own size and
  *     its box, in every drawing), its Transparency (`transparency` in every drawing's style), and
  *     the pictures kept by the gateway (POST /api/images, GET /api/images/:file).
+ * 30: the measurers (D6a): the Price range, the Date range and the Date and price range; a
+ *     Date range's Extend top and bottom (`extendTop`, `extendBottom`), a Date and price range's
+ *     `border` and a measurer's label switch (`label.filled`) in every drawing's style, and the
+ *     Volume among its stats (`stats.volume`).
  */
-export const PROTOCOL_VERSION = 29;
+export const PROTOCOL_VERSION = 30;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

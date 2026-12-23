@@ -63,6 +63,20 @@
   background: #1e53e5;
 }
 
+/*
+ * Measure and Zoom In while on: the icon in TradingView's blue, the button's background as it
+ * was, as its GIF of January 2025 shows the ruler (#2962FE measured, its #2962FF) while a
+ * Shift+click measures; provisional in the dark theme (docs/SPEC.md §11).
+ */
+.button[data-blue][aria-pressed="true"] {
+  background: transparent;
+  color: var(--color-accent);
+}
+
+.button[data-blue][aria-pressed="true"]:hover {
+  background: #1f1f1f;
+}
+
 .button:focus-visible,
 .tab:focus-visible,
 .item:focus-visible {

@@ -47,6 +47,7 @@ import {
   type DrawingHost,
   type DrawingSettings,
   type PointerInput,
+  type ZoomArea,
 } from './drawings/DrawingEngine';
 import { DrawingLayer, type DrawingLayerHost } from './drawings/DrawingLayer';
 import { EmojiPictures, type EmojiUrl } from './drawings/emojiPictures';
@@ -78,6 +79,7 @@ import { CrosshairPrimitive } from './plugins/CrosshairPrimitive';
 import { ExtendedPricePrimitive, type ExtendedPriceState } from './plugins/ExtendedPricePrimitive';
 import { LastPricePrimitive } from './plugins/LastPricePrimitive';
 import { SessionShadePrimitive, type SessionShading } from './plugins/SessionShadePrimitive';
+import { type PriceRange, priceRangeShowing } from './priceZoom';
 import type { ChartTheme } from './theme';
 import {
   DEFAULT_GESTURE_TUNING,
@@ -85,7 +87,7 @@ import {
   sanitizeTuning,
   type TuningNumber,
 } from './tuning';
-import { zoomRange } from './zoom';
+import { rangeShowing, zoomRange } from './zoom';
 
 /** TradingView defaults: 6 px bars and a right margin of 10 bars. */
 export const DEFAULT_BAR_SPACING = 6;
@@ -216,6 +218,11 @@ export interface ChartControllerOptions {
    */
   drawings?: DrawingEvents;
   /**
+   * How many views Zoom out can go back to, each time it changes: one more for each Zoom in, one
+   * fewer for each Zoom out, none after another symbol or interval, or a reset (D6a).
+   */
+  onZoomSteps?: (steps: number) => void;
+  /**
    * Where an emoji's picture is, for the Emoji tool and the Signpost's Emoji pin (D5d1): the
    * app's own files; without it, emojis are written in the system's emoji font.
    */
@@ -292,6 +299,17 @@ function indexOfTime(bars: readonly Bar[], time: number): number {
 }
 
 /**
+ * A view Zoom in left, for Zoom out to go back to (D6a): the bars shown, and the prices and
+ * auto-scale of the pane it zoomed into, on that pane's scale series.
+ */
+interface ZoomView {
+  range: { from: number; to: number };
+  series: ISeriesApi<SeriesType> | null;
+  prices: PriceRange | null;
+  autoScale: boolean;
+}
+
+/**
  * The candlestick chart: Lightweight Charts configured like TradingView, plus our own price-axis
  * labels and gesture handling. Purely imperative, so live updates never involve React.
  */
@@ -327,6 +345,8 @@ export class ChartController {
   private readonly drawingLayers = new Map<ISeriesApi<SeriesType>, DrawingLayer>();
   private readonly drawingLayerHost: DrawingLayerHost;
   private readonly images: ImagePictures;
+  /** The views Zoom in left, the latest last (D6a). */
+  private zoomViews: ZoomView[] = [];
   /** Presses the drawings took: the chart's own drags leave them alone. */
   private readonly takenPresses = new WeakSet<PointerEvent>();
   /** The pointer whose press the drawings took, while it's down. */
@@ -463,7 +483,15 @@ export class ChartController {
       ...(options.scriptRunner ? { runner: options.scriptRunner } : {}),
       onScripts: () => this.scriptsChanged(),
     });
-    this.drawings = new DrawingEngine(this.drawingHost(), options.drawings ?? {});
+    // Zoom in's area is the chart's to zoom into (D6a).
+    const events = options.drawings ?? {};
+    this.drawings = new DrawingEngine(this.drawingHost(), {
+      ...events,
+      onZoom: (area) => {
+        this.zoomInto(area);
+        events.onZoom?.(area);
+      },
+    });
     // Each emoji's picture comes in once: the drawings are painted again with it.
     const pictures = new EmojiPictures(options.emojiUrl ?? null, () => {
       for (const layer of this.drawingLayers.values()) layer.requestUpdate();
@@ -846,17 +874,43 @@ export class ChartController {
     this.series.priceScale().setAutoScale(true);
     this.indicators.autoScale();
     this.chart.timeScale().resetTimeScale();
+    this.forgetZooms();
   }
 
   /**
    * After new data (another interval or symbol): the latest bar at the default right margin,
-   * auto-scale on, and the zoom (bar spacing) kept.
+   * auto-scale on, and the zoom (bar spacing) kept. A measurement goes with the old bars, and
+   * Zoom out has nothing to go back to (D6a).
    */
   showLatest(): void {
     this.viewport.clear();
     this.series.priceScale().setAutoScale(true);
     this.indicators.autoScale();
     this.chart.timeScale().scrollToPosition(DEFAULT_RIGHT_OFFSET, false);
+    this.drawings.dropMeasurement();
+    this.forgetZooms();
+  }
+
+  /**
+   * Zoom out (D6a): back to the view before the last Zoom in, its bars and the zoomed pane's
+   * prices or auto-scale ("a zoom-out icon appears … and returns to the earlier view": NinjaTrader
+   * Web's help, which runs TradingView's library; one step a click is ours, §11). False when
+   * there's none to go back to.
+   */
+  zoomOut(): boolean {
+    const view = this.zoomViews.pop();
+    if (!view) return false;
+    this.viewport.set(view.range);
+    // The pane's prices, while it's still there (an indicator's pane goes with its indicator).
+    const series = view.series;
+    const pane = series === this.series ? 0 : this.paneOfSeries(series);
+    if (series && pane !== null) {
+      const scale = series.priceScale();
+      if (view.autoScale) scale.setAutoScale(true);
+      else if (view.prices) scale.setVisibleRange(view.prices);
+    }
+    this.options.onZoomSteps?.(this.zoomViews.length);
+    return true;
   }
 
   /** Zooms by notches with the right edge fixed (TradingView's Ctrl/⌘ + ↑/↓). */
@@ -1110,6 +1164,14 @@ export class ChartController {
    * (their points, handles and lines in chart px from the chart's top left).
    */
   debugDrawings(): ReturnType<DrawingEngine['debug']> & {
+    /**
+     * The ranges' and Measure's labels as last painted (D6a), by drawing id ('measure' for
+     * Measure's): their rows and boxes, from the chart's top left.
+     */
+    labels: Record<
+      string,
+      { rows: string[]; left: number; top: number; width: number; height: number }
+    >;
     shapes: {
       id: string;
       pane: number;
@@ -1296,7 +1358,27 @@ export class ChartController {
         };
       }),
     );
-    return { ...this.drawings.debug(), shapes };
+    const labels: Record<
+      string,
+      { rows: string[]; left: number; top: number; width: number; height: number }
+    > = {};
+    for (const [series, layer] of this.drawingLayers) {
+      const pane = series.getPane().paneIndex();
+      const top = tops[pane] ?? 0;
+      for (const [id, layout] of layer.labels) {
+        // A drawing's label from before it went isn't on the chart.
+        if (id !== 'measure' && !shapes.some((shape) => shape.id === id)) continue;
+        const { left, width, height } = layout;
+        labels[id] = {
+          rows: layout.rows.map((row) => row.text),
+          left,
+          top: layout.top + top,
+          width,
+          height,
+        };
+      }
+    }
+    return { ...this.drawings.debug(), labels, shapes };
   }
 
   destroy(): void {
@@ -1305,6 +1387,55 @@ export class ChartController {
     for (const cleanup of this.cleanups.splice(0)) cleanup();
     this.indicators.destroy();
     this.chart.remove();
+  }
+
+  /**
+   * Zoom in's area fills the chart (D6a): its bars from the pane's left edge to its right, and,
+   * when it was dragged tall enough, its prices from the pane's top to its bottom, auto-scale off
+   * ("Zoom In: zoom into a specific area of the chart": TradingView's Help Center; its edges at
+   * the pane's are ours, §11). The view it leaves is kept for Zoom out.
+   */
+  private zoomInto(area: ZoomArea): void {
+    const range = this.viewport.range();
+    if (!range) return;
+    const series = area.pane === 0 ? this.series : this.indicators.scaleSeries(area.pane);
+    const scale = series?.priceScale() ?? null;
+    this.zoomViews.push({
+      range,
+      series,
+      prices: scale?.getVisibleRange() ?? null,
+      autoScale: scale?.options().autoScale ?? true,
+    });
+    const width = this.viewport.width();
+    this.viewport.set(rangeShowing(area.from, area.to, width, spacingLimits(this.chart)));
+    const now = scale?.getVisibleRange() ?? null;
+    const height = this.chart.panes()[area.pane]?.getHeight() ?? 0;
+    if (series && scale && now && area.low !== null && area.high !== null && height > 1) {
+      // Where the scale's highest and lowest prices show now: inside its margins.
+      const top = series.priceToCoordinate(now.to);
+      const bottom = series.priceToCoordinate(now.from);
+      if (top !== null && bottom !== null && bottom > top) {
+        scale.setVisibleRange(priceRangeShowing(area.low, area.high, height, top, bottom));
+      }
+    }
+    this.options.onZoomSteps?.(this.zoomViews.length);
+  }
+
+  /** The pane a scale series is on now, or null once it's gone. */
+  private paneOfSeries(series: ISeriesApi<SeriesType> | null): number | null {
+    if (!series) return null;
+    const panes = this.chart.panes().length;
+    for (let pane = 1; pane < panes; pane++) {
+      if (this.indicators.scaleSeries(pane) === series) return pane;
+    }
+    return null;
+  }
+
+  /** Zoom out has nothing to go back to (D6a). */
+  private forgetZooms(): void {
+    if (this.zoomViews.length === 0) return;
+    this.zoomViews = [];
+    this.options.onZoomSteps?.(0);
   }
 
   private onCrosshairMove(param: MouseEventParams<Time>): void {
@@ -1425,6 +1556,8 @@ export class ChartController {
       fontFamily: this.theme.fontFamily,
       measureText: (text, font) => this.measureText(text, font),
       formatPrice: (pane, price) => this.drawingPrice(pane, price),
+      // A measurer's Vol row only where the bars carry real volume (D6a; §6.16).
+      hasVolume: () => this.instrument?.hasVolume ?? true,
     };
   }
 

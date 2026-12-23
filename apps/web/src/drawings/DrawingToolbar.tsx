@@ -9,7 +9,9 @@ import {
   isAnnotationTool,
   isGeometricTool,
   isIconTool,
+  isMeasurerTool,
   LINE_TOOLS,
+  MEASURER_TOOLS,
   PITCHFORK_TOOLS,
   SHAPE_TOOLS,
   TOOL_NAMES,
@@ -46,8 +48,10 @@ import {
   KeepDrawingIcon,
   LockAllIcon,
   MagnetIcon,
+  MeasureIcon,
   TOOL_ICONS,
   TrashIcon,
+  ZoomIcon,
 } from './icons';
 
 /** The cursors' names (TradingView's Help Center: Cross, Dot, Arrow, Eraser). */
@@ -114,6 +118,7 @@ export function hideTitle(prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): str
 type MenuName =
   | 'cursors'
   | 'lines'
+  | 'measurers'
   | 'shapes'
   | 'annotation'
   | 'icons'
@@ -130,6 +135,14 @@ const TREND_SECTIONS: readonly ToolSection[] = [
   { name: 'Channels', tools: CHANNEL_TOOLS },
   { name: 'Pitchforks', tools: PITCHFORK_TOOLS },
 ];
+
+/**
+ * The Forecasting and measurement tools' menu: its Measurers section ("With measurers, you can
+ * gauge time and date": Price range, Date range, Date and price range; TradingView's Help Center,
+ * Drawing tools available on TradingView; D6a). Its Forecasting and Volume-based sections aren't
+ * ours (the user's choice: docs/SPEC.md §3).
+ */
+const MEASURER_SECTIONS: readonly ToolSection[] = [{ name: 'Measurers', tools: MEASURER_TOOLS }];
 
 /**
  * The geometric shapes' menu: its Brushes (D4b), Arrows (D4c) and Shapes (D4a, the Path and
@@ -155,23 +168,25 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
 
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
- * (Lines, D1; Channels and Pitchforks, D2), the geometric shapes (Brushes, Arrows and Shapes,
- * D4a to D4c) and the annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost,
- * D5c), each group's button holding its last choice and a tab opening its menu; the Icons group
- * (D5d1), its button placing the emoji or icon last picked and its tab opening its panel; then
- * the magnet (weak or strong), Keep drawing, Lock all drawings, the Hide button with its menu
- * (Hide drawings, Hide indicators, Hide all: D3c3) and Remove objects. A later milestone adds
- * measuring.
+ * (Lines, D1; Channels and Pitchforks, D2), the forecasting and measurement tools (the
+ * Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the
+ * annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost, D5c), each group's
+ * button holding its last choice and a tab opening its menu; the Icons group (D5d1), its button
+ * placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom in, and
+ * Zoom out while there's a view to go back to (D6a); then the magnet (weak or strong), Keep
+ * drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide indicators,
+ * Hide all: D3c3) and Remove objects.
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
-  const { tool, prefs } = useDrawings();
+  const { tool, prefs, mode, measure, zoomSteps } = useDrawings();
   const indicatorCount = useIndicators().list.length;
   const [menu, setMenu] = useState<MenuName | null>(null);
   const toolbar = useRef<HTMLElement>(null);
   const anchors = {
     cursors: useRef<HTMLDivElement>(null),
     lines: useRef<HTMLDivElement>(null),
+    measurers: useRef<HTMLDivElement>(null),
     shapes: useRef<HTMLDivElement>(null),
     annotation: useRef<HTMLDivElement>(null),
     icons: useRef<HTMLDivElement>(null),
@@ -184,6 +199,9 @@ export function DrawingToolbar() {
   const drawingLine = tool !== null && (TREND_LINE_TOOLS as readonly string[]).includes(tool);
   const CursorIcon = CURSOR_ICONS[prefs.cursor];
   const LineIcon = TOOL_ICONS[lineTool];
+  const measurerTool = prefs.measurerTool;
+  const drawingMeasurer = isMeasurerTool(tool);
+  const MeasurerIcon = TOOL_ICONS[measurerTool];
   const shapeTool = prefs.shapeTool;
   const drawingShape = isGeometricTool(tool);
   const ShapeIcon = TOOL_ICONS[shapeTool];
@@ -260,7 +278,18 @@ export function DrawingToolbar() {
       >
         <LineIcon />
       </Group>
-      {/* TradingView's next groups (Gann and Fibonacci, patterns, forecasting) aren't ours. */}
+      {/* TradingView's Gann and Fibonacci tools and its patterns aren't ours (SPEC §3). */}
+      <Group
+        anchor={anchors.measurers}
+        label={toolTitle(measurerTool)}
+        menuLabel="Forecasting and measurement tools"
+        pressed={drawingMeasurer}
+        menuOpen={menu === 'measurers'}
+        onClick={() => drawingStore.setTool(drawingMeasurer ? null : measurerTool)}
+        onMenu={() => toggle('measurers')}
+      >
+        <MeasurerIcon />
+      </Group>
       <Group
         anchor={anchors.shapes}
         label={toolTitle(shapeTool)}
@@ -299,6 +328,37 @@ export function DrawingToolbar() {
       >
         <IconsGroupIcon />
       </Group>
+      <span className={styles.separator} />
+      {/*
+       * Measure: its ruler lit while it's on and while measuring, a Shift+click's measurement
+       * too, as TradingView's GIF of January 2025 shows it; clicked while lit, it lets the
+       * measurement or itself go (D6a).
+       */}
+      <ToggleButton
+        label="Measure"
+        pressed={mode === 'measure' || measure === 'measuring'}
+        lit
+        onClick={() => {
+          if (mode === 'measure') drawingStore.setMode(null);
+          else if (measure === 'measuring') drawingStore.endMeasure();
+          else drawingStore.setMode('measure');
+        }}
+      >
+        <MeasureIcon />
+      </ToggleButton>
+      <ToggleButton
+        label="Zoom In"
+        pressed={mode === 'zoom'}
+        lit
+        onClick={() => drawingStore.setMode(mode === 'zoom' ? null : 'zoom')}
+      >
+        <ZoomIcon />
+      </ToggleButton>
+      {zoomSteps > 0 && (
+        <ToggleButton label="Zoom Out" onClick={() => drawingStore.zoomOut()}>
+          <ZoomIcon out />
+        </ToggleButton>
+      )}
       <span className={styles.separator} />
       <Group
         anchor={anchors.magnet}
@@ -386,6 +446,16 @@ export function DrawingToolbar() {
       {menu === 'lines' && (
         <ToolMenu anchor={anchors.lines} toolbar={toolbar} label="Trend line tools" onClose={close}>
           {sections(TREND_SECTIONS)}
+        </ToolMenu>
+      )}
+      {menu === 'measurers' && (
+        <ToolMenu
+          anchor={anchors.measurers}
+          toolbar={toolbar}
+          label="Forecasting and measurement tools"
+          onClose={close}
+        >
+          {sections(MEASURER_SECTIONS)}
         </ToolMenu>
       )}
       {menu === 'shapes' && (
@@ -611,11 +681,15 @@ function Group({
 function ToggleButton({
   label,
   pressed,
+  lit,
   onClick,
   children,
 }: {
   label: string;
-  pressed: boolean;
+  /** On or off; a button that's neither (Zoom Out) leaves it out. */
+  pressed?: boolean;
+  /** On, its icon in TradingView's blue rather than on the chosen tool's grey (D6a). */
+  lit?: boolean;
   onClick(): void;
   children: ReactNode;
 }) {
@@ -627,6 +701,7 @@ function ToggleButton({
         aria-label={label}
         title={label}
         aria-pressed={pressed}
+        data-blue={lit || undefined}
         onClick={onClick}
       >
         {children}

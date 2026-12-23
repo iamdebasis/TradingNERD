@@ -1,4 +1,10 @@
-import { type CursorMode, isBlank, type MagnetMode } from '@tradingnerd/chart';
+import {
+  type CursorMode,
+  isBlank,
+  type MagnetMode,
+  type MeasureState,
+  type PointerMode,
+} from '@tradingnerd/chart';
 import {
   type AnnotationTool,
   addedTo,
@@ -25,10 +31,12 @@ import {
   isGeometricTool,
   isIcon,
   isIconTool,
+  isMeasurerTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
   MAX_DRAWINGS_PER_SYMBOL,
+  type MeasurerTool,
   moveItems,
   newDrawingId,
   newGroupId,
@@ -121,6 +129,11 @@ export interface ToolbarPrefs {
   hideOn: boolean;
   /** The trend line tools' button shows the last of them chosen (Lines, Channels, Pitchforks). */
   lineTool: DrawingTool;
+  /**
+   * The Forecasting and measurement tools group's button: its last choice among the measurers
+   * (D6a: its Measurers section; its Forecasting and Volume-based sections aren't ours).
+   */
+  measurerTool: MeasurerTool;
   /** The geometric shapes group's button: its last choice, a brush too (D4a, D4b). */
   shapeTool: GeometricTool;
   /** The Annotation group's button: its last choice (D5a: the Text, the one there yet). */
@@ -173,6 +186,7 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   hideMode: 'drawings',
   hideOn: false,
   lineTool: 'trend-line',
+  measurerTool: 'price-range',
   shapeTool: 'rectangle',
   annotationTool: 'text',
   toolbarShown: true,
@@ -208,6 +222,9 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
       isDrawingTool(raw.lineTool) && (TREND_LINE_TOOLS as readonly string[]).includes(raw.lineTool)
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
+    measurerTool: isMeasurerTool(raw.measurerTool)
+      ? raw.measurerTool
+      : DEFAULT_TOOLBAR.measurerTool,
     shapeTool: isGeometricTool(raw.shapeTool) ? raw.shapeTool : DEFAULT_TOOLBAR.shapeTool,
     annotationTool: isAnnotationTool(raw.annotationTool)
       ? raw.annotationTool
@@ -268,6 +285,26 @@ export interface DrawingsState {
   saveError: string | null;
   /** The tool being drawn with, or null for the cursor. */
   tool: DrawingTool | null;
+  /**
+   * The left toolbar's Measure (its ruler) or Zoom in (its magnifier), on: the next press on the
+   * chart measures, or chooses the area to zoom into (D6a). Never with a tool held: each puts
+   * the other down.
+   */
+  mode: PointerMode | null;
+  /**
+   * The chart's measurement (D6a): being made (the ruler lit, as TradingView's GIF of January
+   * 2025 shows it for a Shift+click too), or left on the chart; null with none. While there's
+   * one, the legend is hidden.
+   */
+  measure: MeasureState | null;
+  /** How many views Zoom out can go back to: its button shows while there's one (D6a). */
+  zoomSteps: number;
+  /**
+   * Asked of the chart, which the toolbar can't reach: the measurement let go, a view zoomed out
+   * of. Each count goes up once a time; the chart pane answers each rise (D6a).
+   */
+  endMeasureAsked: number;
+  zoomOutAsked: number;
   prefs: ToolbarPrefs;
   /** The drawings selected on the chart. */
   selection: readonly string[];
@@ -374,6 +411,11 @@ export class DrawingStore {
       loadError: null,
       saveError: null,
       tool: null,
+      mode: null,
+      measure: null,
+      zoomSteps: 0,
+      endMeasureAsked: 0,
+      zoomOutAsked: 0,
       prefs: sanitizeToolbar(readJson(DRAWING_TOOLBAR_KEY)),
       selection: [],
       picked: [],
@@ -996,30 +1038,66 @@ export class DrawingStore {
    */
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
-    // A trend line tool becomes its group's button, a shape or brush the geometric shapes' (D4a,
-    // D4b), the Text the Annotation group's (D5a), an emoji or icon the Icons group's (D5d1).
+    // A trend line tool becomes its group's button, a measurer the Forecasting and measurement
+    // tools' (D6a), a shape or brush the geometric shapes' (D4a, D4b), the Text the Annotation
+    // group's (D5a), an emoji or icon the Icons group's (D5d1).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
-        : isGeometricTool(tool) && tool !== current.shapeTool
-          ? { ...current, shapeTool: tool }
-          : isAnnotationTool(tool) && tool !== current.annotationTool
-            ? { ...current, annotationTool: tool }
-            : isIconTool(tool) && tool !== current.iconTool
-              ? { ...current, iconTool: tool }
-              : current;
+        : isMeasurerTool(tool) && tool !== current.measurerTool
+          ? { ...current, measurerTool: tool }
+          : isGeometricTool(tool) && tool !== current.shapeTool
+            ? { ...current, shapeTool: tool }
+            : isAnnotationTool(tool) && tool !== current.annotationTool
+              ? { ...current, annotationTool: tool }
+              : isIconTool(tool) && tool !== current.iconTool
+                ? { ...current, iconTool: tool }
+                : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
     // The Image is chosen, never held: its dialog opens, and the tool held is put down (D5d2).
+    // A tool, or the cursor, puts the ruler or magnifier down (D6a).
     if (tool === 'image') {
       this.joining = [];
-      this.commit({ ...this.value, tool: null, prefs, imageDialog: true });
+      this.commit({ ...this.value, tool: null, mode: null, prefs, imageDialog: true });
       return;
     }
     if (tool === null) this.joining = [];
     else if (this.value.tool === null) {
       this.joining = joinPath(this.value.drawings, this.pickedItems());
     }
-    this.commit({ ...this.value, tool, prefs });
+    this.commit({ ...this.value, tool, mode: null, prefs });
+  }
+
+  /**
+   * The ruler or the magnifier on, or off (D6a): the tool held is put down, as choosing the
+   * other is a choice of what the next press does.
+   */
+  setMode(mode: PointerMode | null): void {
+    if (mode === this.value.mode && (mode === null || this.value.tool === null)) return;
+    if (mode !== null) this.joining = [];
+    this.commit({ ...this.value, mode, tool: mode === null ? this.value.tool : null });
+  }
+
+  /** The chart's measurement came, was left on it, or went (D6a). */
+  setMeasure(measure: MeasureState | null): void {
+    if (measure !== this.value.measure) this.commit({ ...this.value, measure });
+  }
+
+  /** The views Zoom out can go back to, as the chart counts them (D6a). */
+  setZoomSteps(zoomSteps: number): void {
+    if (zoomSteps !== this.value.zoomSteps) this.commit({ ...this.value, zoomSteps });
+  }
+
+  /** The lit ruler clicked while measuring: the measurement goes (D6a). */
+  endMeasure(): void {
+    if (this.value.measure === null) return;
+    this.commit({ ...this.value, endMeasureAsked: this.value.endMeasureAsked + 1 });
+  }
+
+  /** Zoom out: the chart goes back one view (D6a). */
+  zoomOut(): void {
+    if (this.value.zoomSteps === 0) return;
+    this.commit({ ...this.value, zoomOutAsked: this.value.zoomOutAsked + 1 });
   }
 
   /**
@@ -1075,10 +1153,12 @@ export class DrawingStore {
   setPrefs(change: Partial<ToolbarPrefs>): void {
     const prefs = sanitizeToolbar({ ...this.value.prefs, ...change });
     writeJson(DRAWING_TOOLBAR_KEY, prefs);
-    // Choosing a cursor puts the tool down, as on TradingView.
-    const tool = change.cursor !== undefined ? null : this.value.tool;
+    // Choosing a cursor puts the tool down, as on TradingView, and the ruler or magnifier (D6a).
+    const chosen = change.cursor !== undefined;
+    const tool = chosen ? null : this.value.tool;
+    const mode = chosen ? null : this.value.mode;
     if (tool === null) this.joining = [];
-    this.commit({ ...this.value, prefs, tool });
+    this.commit({ ...this.value, prefs, tool, mode });
   }
 
   /** A tool's star in the toolbar's menus: on puts it last on the favorites toolbar (D3b). */

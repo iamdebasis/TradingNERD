@@ -49,6 +49,24 @@ export function zoomRange(
   return { from: to - width / target + 1, to };
 }
 
+/**
+ * The view showing bars `from` to `to` edge to edge, as fractional indexes (where Zoom in's area
+ * began and ended, D6a): `from` on the pane's first pixel, `to` on its last. Its bars are no
+ * wider than `limits` allow: an area too narrow for them stays in the middle of a view as wide as
+ * the widest bars give.
+ */
+export function rangeShowing(
+  from: number,
+  to: number,
+  width: number,
+  limits: SpacingLimits,
+): LogicalRange {
+  const across = Math.max(0, to - from);
+  const spacing = Math.min(Math.max((width - 1) / across, limits.min), limits.max);
+  const last = (from + to) / 2 + (width - 1) / spacing / 2 - 0.5;
+  return { from: last - width / spacing + 1, to: last };
+}
+
 /** Shifts the view by `pixels`; positive moves toward newer bars. */
 export function panRange(range: LogicalRange, width: number, pixels: number): LogicalRange {
   const bars = pixels / barSpacingOf(range, width);

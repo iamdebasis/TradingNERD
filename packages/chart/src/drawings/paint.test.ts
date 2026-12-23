@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cutSegment,
   drawField,
+  drawRangeLabel,
   fillArea,
   markerTextSide,
   strokePath,
@@ -273,5 +274,70 @@ describe('drawField (typing on lines)', () => {
       'text there 100 72',
       'restore',
     ]);
+  });
+});
+
+describe('drawRangeLabel (D6a)', () => {
+  /** A context at 2× that writes down its fills, with their shadow, and its text. */
+  function recorder() {
+    const calls: string[] = [];
+    const ctx = {
+      fillStyle: '',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      shadowColor: 'transparent',
+      shadowBlur: 0,
+      shadowOffsetY: 0,
+      getTransform: () => ({ a: 2, d: 2 }),
+      save() {},
+      restore() {},
+      setLineDash() {},
+      beginPath() {},
+      roundRect: (x: number, y: number, w: number, h: number, r: number) =>
+        calls.push(`roundRect ${x} ${y} ${w} ${h} ${r}`),
+      fill() {
+        calls.push(
+          `fill ${ctx.fillStyle} ${ctx.shadowColor} ${ctx.shadowBlur} ${ctx.shadowOffsetY}`,
+        );
+      },
+      fillText(text: string, x: number, y: number) {
+        calls.push(`text ${text} ${x} ${y} ${ctx.fillStyle} ${ctx.textAlign} ${ctx.shadowColor}`);
+      },
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+  }
+  const layout = {
+    left: 10,
+    top: 20,
+    width: 60,
+    height: 25,
+    rows: [{ text: '52 bars, 364d', x: 40, y: 32.5 }],
+  };
+
+  it('fills its rounded box with a shadow scaled to the canvas, its rows centred over it', () => {
+    const { ctx, calls } = recorder();
+    const look = { font: '12px x', color: '#FFFFFF', background: '#2E2E2E', shadow: true };
+    drawRangeLabel(ctx, layout, look);
+    expect(calls).toEqual([
+      'roundRect 10 20 60 25 4',
+      'fill #2E2E2E rgba(0, 0, 0, 0.2) 8 2',
+      'text 52 bars, 364d 40 32.5 #FFFFFF center transparent',
+    ]);
+  });
+
+  it('draws its rows alone with its background off, no shadow without one asked', () => {
+    const { ctx, calls } = recorder();
+    drawRangeLabel(ctx, layout, {
+      font: '12px x',
+      color: '#2962FF',
+      background: null,
+      shadow: true,
+    });
+    expect(calls).toEqual(['text 52 bars, 364d 40 32.5 #2962FF center transparent']);
+    const plain = recorder();
+    const look = { font: '12px x', color: '#FFFFFF', background: '#2962FF', shadow: false };
+    drawRangeLabel(plain.ctx, layout, look);
+    expect(plain.calls[1]).toBe('fill #2962FF transparent 0 0');
   });
 });

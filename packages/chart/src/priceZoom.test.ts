@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type PriceRange, scalePriceRange } from './priceZoom';
+import { type PriceRange, priceRangeShowing, scalePriceRange } from './priceZoom';
 
 const RANGE: PriceRange = { from: 1.0, to: 1.6 };
 const span = (range: PriceRange) => range.to - range.from;
@@ -40,5 +40,18 @@ describe('scalePriceRange', () => {
     let range = RANGE;
     for (let i = 0; i < 60; i++) range = scalePriceRange(range, i % 4 === 0 ? 0.97 : 1.02, 1.21);
     expect(yOf(range, 1.21)).toBeCloseTo(yOf(RANGE, 1.21), 9);
+  });
+});
+
+describe('priceRangeShowing (Zoom in, D6a)', () => {
+  it('shows the area’s prices from the pane’s top pixel to its bottom one, margins kept', () => {
+    // Lightweight Charts 5.2.1: y = top + (to − price) / (to − from) × (inner height − 1), the
+    // range's highest at the top margin (90 px of 900) and its lowest over the bottom one (72).
+    const top = 90;
+    const bottom = 900 - 72 - 1;
+    const range = priceRangeShowing(1.2, 1.5, 900, top, bottom);
+    const y = (price: number) => top + ((range.to - price) / span(range)) * (bottom - top);
+    expect(y(1.5)).toBeCloseTo(0, 9);
+    expect(y(1.2)).toBeCloseTo(899, 9);
   });
 });
