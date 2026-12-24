@@ -5,6 +5,7 @@ import {
   drawRangeLabel,
   fillArea,
   markerTextSide,
+  strokeLevel,
   strokePath,
   textOn,
   withAlpha,
@@ -124,6 +125,66 @@ describe('cutSegment', () => {
         { x: 110, y: 0 },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('strokeLevel (D7a)', () => {
+  /** A context that keeps its clips' boxes, each with its rule, its dashes and its strokes. */
+  function recorder() {
+    const calls: string[] = [];
+    let boxes: number[][] = [];
+    const ctx = {
+      strokeStyle: '',
+      lineWidth: 0,
+      lineCap: '',
+      save: () => calls.push('save'),
+      restore: () => calls.push('restore'),
+      setLineDash: (dash: number[]) => calls.push(`dash ${dash.join(' ')}`),
+      beginPath() {
+        boxes = [];
+      },
+      rect: (...box: number[]) => boxes.push(box),
+      clip: (rule: string) =>
+        calls.push(`clip ${rule} ${boxes.map((box) => box.join(' ')).join(' | ')}`),
+      moveTo: (x: number, y: number) => calls.push(`from ${x} ${y}`),
+      lineTo: (x: number, y: number) => calls.push(`to ${x} ${y}`),
+      stroke: () => calls.push('stroke'),
+      getTransform: () => ({ a: 1, d: 1 }),
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+  }
+  const line = [
+    { x: 100, y: 300 },
+    { x: 500, y: 300 },
+  ] as const;
+  const look = { color: '#4CAF50', width: 2, lineStyle: 'solid' as const };
+
+  it('draws the whole line with nothing written on it', () => {
+    const { ctx, calls } = recorder();
+    strokeLevel(ctx, line, look, []);
+    expect(calls).toEqual(['save', 'dash ', 'from 100 300', 'to 500 300', 'stroke', 'restore']);
+  });
+
+  it('leaves out each gap by a clip of its own, so two that overlap are both left out', () => {
+    const { ctx, calls } = recorder();
+    const gaps = [
+      { left: 280, top: 290, right: 320, bottom: 310 },
+      { left: 300, top: 290, right: 360, bottom: 310 },
+    ];
+    strokeLevel(ctx, line, { ...look, lineStyle: 'dashed', dash: [5, 6] }, gaps);
+    // Everything round the line but the gap, 2 px (its width) past it each side.
+    expect(calls).toEqual([
+      'save',
+      'clip evenodd 98 298 404 4 | 280 290 40 20',
+      'clip evenodd 98 298 404 4 | 300 290 60 20',
+      'save',
+      'dash 10 12',
+      'from 100 300',
+      'to 500 300',
+      'stroke',
+      'restore',
+      'restore',
+    ]);
   });
 });
 

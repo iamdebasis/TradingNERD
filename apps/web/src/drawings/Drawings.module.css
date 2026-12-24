@@ -207,6 +207,10 @@
   cursor: pointer;
 }
 
+.endButton[data-wide] {
+  width: 77px;
+}
+
 .endButton:hover,
 .endButton[aria-expanded="true"] {
   border-color: var(--color-accent);
@@ -326,6 +330,18 @@
  */
 .alignControls[data-single] > * {
   flex: 0 0 calc((100% - 8px) / 2);
+}
+
+/*
+ * Use one color, while a Fib tool's lines have more than one (D7a): TradingView's swatch, half
+ * red, half green, its colors read from its dialogs' images (2025, in Display P3): exactly
+ * #F7525F and #22AB94.
+ */
+.swatchMany {
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(to top right, #f7525f 50%, #22ab94 50%);
 }
 
 /* Several drawings' colors that differ: TradingView's rainbow swatch (D3c2; its colors ours). */
@@ -529,6 +545,55 @@
 /* The settings dialog's level rows: a check, the coefficient, then its line. */
 .levelCoeff {
   width: 84px;
+}
+
+/*
+ * A Fib tool's levels (D7a), in two columns read row by row, as TradingView's dialogs of a fib
+ * extension's and a speed fan's show them (its Help Center's images, 2025): each a checkbox, its
+ * coefficient and its color's swatch, 42 px from one row to the next; one that's off greyed, its
+ * coefficient and color not to change until it's on.
+ */
+.fibLevels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 20px;
+  margin: 5px 0;
+}
+
+.fibLevel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fibLevel input[type="number"] {
+  width: 100px;
+  margin-left: 2px;
+}
+
+.fibLevel[data-off] input[type="number"] {
+  background: var(--color-gutter);
+}
+
+.swatch:disabled {
+  background: var(--color-gutter);
+  cursor: default;
+}
+
+.swatch:disabled:hover {
+  border-color: var(--color-separator);
+}
+
+.swatch:disabled > * {
+  opacity: 0.5;
+}
+
+/* A Fib tool's Levels, Labels and Text (D7a): one drop-down, or two side by side. */
+.fibPair {
+  display: grid;
+  flex: none;
+  grid-template-columns: 108px 108px;
+  gap: 8px;
 }
 
 /* A pitchfork's Background: its opacity. */

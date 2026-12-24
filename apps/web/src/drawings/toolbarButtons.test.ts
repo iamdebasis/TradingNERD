@@ -136,6 +136,19 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     }
   });
 
+  it('gives a Fib retracement and extension their color and thickness, a channel its color alone', () => {
+    // TradingView's toolbars on them (its Help Center's images of 2024 and 2025): Templates, the
+    // pencil, "— 2px" (a channel's has none), Settings…; no Background, T or Line style (D7a).
+    for (const tool of ['fib-retracement', 'trend-based-fib-extension'] as const) {
+      expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
+    }
+    expect(shown([make('a', 'fib-channel')])).toEqual(['Templates', 'Line color']);
+    // Its pencil shows a rainbow while its lines' colors differ, as they do when it's new.
+    expect(toolbarButtons([make('a', 'fib-channel')], null).lineColor?.mixed).toBe(true);
+    // Alerts on them come in a step of their own (D7b).
+    expect(toolbarButtons([make('a', 'fib-retracement')], null).alert).toBe(false);
+  });
+
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {
     // The Charting Library: a Polyline's linestyle; a Brush's none, its background off at first.
     expect(shown([make('p', 'polyline')])).toEqual([

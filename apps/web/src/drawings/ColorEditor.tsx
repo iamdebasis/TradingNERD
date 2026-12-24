@@ -3,7 +3,7 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { joinColor, PALETTE, splitColor } from './color';
 import styles from './Drawings.module.css';
 
-const STYLE_NAMES: Record<DrawingLineStyle, string> = {
+export const STYLE_NAMES: Record<DrawingLineStyle, string> = {
   solid: 'Solid',
   dashed: 'Dashed',
   dotted: 'Dotted',
@@ -212,6 +212,9 @@ export function ColorField({
   onChange,
   line,
   mixed = false,
+  many = false,
+  disabled = false,
+  editorAt = 'right',
 }: {
   label: string;
   color: string;
@@ -222,13 +225,23 @@ export function ColorField({
    * Center GIFs, 43000660419, November 2024; D3c2). The editor starts from the first's.
    */
   mixed?: boolean;
+  /**
+   * One drawing's own colors, more than one (Use one color; D7a): half red, half green, as
+   * TradingView's swatch beside those words shows them (its Fib and Gann dialogs' images, 2025).
+   */
+  many?: boolean;
+  /** It can't be changed now: a level that's off (TradingView's Fib dialogs grey its swatch). */
+  disabled?: boolean;
+  /** The side of the swatch its editor lines up with, for one near the dialog's left edge. */
+  editorAt?: 'left' | 'right';
 }) {
   const [open, setOpen] = useState(false);
   const { opacity } = splitColor(color);
+  const several = mixed || many;
   const colorMark = (
     <span
-      className={mixed ? styles.swatchMixed : styles.swatchColor}
-      style={mixed ? undefined : { background: color }}
+      className={mixed ? styles.swatchMixed : many ? styles.swatchMany : styles.swatchColor}
+      style={several ? undefined : { background: color }}
     />
   );
   return (
@@ -237,9 +250,10 @@ export function ColorField({
         type="button"
         className={line ? styles.lineSwatch : styles.swatch}
         data-color-opener
-        data-mixed={mixed || undefined}
+        data-mixed={several || undefined}
+        disabled={disabled}
         aria-label={
-          mixed
+          several
             ? `${label}: mixed`
             : `${label}: ${splitColor(color).hex}, ${Math.round(opacity * 100)}% opacity`
         }
@@ -255,14 +269,14 @@ export function ColorField({
           colorMark
         )}
       </button>
-      {open && (
+      {open && !disabled && (
         <ColorEditor
           label={label}
           color={color}
           onChange={onChange}
           line={line}
           onClose={() => setOpen(false)}
-          style={{ top: 40, right: 0 }}
+          style={{ top: 40, [editorAt]: 0 }}
         />
       )}
     </div>

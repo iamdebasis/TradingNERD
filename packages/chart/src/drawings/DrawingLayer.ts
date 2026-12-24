@@ -1,4 +1,4 @@
-import { TOOL_OPTIONS } from '@tradingnerd/core';
+import { isFibTool, TOOL_OPTIONS } from '@tradingnerd/core';
 import type {
   IPrimitivePaneView,
   ISeriesApi,
@@ -17,6 +17,7 @@ import type {
   PlacedShape,
 } from './DrawingEngine';
 import type { EmojiPictures } from './emojiPictures';
+import { FIB_DASH } from './fibs';
 import { along, type Pt, type Rect, type Size } from './geometry';
 import type { GlyphParts } from './glyph';
 import { drawIcon } from './glyphPaint';
@@ -42,6 +43,7 @@ import {
   MARKER_TEXT_GAP,
   markerTextSide,
   snapToDevice,
+  strokeLevel,
   strokePath,
   strokeSegments,
   type TextSide,
@@ -436,7 +438,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       this.host.images?.version ?? 0,
       ...shapes.map((shape) => {
         const { drawing } = shape;
-        const state = `${engine.isSelected(drawing.id) ? 's' : ''}${engine.isHovered(drawing.id) ? 'h' : ''}`;
+        const level = engine.hoveredLevel(drawing.id) ?? '';
+        const state = `${engine.isSelected(drawing.id) ? 's' : ''}${engine.isHovered(drawing.id) ? 'h' : ''}${level}`;
         return `${this.serialOf(shape)}${state}`;
       }),
     ].join('|');
@@ -485,6 +488,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     }
     if (shape.image) {
       this.drawImageShape(ctx, shape, shape.image);
+      return;
+    }
+    if (isFibTool(shape.drawing.tool)) {
+      this.drawFib(ctx, shape);
       return;
     }
     const { drawing, segment } = shape;
@@ -567,6 +574,32 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     }
     if (options.stats && segment) this.drawStats(ctx, shape, segment);
     if (shape.range) this.drawRangeLabel(ctx, shape, shape.range);
+  }
+
+  /**
+   * A Fib tool (D7a): its bands, its levels' lines, left out round what's written on them, its
+   * trend line over them, then each level's label and text (TradingView's images: the trend line
+   * crosses over the levels, a label over the trend line). The level typed in leaves its text to
+   * the app's field, its label staying; "+ Add text" is in the level's full color, as its GIF of
+   * typing on a level shows it, not half see-through as a line's.
+   */
+  private drawFib(ctx: CanvasRenderingContext2D, shape: PlacedShape): void {
+    const { drawing } = shape;
+    const { engine } = this.host;
+    for (const fill of shape.fills) fillArea(ctx, fill.points, fill.color, fill.opacity);
+    const written = new Map(
+      (shape.levels ?? []).map((level) => [level.index, engine.levelTexts(shape, level)]),
+    );
+    for (const look of shape.looks) {
+      const gaps = look.level === undefined ? [] : (written.get(look.level)?.gaps ?? []);
+      strokeLevel(ctx, [look.a, look.b], { ...look, dash: FIB_DASH }, gaps);
+    }
+    strokeSegments(ctx, shape.lines, { ...drawing.style, dash: FIB_DASH });
+    const typed = engine.typingLevel(drawing.id);
+    for (const [index, { label, text }] of written) {
+      if (label) drawField(ctx, label, 1);
+      if (text && index !== typed) drawField(ctx, text, 1);
+    }
   }
 
   /**

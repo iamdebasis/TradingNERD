@@ -94,8 +94,8 @@ export interface PriceCondition {
  * The drawings an alert can be set on (D6b): TradingView's lines, its parallel channel and its
  * rectangle ("Currently, we support alerts for lines, channels, rectangles, and the Anchored
  * VWAP", Help Center, Getting started with technical alerts; each of these tools' own page has
- * an Alert section). The Anchored VWAP and the Fib retracement aren't drawn here yet
- * (docs/SPEC.md §11).
+ * an Alert section). The Anchored VWAP isn't drawn here yet, and alerts on the Fib retracement
+ * and extension, TradingView's since 27 May 2026, are a step of their own (docs/SPEC.md §8, D7b).
  */
 export const ALERT_TOOLS = [
   'trend-line',

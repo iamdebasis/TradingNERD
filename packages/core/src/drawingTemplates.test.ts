@@ -92,6 +92,28 @@ describe('drawing templates (D3b)', () => {
     expect(read?.templates[0]?.style.text.orientation).toBe('horizontal');
   });
 
+  it('keeps a Fib level’s text out of a template, and each drawing’s own on it (D7a)', () => {
+    const points = [
+      { time: 1000, price: 10 },
+      { time: 2000, price: 20 },
+    ];
+    const drawing = newDrawing('a', 'fib-retracement', points, null);
+    (drawing.style.levels[2] as DrawingLevel).text = 'support';
+    const kept = styleWithoutText(drawing.style);
+    expect(kept.levels.every((level) => level.text === '')).toBe(true);
+    expect(drawing.style.levels[2]?.text).toBe('support');
+    // Alike but for the text: the same drawing back.
+    expect(applyDrawingStyle(drawing, defaultDrawingStyle('fib-retracement'))).toBe(drawing);
+    // Another look: the text stays on its level.
+    const look = defaultDrawingStyle('fib-retracement');
+    look.fib.percents = true;
+    (look.levels[2] as DrawingLevel).coeff = 0.4;
+    const changed = applyDrawingStyle(drawing, look);
+    expect(changed.style.fib.percents).toBe(true);
+    expect(changed.style.levels[2]).toMatchObject({ coeff: 0.4, text: 'support' });
+    expect(look.levels[2]?.text).toBe('');
+  });
+
   it('tells two styles the same whatever their text and their keys’ order', () => {
     const a = red();
     const b = JSON.parse(JSON.stringify({ ...a, text: { ...a.text, value: 'x' } }));

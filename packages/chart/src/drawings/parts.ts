@@ -18,6 +18,8 @@ export interface LookLine {
   lineStyle: DrawingLineStyle;
   /** The level it draws, if it's a level's. */
   coeff?: number;
+  /** Which of the style's levels it is: a Fib tool's, whose texts cut their own line (D7a). */
+  level?: number;
 }
 
 /** A filled area: its corners in order, its color and that color's opacity on top of its own. */

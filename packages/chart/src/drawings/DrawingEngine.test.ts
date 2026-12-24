@@ -834,7 +834,14 @@ describe('a tool’s last style (D3b)', () => {
     click(105, 300);
     click(205, 250);
     style.color = '#000000';
-    style.levels.push({ coeff: 1, visible: true, color: '#000000', width: 1, lineStyle: 'solid' });
+    style.levels.push({
+      coeff: 1,
+      visible: true,
+      color: '#000000',
+      width: 1,
+      lineStyle: 'solid',
+      text: '',
+    });
     expect(lastEdit()[0]?.style.color).toBe('#F23645');
     expect(lastEdit()[0]?.style.levels).toEqual([]);
   });
@@ -3722,5 +3729,428 @@ describe('alert marks (D6b)', () => {
     expect(mark?.x).toBeCloseTo(MARK.x + 50, 6);
     expect(mark?.y).toBeCloseTo(MARK.y, 6);
     engine.pointerUp(input(205, 275));
+  });
+});
+
+describe('the Fib retracement, extension and channel (D7a)', () => {
+  let typed: [string, Drawing | null][];
+
+  beforeEach(() => {
+    typed = [];
+    engine = new DrawingEngine(host, {
+      onEdit: (drawings) => edits.push(drawings),
+      onSelect: (selected) => selections.push([...selected]),
+      onToolDone: () => toolDone++,
+      onType: (id, added) => typed.push([id, added]),
+      newId: () => `n${++ids}`,
+    });
+  });
+
+  /** A drawing's shape on a pane, as the engine has it now. */
+  function shapeOn(id: string, pane = 0) {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  }
+
+  const styled = (drawing: Drawing, change: (style: DrawingStyle) => void): Drawing => {
+    const style = structuredClone(drawing.style);
+    change(style);
+    return { ...drawing, style };
+  };
+  /** Only these levels on, their labels off unless asked for. */
+  const only =
+    (...shown: number[]) =>
+    (style: DrawingStyle) => {
+      for (const level of style.levels) level.visible = shown.includes(level.coeff);
+    };
+  /**
+   * A retracement from bar 10 at 100 to bar 30 at 300, its levels 0, 0.5 and 1 at y 200, 300 and
+   * 400, from x 105 to 305, their texts' middle at 205.
+   */
+  const fib = (change: (style: DrawingStyle) => void = () => {}) =>
+    styled(
+      given('f', 'fib-retracement', [
+        [10, 100],
+        [30, 300],
+      ]),
+      (style) => {
+        only(0, 0.5, 1)(style);
+        change(style);
+      },
+    );
+  /** The index of a coefficient in the dialog's order. */
+  const indexOf = (coeff: number) =>
+    defaultDrawingStyle('fib-retracement').levels.findIndex((level) => level.coeff === coeff);
+  const HALF = indexOf(0.5);
+  const textOf = (id: string, index: number) => {
+    const shape = shapeOn(id);
+    const level = shape.levels?.find((item) => item.index === index);
+    if (!level) throw new Error(`no level ${index}`);
+    return engine.levelTexts(shape, level);
+  };
+
+  describe('placing', () => {
+    it('places a retracement with two clicks or a drag, and doesn’t start typing', () => {
+      engine.setSettings({ tool: 'fib-retracement' });
+      click(105, 400);
+      // Its two points in one place: its handles alone, not seven labels on each other.
+      expect(shapeOn('preview')).toMatchObject({ looks: [], lines: [], levels: null });
+      expect(shapeOn('preview').handles).toHaveLength(2);
+      engine.pointerMove(input(305, 200), false);
+      expect(shapeOn('preview').levels).toHaveLength(11);
+      click(305, 200);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(10), price: 100 },
+        { time: at(30), price: 300 },
+      ]);
+      expect([typed, engine.typingId(), engine.selection(), toolDone]).toEqual([
+        [],
+        null,
+        ['n1'],
+        1,
+      ]);
+      engine.setSettings({ tool: 'fib-retracement' });
+      drag([105, 400], [305, 200]);
+      expect(lastEdit()).toHaveLength(2);
+      expect(lastEdit()[1]?.points[1]).toEqual({ time: at(30), price: 300 });
+    });
+
+    it('places an extension with three clicks, its trend line alone until the second is down', () => {
+      engine.setSettings({ tool: 'trend-based-fib-extension' });
+      click(105, 400);
+      engine.pointerMove(input(205, 300), false);
+      const { drawing, lines, looks, levels } = shapeOn('preview');
+      expect(drawing.tool).toBe('trend-based-fib-extension');
+      expect(lines).toEqual([
+        [
+          { x: 105, y: 400 },
+          { x: 205, y: 300 },
+        ],
+      ]);
+      expect([looks, levels]).toEqual([[], []]);
+      click(205, 300);
+      engine.pointerMove(input(305, 350), false);
+      expect(shapeOn('preview').levels).toHaveLength(11);
+      click(305, 350);
+      expect(lastEdit()[0]?.points.map((point) => point.price)).toEqual([100, 200, 150]);
+      expect(toolDone).toBe(1);
+    });
+
+    it('places a channel with three clicks, its level 0 alone until the second is down', () => {
+      engine.setSettings({ tool: 'fib-channel' });
+      click(105, 400);
+      engine.pointerMove(input(205, 300), false);
+      const { looks, lines, levels } = shapeOn('preview');
+      expect(lines).toEqual([]);
+      expect(looks).toEqual([
+        {
+          a: { x: 105, y: 400 },
+          b: { x: 205, y: 300 },
+          color: '#808080',
+          width: 2,
+          lineStyle: 'solid',
+          coeff: 0,
+          level: indexOf(0),
+        },
+      ]);
+      expect(levels?.map((level) => level.label)).toEqual(['0 (100)']);
+      click(205, 300);
+      click(155, 200);
+      // Its third point stays where it's clicked, as TradingView's image shows its handle.
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(10), price: 100 },
+        { time: at(20), price: 200 },
+        { time: at(15), price: 300 },
+      ]);
+    });
+
+    it('holds no 45° with Shift, which TradingView’s shortcuts give the trend line and channel', () => {
+      engine.setSettings({ tool: 'fib-retracement' });
+      click(105, 400);
+      engine.pointerMove(input(305, 390, { shift: true }), false);
+      click(305, 390, { shift: true });
+      expect(lastEdit()[0]?.points[1]).toEqual({ time: at(30), price: 110 });
+    });
+  });
+
+  describe('its levels on the chart', () => {
+    it('writes each level and its price as the pane’s scale does, marking its points on the axes', () => {
+      (host as DrawingHost).formatPrice = (_pane, price) => price.toFixed(2);
+      engine.setDrawings([fib()]);
+      const shape = shapeOn('f');
+      expect(shape.levels?.map(({ label, price }) => [label, price])).toEqual([
+        ['0 (300.00)', 300],
+        ['0.5 (200.00)', 200],
+        ['1 (100.00)', 100],
+      ]);
+      expect(shape.axis.map(({ price }) => price)).toEqual([100, 300]);
+      expect(shape.axisLabels).toBe(true);
+    });
+
+    it('writes percents, or levels or prices alone, as its settings say', () => {
+      const labels = (change: (style: DrawingStyle) => void) => {
+        engine.setDrawings([fib(change)]);
+        return shapeOn('f').levels?.map((level) => level.label);
+      };
+      const percents = (style: DrawingStyle) => {
+        style.fib.percents = true;
+      };
+      const noPrices = (style: DrawingStyle) => {
+        style.fib.showPrices = false;
+      };
+      const noLevels = (style: DrawingStyle) => {
+        style.fib.showLevels = false;
+      };
+      expect(labels(percents)).toEqual(['0.00% (300)', '50.00% (200)', '100.00% (100)']);
+      expect(labels(noPrices)).toEqual(['0', '0.5', '1']);
+      expect(labels(noLevels)).toEqual(['(300)', '(200)', '(100)']);
+    });
+
+    it('writes a coefficient to 4 decimals, a channel’s to 3', () => {
+      const fine = (style: DrawingStyle) => {
+        style.fib.showPrices = false;
+        for (const level of style.levels) if (level.coeff === 0.5) level.coeff = 0.12345;
+      };
+      const channel = styled(
+        given('c', 'fib-channel', [
+          [10, 100],
+          [30, 100],
+          [10, 300],
+        ]),
+        only(0, 0.5),
+      );
+      fine(channel.style);
+      engine.setDrawings([fib(fine), channel]);
+      const labels = (id: string) => shapeOn(id).levels?.map((level) => level.label);
+      expect(labels('f')).toEqual(['0', '0.1235', '1']);
+      expect(labels('c')).toEqual(['0', '0.123']);
+    });
+
+    it('is drawn on its own pane alone, by that pane’s scale', () => {
+      const drawing = styled(
+        {
+          ...given('r', 'fib-retracement', [
+            [10, 30],
+            [30, 70],
+          ]),
+          pane: 'rsi',
+        },
+        only(0, 0.5, 1),
+      );
+      engine.setDrawings([drawing]);
+      expect(engine.shapes(0)).toEqual([]);
+      // A value v at y = 200 − 2v.
+      expect(shapeOn('r', 1).levels?.map((level) => level.ends[0].y)).toEqual([60, 100, 140]);
+    });
+
+    it('takes a press on a level, its label or its trend line, never on a band between them', () => {
+      engine.setDrawings([fib()]);
+      const hit = { id: 'f', handle: null };
+      expect(engine.hitTest(0, 150, 304)).toEqual(hit);
+      // "0.5 (200)" to the left of its start: 9 characters of 7.2 px, 4 + 4 px off it.
+      expect(engine.hitTest(0, 60, 296)).toEqual(hit);
+      expect(engine.hitTest(0, 60, 280)).toBeNull();
+      // The trend line, halfway between levels 0.5 and 0.
+      expect(engine.hitTest(0, 255, 250)).toEqual(hit);
+      // Its bands go through to the chart, its background on (TradingView's GIFs).
+      expect(shapeOn('f').fills).toHaveLength(2);
+      expect(engine.hitTest(0, 150, 250)).toBeNull();
+      expect(engine.pointerDown(input(150, 250))).toBe(false);
+    });
+
+    it('moves a point by its handle, and the whole by a level', () => {
+      engine.setDrawings([fib()]);
+      engine.select(['f']);
+      drag([305, 200], [405, 100]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(10), price: 100 },
+        { time: at(40), price: 400 },
+      ]);
+      // 0.5 is now at (100 + 400) / 2, y 250.
+      drag([150, 250], [170, 240]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(12), price: 110 },
+        { time: at(42), price: 410 },
+      ]);
+    });
+  });
+
+  describe('typing on a level', () => {
+    it('shows "+ Add text" on the level under the pointer once the tool is selected alone', () => {
+      engine.setDrawings([fib()]);
+      // Hovered, not selected: nothing but its handles.
+      engine.pointerMove(input(150, 300), false);
+      expect([engine.debug().hover, engine.debug().hoverLevel, host.cursor]).toEqual([
+        'f',
+        null,
+        'pointer',
+      ]);
+      expect(textOf('f', HALF)).toMatchObject({ text: null, gaps: [] });
+      // One click on a level selects it, and that level has it at once.
+      click(150, 300);
+      expect(engine.selection()).toEqual(['f']);
+      expect(engine.hoveredLevel('f')).toBe(HALF);
+      // 10 characters of 7.2 px round x 205, its line left out 4 px each side (12 / 3).
+      const { text, gaps } = textOf('f', HALF);
+      expect(text).toMatchObject({ lines: ['+ Add text'], left: 169, top: 294, width: 72 });
+      expect(text?.placeholder).toBe(true);
+      expect(gaps).toEqual([{ left: 165, top: 290, right: 245, bottom: 310 }]);
+      expect(textOf('f', indexOf(0))).toMatchObject({ text: null, gaps: [] });
+      // On its words, an I-beam; on another level, its own; off them all, none.
+      engine.pointerMove(input(205, 298), false);
+      expect(host.cursor).toBe('text');
+      engine.pointerMove(input(150, 402), false);
+      expect([engine.hoveredLevel('f'), host.cursor]).toEqual([indexOf(1), 'pointer']);
+      engine.pointerMove(input(600, 50), false);
+      expect(engine.hoveredLevel('f')).toBeNull();
+      expect(textOf('f', indexOf(1)).text).toBeNull();
+    });
+
+    it('types in the level clicked: "Add text" while it’s empty, then its text, centred', () => {
+      engine.setDrawings([fib()]);
+      engine.select(['f']);
+      click(205, 300);
+      expect(typed).toEqual([['f', null]]);
+      expect([engine.typingId(), engine.typingLevel('f')]).toEqual(['f', HALF]);
+      // No "+", its line left out round it (TradingView's GIF of typing on an extension).
+      expect(engine.textField('f')).toMatchObject({
+        pane: 0,
+        field: { lines: ['Add text'], placeholder: true, color: '#4CAF50' },
+      });
+      expect(engine.textField('f')?.field.width).toBeCloseTo(8 * 7.2, 9);
+      expect(textOf('f', HALF).gaps).toHaveLength(1);
+      const typedIn = (value: string) =>
+        engine.setDrawings([
+          fib((style) => {
+            for (const level of style.levels) if (level.coeff === 0.5) level.text = value;
+          }),
+        ]);
+      typedIn('Hi');
+      const field = engine.textField('f')?.field;
+      expect(field).toMatchObject({ lines: ['Hi'], placeholder: false });
+      expect(field?.left).toBeCloseTo(205 - 7.2, 9);
+      // Only spaces keep their width while it's typed in, and show nothing after.
+      typedIn('  ');
+      expect(engine.textField('f')?.field.width).toBeCloseTo(14.4, 9);
+      engine.stopTyping();
+      expect([engine.typingId(), engine.typingLevel('f')]).toEqual([null, null]);
+      engine.pointerMove(input(600, 50), false);
+      expect(textOf('f', HALF)).toMatchObject({ text: null, gaps: [] });
+    });
+
+    it('takes a press on a level’s text to type in it again, and a drag there moves the tool', () => {
+      const drawing = fib((style) => {
+        for (const level of style.levels) if (level.coeff === 0.5) level.text = 'Support';
+      });
+      engine.setDrawings([drawing]);
+      click(205, 295);
+      expect([engine.selection(), typed]).toEqual([['f'], []]);
+      // Under the pointer it keeps its text: "+ Add text" is for a level with none.
+      engine.pointerMove(input(205, 295), false);
+      expect(engine.hoveredLevel('f')).toBe(HALF);
+      expect(textOf('f', HALF).text).toMatchObject({ lines: ['Support'], placeholder: false });
+      drag([205, 295], [225, 285]);
+      expect(typed).toEqual([]);
+      expect(lastEdit()[0]?.points[0]).toEqual({ time: at(12), price: 110 });
+      engine.setDrawings([drawing]);
+      click(205, 295);
+      expect(typed).toEqual([['f', null]]);
+      expect(engine.textField('f')?.field.lines).toEqual(['Support']);
+    });
+
+    it('takes the level whose line or text is nearest where levels crowd each other', () => {
+      // 0.5 and 0.618 of a retracement 40 px tall are 4.7 px apart: their texts overlap.
+      const drawing = styled(
+        given('f', 'fib-retracement', [
+          [10, 200],
+          [30, 240],
+        ]),
+        only(0.5, 0.618),
+      );
+      engine.setDrawings([drawing]);
+      engine.select(['f']);
+      const [half, golden] = shapeOn('f').levels?.map((level) => level.ends[0].y) ?? [];
+      expect((golden as number) - (half as number)).toBeCloseTo(4.72, 9);
+      for (const [y, level] of [
+        [half, HALF],
+        [golden, indexOf(0.618)],
+        [(golden as number) + 3, indexOf(0.618)],
+      ] as const) {
+        engine.pointerMove(input(205, y as number), false);
+        expect(engine.hoveredLevel('f')).toBe(level);
+      }
+    });
+
+    it('writes a label and a text in one place as one, and types after the label', () => {
+      const together = (value: string) =>
+        fib((style) => {
+          style.fib.textH = 'left';
+          for (const level of style.levels) if (level.coeff === 0.5) level.text = value;
+        });
+      engine.setDrawings([together('Hold')]);
+      const { label, text } = textOf('f', HALF);
+      expect([label?.lines, text?.lines]).toEqual([['0.5 (200) · '], ['Hold']]);
+      expect(text?.left).toBeCloseTo((label?.left ?? 0) + 12 * 7.2, 9);
+      expect((text?.left ?? 0) + (text?.width ?? 0)).toBeCloseTo(105 - 8, 9);
+      engine.select(['f']);
+      click(80, 300);
+      expect(engine.typingLevel('f')).toBe(HALF);
+      expect(engine.textField('f')?.field.lines).toEqual(['Hold']);
+    });
+
+    it('doesn’t type on a channel’s levels, a locked tool’s, or with its Text off', () => {
+      const cannot = (drawing: Drawing, x: number, y: number) => {
+        engine.setDrawings([drawing]);
+        engine.select([drawing.id]);
+        engine.pointerMove(input(x, y), false);
+        expect(engine.debug().hover).toBe(drawing.id);
+        expect(engine.hoveredLevel(drawing.id)).toBeNull();
+        expect(host.cursor).toBe('pointer');
+        click(x, y);
+        expect(engine.typingId()).toBeNull();
+      };
+      cannot({ ...fib(), locked: true }, 205, 300);
+      cannot(
+        fib((style) => {
+          style.fib.showText = false;
+        }),
+        205,
+        300,
+      );
+      const channel = given('c', 'fib-channel', [
+        [10, 200],
+        [30, 200],
+        [10, 100],
+      ]);
+      cannot(channel, 205, 300);
+      expect(typed).toEqual([]);
+    });
+
+    it('hides its texts with Text off, keeping them', () => {
+      engine.setDrawings([
+        fib((style) => {
+          for (const level of style.levels) level.text = 'Kept';
+          style.fib.showText = false;
+        }),
+      ]);
+      expect(textOf('f', HALF)).toMatchObject({ text: null, gaps: [] });
+      expect(textOf('f', HALF).label?.lines).toEqual(['0.5 (200)']);
+    });
+
+    it('stops with its selection, its drawing or another level', () => {
+      engine.setDrawings([fib()]);
+      engine.select(['f']);
+      click(205, 300);
+      engine.setDrawings([]);
+      expect([engine.typingId(), engine.debug().typingLevel]).toEqual([null, null]);
+      engine.setDrawings([fib()]);
+      engine.select(['f']);
+      click(205, 300);
+      engine.stopTyping();
+      click(205, 400);
+      expect(engine.typingLevel('f')).toBe(indexOf(1));
+      expect(engine.textField('f')?.field.top).toBe(394);
+    });
   });
 });

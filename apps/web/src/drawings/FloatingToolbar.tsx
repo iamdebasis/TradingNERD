@@ -33,8 +33,8 @@ import {
 } from './icons';
 import {
   anchoredAs,
-  hasLineStyle,
-  hasWidth,
+  type LineChange,
+  lined,
   sizedText,
   withFill,
   withTextColor,
@@ -193,12 +193,8 @@ export function FloatingToolbar({
   };
 
   // The thickness on each whose line has one; the style on each whose line has a style.
-  const change = (next: { width: number } | { lineStyle: DrawingLineStyle }) =>
-    drawingStore.updateMany(ids, (current) =>
-      ('width' in next ? hasWidth(current.tool) : hasLineStyle(current.tool))
-        ? { ...current, style: { ...current.style, ...next } }
-        : current,
-    );
+  const change = (next: LineChange) =>
+    drawingStore.updateMany(ids, (current) => lined(current, next));
 
   const openColor = (which: 'color' | 'fill' | 'text' = 'color') => {
     if (popup === which) {

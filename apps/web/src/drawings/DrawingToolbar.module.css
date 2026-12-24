@@ -123,15 +123,17 @@
 
 /*
  * The menus: beside the column, their top 8 px above their button's; 283 wide, #131313 with a
- * 1 px #1F1F1F border; a 6 px pad, 24 px section titles in 11 px uppercase #8C8C8C, 40 px rows
- * with the icon centred 24 px in, the name at 42 px in 14 px #B8B8B8, and the shortcut ending
- * 216 px in, in 12 px #8C8C8C (room for TradingView's favorite star, D3).
+ * 1 px #1F1F1F border; a 5 px pad (both the user's screenshots of TradingView's menus: 790 px
+ * for the trend line tools' three sections, 673 for the Fib and Gann tools'), 24 px section
+ * titles in 11 px uppercase #8C8C8C, 40 px rows with the icon centred 24 px in, the name at 42 px
+ * in 14 px #B8B8B8, and the shortcut ending 216 px in, in 12 px #8C8C8C, with the favorite star
+ * after it.
  */
 .menu {
   position: fixed;
   z-index: 100;
   width: 283px;
-  padding: 6px 0;
+  padding: 5px 0;
   border: 1px solid #1f1f1f;
   border-radius: 6px;
   background: #131313;
@@ -216,9 +218,9 @@
 
 /*
  * A drawing tool's favorite star (D3b), at its row's right: shown on hover, gray, lighter under
- * the mouse; a favorite's always shown, in TradingView's orange (its staff Masterclass: "the gray
- * star ... turns orange"). Its size and place are the interval menu's measured star's, a 16.5 px
- * box with its right edge 16 px in (provisional here, docs/SPEC.md §11).
+ * the mouse; a favorite's always shown, in #F2F2F2, its center 24 px from the menu's edge, as the
+ * user's screenshot of TradingView's Fib and Gann menu shows the Fib retracement's (24 December
+ * 2026; its Masterclass of 2023 had it orange). Its size is the interval menu's measured star's.
  */
 .row {
   position: relative;
@@ -227,7 +229,7 @@
 .star {
   position: absolute;
   top: 0;
-  right: 16px;
+  right: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -251,7 +253,7 @@
 }
 
 .row[data-favorite="true"] .star {
-  color: #ff9800;
+  color: var(--color-bright);
   visibility: visible;
 }
 
@@ -330,6 +332,14 @@
  */
 .menu[data-width="narrow"] {
   width: 172px;
+}
+
+/*
+ * The Gann and Fibonacci tools' menu (D7a), measured from the user's screenshot of TradingView's
+ * (24 December 2026, at 2×): 293 px wide, the rest as the trend line tools'.
+ */
+.menu[data-width="fibs"] {
+  width: 293px;
 }
 
 /*

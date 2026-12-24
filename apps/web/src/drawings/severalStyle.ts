@@ -7,10 +7,12 @@ import {
   type DrawingLineStyle,
   type DrawingTool,
   displace,
+  isFibTool,
   isGeometricTool,
   isNoteTool,
   recolorDrawing,
   TOOL_OPTIONS,
+  withLineWidth,
 } from '@tradingnerd/core';
 
 /**
@@ -60,17 +62,33 @@ export function hasLine(tool: DrawingTool): boolean {
  * Its line has a thickness and a style to choose: every line's but the Highlighter's, the Arrow
  * marker's and the Arrow marks', a color alone (D4b, D4c), and the notes': a Callout's border has
  * a thickness only in its settings, no toolbar of TradingView's showing one (its GIF of November
- * 2024; D5b, provisional §11).
+ * 2024; D5b, provisional §11), and a Fib channel's levels: TradingView's toolbar on one has the
+ * pencil alone (its Help Center's image; D7a).
  */
 export const hasWidth = (tool: DrawingTool) =>
-  hasLine(tool) && !TOOL_OPTIONS[tool].colorOnly && !isNoteTool(tool);
+  hasLine(tool) &&
+  !TOOL_OPTIONS[tool].colorOnly &&
+  !isNoteTool(tool) &&
+  TOOL_OPTIONS[tool].toolbarWidth;
 
 /**
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
- * item 292).
+ * item 292), and a Fib tool's, whose toolbar has the thickness without the style (D7a).
  */
-export const hasLineStyle = (tool: DrawingTool) => hasWidth(tool) && TOOL_OPTIONS[tool].styledLine;
+export const hasLineStyle = (tool: DrawingTool) =>
+  hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;
+
+/**
+ * The colors a drawing's lines are in: a Fib tool's trend line, where it has one, and its levels,
+ * which TradingView's toolbar shows as a rainbow under the pencil while they differ (its Help
+ * Center's images; D7a); any other's main line alone.
+ */
+export function lineColors({ tool, style }: Drawing): string[] {
+  if (!isFibTool(tool)) return [style.color];
+  const levels = style.levels.map((level) => level.color);
+  return TOOL_OPTIONS[tool].hideLine ? [style.color, ...levels] : levels;
+}
 
 /**
  * Its background is its text box's (`style.text.background`): a note's whose toolbar has
@@ -121,7 +139,7 @@ export function severalStyle(drawings: readonly Drawing[]): SeveralStyle {
   const sized = lined.filter((drawing) => hasWidth(drawing.tool));
   const filled = drawings.filter((drawing) => hasFill(drawing.tool));
   const texted = drawings.filter((drawing) => hasTextColor(drawing.tool));
-  const color = shared(lined.map((drawing) => drawing.style.color));
+  const color = shared(lined.flatMap(lineColors));
   const width = shared(sized.map((drawing) => drawing.style.width));
   const lineStyle = shared(
     sized.filter((drawing) => hasLineStyle(drawing.tool)).map((drawing) => drawing.style.lineStyle),
@@ -145,21 +163,31 @@ export function withLineColor(drawings: readonly Drawing[], color: string): Draw
   );
 }
 
+/** What the Line buttons change: a thickness or a style. */
+export interface LineChange {
+  width?: number;
+  lineStyle?: DrawingLineStyle;
+}
+
 /**
- * The line's thickness on each drawing whose line has one (not a highlighter's), its style on
- * each whose line has a style (not a circle's, for one).
+ * The line's thickness on a drawing whose line has one (not a highlighter's; a Fib tool's trend
+ * line and levels together: core's withLineWidth), its style on one whose line has a style (not a
+ * circle's, for one).
  */
-export function withLine(
-  drawings: readonly Drawing[],
-  { width, lineStyle }: { width?: number; lineStyle?: DrawingLineStyle },
-): Drawing[] {
-  return drawings.map((drawing) => {
-    if (!hasWidth(drawing.tool)) return drawing;
-    const style = { ...drawing.style };
-    if (width !== undefined) style.width = width;
-    if (lineStyle !== undefined && hasLineStyle(drawing.tool)) style.lineStyle = lineStyle;
-    return { ...drawing, style };
-  });
+export function lined(drawing: Drawing, { width, lineStyle }: LineChange): Drawing {
+  let next = drawing;
+  if (width !== undefined && hasWidth(drawing.tool)) {
+    next = { ...next, style: withLineWidth(next.style, drawing.tool, width) };
+  }
+  if (lineStyle !== undefined && hasLineStyle(drawing.tool)) {
+    next = { ...next, style: { ...next.style, lineStyle } };
+  }
+  return next;
+}
+
+/** The line's thickness or style on each drawing whose line has it. */
+export function withLine(drawings: readonly Drawing[], change: LineChange): Drawing[] {
+  return drawings.map((drawing) => lined(drawing, change));
 }
 
 /**

@@ -8,10 +8,12 @@ import {
   type DrawingStyle,
   type DrawingTool,
   defaultDrawingStyle,
+  type FibTool,
   hasAnyPoints,
   isBrushTool,
   isClickTool,
   isEmoji,
+  isFibTool,
   isGeometricTool,
   isIcon,
   isIconTool,
@@ -46,6 +48,15 @@ import {
   parallelChannel,
   placedPoints,
 } from './channels';
+import {
+  type FibLevel,
+  fibParts,
+  type LevelText,
+  type LevelTexts,
+  levelLabel,
+  levelTexts,
+  type PriceScale,
+} from './fibs';
 import {
   distanceToSegment,
   HANDLE_HIT,
@@ -126,7 +137,7 @@ import {
 import { TimeMap } from './timeMap';
 
 /**
- * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D6a): which are drawn on
+ * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D7a): which are drawn on
  * each pane and where, the pointer's work on them (placing a tool's points, a Path's and a
  * Polyline's click by click, a Brush's and a Highlighter's stroke as the pointer goes, selecting
  * one or several, dragging a point or every drawing selected, Shift's 45° and its straight moves,
@@ -337,6 +348,13 @@ export interface AxisPoint {
   time: number;
 }
 
+/** A shown level of a Fib tool, with its label as written and what it writes laid out (D7a). */
+export interface PlacedLevel extends FibLevel {
+  label: string;
+  /** Its text as it stands: the level typed in keeps its place, its text the app's to show. */
+  texts: LevelTexts;
+}
+
 /** A drawing as shown on one pane. */
 export interface PlacedShape {
   drawing: Drawing;
@@ -394,6 +412,8 @@ export interface PlacedShape {
    * off (a box carried to the pane's edges by its Extend aside); null for any other drawing.
    */
   range: { measures: Measures; box: Rect } | null;
+  /** A Fib tool's shown levels, in the dialog's order (D7a); null for any other drawing. */
+  levels: PlacedLevel[] | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -487,6 +507,8 @@ interface Drag {
   type: boolean;
   /** The Table's cell it was pressed on, which that typing picks (D5c); null for the rest. */
   cell: TableCell | null;
+  /** The Fib level whose text it was pressed on, which that typing types (D7a). */
+  level: number | null;
   /**
    * A Callout pressed on its body, alone: its box moves, its pointer staying on its first point
    * (TradingView's GIF of placing one, November 2024; D5b).
@@ -581,6 +603,13 @@ export class DrawingEngine {
   private fitsOn: { bars: readonly Bar[]; length: number; last: Bar | undefined } | null = null;
   /** The drawing whose text is typed on the chart now (D5a): the app's field shows it, not the canvas. */
   private typing: string | null = null;
+  /** Which of its levels, typing in a Fib tool (D7a): one of its style's levels; null otherwise. */
+  private typedLevel: number | null = null;
+  /**
+   * The level under the pointer of the Fib tool selected alone, which shows "+ Add text" while it
+   * has none (D7a): one of its style's levels.
+   */
+  private hoverLevel: number | null = null;
   /**
    * The Table selected alone and its cell picked, which its typing goes to and its new rows and
    * columns go after ("Text is added to a cell like in most text tools: select a table, click on
@@ -943,6 +972,11 @@ export class DrawingEngine {
     return this.typing;
   }
 
+  /** The level of a Fib tool typed in now, one of its style's levels, or null (D7a). */
+  typingLevel(id: string): number | null {
+    return this.typing === id ? this.typedLevel : null;
+  }
+
   /** The app's field closed: the drawing's text is painted again. */
   stopTyping(): void {
     if (this.typing === null) return;
@@ -967,6 +1001,11 @@ export class DrawingEngine {
       const cell = this.pickedCell(id);
       const field = cell ? shape.table.fields[cell.row]?.[cell.column] : undefined;
       return field ? { pane, field } : null;
+    }
+    // A Fib tool's is its level typed in, "Add text" while it's empty (D7a).
+    if (shape.levels) {
+      const level = shape.levels.find((item) => item.index === this.typingLevel(id));
+      return level?.texts.text ? { pane, field: level.texts.text } : null;
     }
     const field = shape.field ?? this.shapeField(shape, ADD_TEXT, true);
     return field ? { pane, field } : null;
@@ -1027,6 +1066,23 @@ export class DrawingEngine {
    */
   addTextShown(shape: PlacedShape): TextField | null {
     return this.hover === shape.drawing.id ? this.addTextField(shape) : null;
+  }
+
+  /**
+   * What a Fib tool's level writes as it shows now (D7a): with "+ Add text", in the level's full
+   * color, while the pointer is on a level with none and the tool is selected alone ("Hover over
+   * the level", "Click on the "+Add text" label": TradingView's blog, Introducing text for
+   * Fibonacci tools, 23 May 2024; its Help Center's GIF of typing on an extension's levels).
+   */
+  levelTexts(shape: PlacedShape, level: PlacedLevel): LevelTexts {
+    const { id } = shape.drawing;
+    if (this.hoverLevel !== level.index || this.hover !== id) return level.texts;
+    return this.addLevelText(shape, level) ?? level.texts;
+  }
+
+  /** The level of a Fib tool under the pointer, whose "+ Add text" shows, or null (D7a). */
+  hoveredLevel(id: string): number | null {
+    return this.hover === id ? this.hoverLevel : null;
   }
 
   /**
@@ -1171,6 +1227,7 @@ export class DrawingEngine {
     const type = body && !input.mod && this.onTypingField(drawing.id, input);
     const table = type ? this.shapeOn(input.pane, drawing.id)?.table : null;
     const cell = table ? cellAt(table, { x: input.x, y: input.y }) : null;
+    const level = type ? this.levelUnder(drawing.id, input) : null;
     // Ctrl/⌘ on a drawing's body: a click adds it to the selection or takes it out, a drag clones
     // it, or every drawing selected with it (Help Center, How to clone drawings: "Multiselected
     // drawings can be copied as well").
@@ -1201,6 +1258,7 @@ export class DrawingEngine {
       moved: false,
       type,
       cell,
+      level: level?.text ? level.index : null,
       boxOnly,
     };
     this.update();
@@ -1252,7 +1310,14 @@ export class DrawingEngine {
     const hit =
       input && !this.settings.tool && !mark ? this.hitTest(input.pane, input.x, input.y) : null;
     const handle = hit && hit.handle !== null ? { id: hit.id, point: hit.handle } : null;
-    const changed = this.setHover(hit?.id ?? null, handle) || markChanged;
+    let changed = this.setHover(hit?.id ?? null, handle) || markChanged;
+    // On a Fib tool's level, its "+ Add text" shows (D7a).
+    const level =
+      input && hit && hit.handle === null ? (this.levelUnder(hit.id, input)?.index ?? null) : null;
+    if (level !== this.hoverLevel) {
+      this.hoverLevel = level;
+      changed = true;
+    }
     // Over the text a click types in, an I-beam (TradingView's GIFs of November 2024; D5a).
     this.hoverText =
       input !== null && hit !== null && hit.handle === null && this.onTypingField(hit.id, input);
@@ -1356,12 +1421,16 @@ export class DrawingEngine {
         this.setSelection([drag.id]);
       } else if (!drag.moved && drag.type) {
         // A click on the text of the drawing selected alone: typing in it starts (D5a); a click
-        // on a Table's cell picks it and types in it (D5c).
+        // on a Table's cell picks it and types in it (D5c), one on a Fib level's text types in
+        // that level (D7a).
         if (drag.cell) this.setPicked(drag.id, drag.cell);
-        this.setTyping(drag.id);
+        this.setTyping(drag.id, drag.level);
         this.hoverText = false;
         this.events.onType?.(drag.id, null);
       }
+      // A click that selects a Fib tool on one of its levels shows that level's "+ Add text" at
+      // once (TradingView's GIF, D7a).
+      if (!drag.moved && input) this.hoverLevel = this.levelUnder(drag.id, input)?.index ?? null;
     }
     this.resume();
     this.update();
@@ -1579,7 +1648,9 @@ export class DrawingEngine {
     // Text's box is its body, a shape's text (or its "+ Add text") is clicked to type (D5a). A
     // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b),
     // a Table's grid, its background shown or not, and a Signpost's pole and label (D5c), and
-    // its Emoji pin; an emoji's or an icon's box, the whole of it (D5d1).
+    // its Emoji pin; an emoji's or an icon's box, the whole of it (D5d1); a Fib tool's levels'
+    // labels and texts (D7a; ours, provisional §11), its bands never (TradingView's GIF: a click
+    // on one goes through to the chart).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1588,7 +1659,9 @@ export class DrawingEngine {
         this.onNoteOf(shape, at) ||
         (shape.table !== null && onTable(shape.table, at)) ||
         (shape.signpost !== null && onSignpost(shape.signpost, at)) ||
-        (shape.glyph !== null && onGlyph(shape.glyph, at))
+        (shape.glyph !== null && onGlyph(shape.glyph, at)) ||
+        (shape.levels?.some(({ texts }) => texts.label !== null && onField(texts.label, at)) ??
+          false)
       ) {
         return { id: shape.drawing.id, handle: null };
       }
@@ -1617,6 +1690,9 @@ export class DrawingEngine {
     cursor: string | null;
     settings: DrawingSettings;
     typing: string | null;
+    /** The Fib level typed in, and the one under the pointer (D7a). */
+    typingLevel: number | null;
+    hoverLevel: number | null;
     picked: { id: string; cell: TableCell } | null;
     /** Measure's span or Zoom In's area being chosen, on its pane (D6a). */
     span: {
@@ -1642,6 +1718,8 @@ export class DrawingEngine {
           }
         : null,
       typing: this.typing,
+      typingLevel: this.typedLevel,
+      hoverLevel: this.hoverLevel,
       picked: this.picked ? { id: this.picked.id, cell: { ...this.picked.cell } } : null,
       drawings: this.drawings.slice(),
       selection: this.selected.slice(),
@@ -1765,11 +1843,12 @@ export class DrawingEngine {
 
   /**
    * Typing starts or stops in a drawing (D5a): its field is laid out again, a blank line kept as
-   * typed while it's typed in.
+   * typed while it's typed in. A Fib tool's level typed in is one of its style's (D7a).
    */
-  private setTyping(id: string | null): void {
-    if (id === this.typing) return;
+  private setTyping(id: string | null, level: number | null = null): void {
+    if (id === this.typing && level === this.typedLevel) return;
     this.typing = id;
+    this.typedLevel = level;
     this.drawnCache.clear();
     this.shapeCache.clear();
   }
@@ -1806,12 +1885,15 @@ export class DrawingEngine {
 
   /**
    * Its text can be typed on the chart now (D5a): a tool that types, selected alone, free to
-   * change (not locked, nor every drawing), with no tool chosen and not the eraser.
+   * change (not locked, nor every drawing), with no tool chosen and not the eraser. A Fib tool's
+   * levels only while its Text shows (ours, provisional §11; D7a).
    */
   private typeable(drawing: Drawing): boolean {
     const { settings } = this;
+    const options = TOOL_OPTIONS[drawing.tool];
     return (
-      TOOL_OPTIONS[drawing.tool].typing &&
+      options.typing &&
+      (!options.levelText || drawing.style.fib.showText) &&
       this.selected.length === 1 &&
       this.selected[0] === drawing.id &&
       !drawing.locked &&
@@ -1826,7 +1908,61 @@ export class DrawingEngine {
   private onTypingField(id: string, input: PointerInput): boolean {
     const shape = this.shapeOn(input.pane, id);
     if (!shape || !this.typeable(shape.drawing)) return false;
-    return this.onTextOf(shape, { x: input.x, y: input.y });
+    const at = { x: input.x, y: input.y };
+    return shape.levels ? this.levelAt(shape, at)?.text === true : this.onTextOf(shape, at);
+  }
+
+  /** The level under the pointer of a Fib tool that can be typed on now, or null (D7a). */
+  private levelUnder(id: string, input: PointerInput): { index: number; text: boolean } | null {
+    const shape = this.shapeOn(input.pane, id);
+    if (!shape?.levels || !this.typeable(shape.drawing)) return null;
+    return this.levelAt(shape, { x: input.x, y: input.y });
+  }
+
+  /**
+   * The level of a Fib tool nearest a point within reach of its line, or in the box of its text or
+   * its "+ Add text" (`text`, where a click types): levels a few pixels apart overlap each other's
+   * texts, so each is as far as its line or its text's middle is (ours, provisional §11; D7a).
+   */
+  private levelAt(shape: PlacedShape, at: Pt): { index: number; text: boolean } | null {
+    let best: { index: number; text: boolean; distance: number } | null = null;
+    const take = (index: number, text: boolean, distance: number) => {
+      if (!best || distance < best.distance) best = { index, text, distance };
+    };
+    for (const level of shape.levels ?? []) {
+      const field = (this.addLevelText(shape, level) ?? level.texts).text;
+      if (field && onField(field, at)) {
+        take(level.index, true, Math.abs(field.top + field.height / 2 - at.y));
+      }
+      const line = shape.looks.find((look) => look.level === level.index);
+      if (!line) continue;
+      const distance = distanceToSegment(at, line.a, line.b);
+      if (distance <= LINE_HIT + line.width / 2) take(level.index, false, distance);
+    }
+    return best;
+  }
+
+  /**
+   * What a level with no text writes with "+ Add text" where its text would be (D7a): null for
+   * one with a text, or typed in, or while the tool can't be typed on.
+   */
+  private addLevelText(shape: PlacedShape, level: PlacedLevel): LevelTexts | null {
+    const { drawing } = shape;
+    if (!this.typeable(drawing) || this.typingLevel(drawing.id) === level.index) return null;
+    if (!isBlank(drawing.style.levels[level.index]?.text ?? '')) return null;
+    const text = { value: PLUS_ADD_TEXT, placeholder: true, exact: false };
+    return this.layLevel(shape, level, level.label, text);
+  }
+
+  /** A level's label and a text laid out on its pane (D7a, fibs.ts). */
+  private layLevel(
+    shape: PlacedShape,
+    level: FibLevel,
+    label: string,
+    text: LevelText | null,
+  ): LevelTexts {
+    const { fib } = shape.drawing.style;
+    return levelTexts(level, label, text, fib, shape.size.width, this.family(), this.measure);
   }
 
   /**
@@ -1837,6 +1973,12 @@ export class DrawingEngine {
   private onTextOf(shape: PlacedShape, at: Pt): boolean {
     if (shape.table) return cellAt(shape.table, at) !== null;
     if (shape.signpost) return onBody(shape.signpost.label, at);
+    // A Fib tool's levels' texts, and the "+ Add text" of one that can be typed on (D7a).
+    if (shape.levels) {
+      return this.typeable(shape.drawing)
+        ? this.levelAt(shape, at)?.text === true
+        : shape.levels.some(({ texts }) => texts.text !== null && onField(texts.text, at));
+    }
     const field = shape.field ?? this.addTextField(shape);
     return field !== null && onField(field, at);
   }
@@ -2007,6 +2149,8 @@ export class DrawingEngine {
       );
     }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
+    // A Fib tool's first line in its own look (D7a, fibs.ts).
+    if (isFibTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, 2), key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
     first.style.color = look.color;
@@ -2043,6 +2187,7 @@ export class DrawingEngine {
       glyph: null,
       image: null,
       range: null,
+      levels: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2063,6 +2208,7 @@ export class DrawingEngine {
     if (tool === 'image') return own ? this.imageShape(shape) : null;
     if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
     if (isMeasurerTool(tool)) return own ? this.rangeShape(shape) : null;
+    if (isFibTool(tool)) return own ? this.fibShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -2204,6 +2350,49 @@ export class DrawingEngine {
       shape.lines.push(...(around ? cutAround(middle, around) : [middle]));
     }
     shape.range = { measures, box: rectOf(a, b) };
+    return shape;
+  }
+
+  /**
+   * A Fib tool on its own pane (D7a, fibs.ts): its levels, their bands and the trend line, each
+   * level's label with its price as the pane's scale writes it, and its text ("Add text" while an
+   * empty one is typed in, TradingView's GIF). It marks its points on the axes while selected.
+   * With its points still in one place as it's placed, only its handles.
+   */
+  private fibShape(shape: PlacedShape, tool: FibTool): PlacedShape | null {
+    const { drawing, pane, size } = shape;
+    if (shape.points.some((point) => point === null)) return null;
+    const scale: PriceScale = {
+      y: (price) => this.host.priceToY(pane, price),
+      price: (y) => this.host.yToPrice(pane, y),
+    };
+    const { style, points } = drawing;
+    const { fib } = style;
+    const prices = points.map((point) => point.price);
+    const parts = fibParts(tool, shape.points as Pt[], prices, style, size, scale);
+    if (!parts) return null;
+    if (drawing.id === PREVIEW_ID && degenerate(tool, points)) {
+      shape.handles = parts.handles;
+      return shape;
+    }
+    this.takeParts(shape, parts);
+    // A channel's coefficients have 3 decimals (the third-party capture's, provisional §11).
+    const decimals = tool === 'fib-channel' ? 3 : 4;
+    const written = TOOL_OPTIONS[tool].levelText && fib.showText;
+    const typed = this.typingLevel(drawing.id);
+    shape.levels = parts.levels.map((level) => {
+      const price =
+        fib.showPrices && level.price !== null ? this.priceText(pane, level.price) : null;
+      const label = levelLabel(level, price, fib, decimals);
+      const value = style.levels[level.index]?.text ?? '';
+      const exact = typed === level.index;
+      const text: LevelText | null = !written
+        ? null
+        : exact && value === ''
+          ? { value: ADD_TEXT, placeholder: true, exact }
+          : { value, placeholder: false, exact };
+      return { ...level, label, texts: this.layLevel(shape, level, label, text) };
+    });
     return shape;
   }
 
@@ -3580,8 +3769,16 @@ function typedAtOnce(tool: DrawingTool): boolean {
  */
 function shift45(tool: DrawingTool): boolean {
   // Nor the measurers, whose box takes each point's price and time as they are (D6a; ours,
-  // provisional §11: TradingView's sources give them no Shift rule).
-  if (isNoteTool(tool) || isMeasurerTool(tool) || tool === 'table' || tool === 'signpost') {
+  // provisional §11: TradingView's sources give them no Shift rule), nor the Fib retracement,
+  // extension and channel (D7a: its shortcuts page has "Trendline or Channel + Shift", its Help
+  // Center the Fib circles; provisional §11).
+  if (
+    isNoteTool(tool) ||
+    isMeasurerTool(tool) ||
+    isFibTool(tool) ||
+    tool === 'table' ||
+    tool === 'signpost'
+  ) {
     return false;
   }
   if (!isGeometricTool(tool) || isLineTool(tool)) return true;

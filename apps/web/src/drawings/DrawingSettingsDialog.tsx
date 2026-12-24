@@ -13,9 +13,11 @@ import {
   defaultDrawingStyle,
   displayName,
   drawingName,
+  type FibSettings,
   groupPath,
   H_ALIGNS,
   type HAlign,
+  isFibTool,
   isGeometricTool,
   isLineTool,
   isMeasurerTool,
@@ -32,6 +34,7 @@ import {
   type PriceSource,
   parseDisplacement,
   type RegressionSettings,
+  recolorDrawing,
   renameGroup,
   SIGNPOST_POSITION,
   TEXT_ORIENTATIONS,
@@ -57,10 +60,11 @@ import { drawingStore, useDrawings } from './drawingStore';
 import { EmojiField } from './IconsPanel';
 import { ImageStyle } from './ImageDialog';
 import { RenameIcon } from './icons';
-import { LineEndField, MEASURER_STATS, StatsField } from './LineFields';
+import { LevelsLineField, LineEndField, MEASURER_STATS, StatsField } from './LineFields';
 import { groupLabel } from './objectTreeModel';
 import {
   displaceDrawings,
+  lineColors,
   severalStyle,
   withFill,
   withLine,
@@ -69,7 +73,7 @@ import {
 } from './severalStyle';
 import { APPLY_DEFAULTS, templateDialogs, templateEntries } from './TemplateMenu';
 import { useTemplates } from './templateStore';
-import { textSizeChoices } from './textSizes';
+import { FIB_SIZES, textSizeChoices } from './textSizes';
 
 type Tab = 'inputs' | 'style' | 'text' | 'coordinates' | 'visibility';
 
@@ -824,6 +828,9 @@ function StyleTab({
       </div>
     );
   }
+  if (isFibTool(drawing.tool)) {
+    return <FibStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
+  }
   // The Arrow's Style is the trend line's, below (D4c).
   if (isGeometricTool(drawing.tool) && !isLineTool(drawing.tool)) {
     return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
@@ -1441,6 +1448,208 @@ function PitchforkStyle({
       </div>
       <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
     </>
+  );
+}
+
+/** What a Fib tool's labels write for its levels (its Help Center: "absolute or percent value"). */
+const LEVEL_NAMES = { values: 'Values', percents: 'Percents' } as const;
+
+/**
+ * A Fib retracement's, extension's and channel's Style (D7a), as TradingView's Help Center has
+ * them (each tool's page: its text, and its images of 2024 to 2026): the Trend line; the Levels
+ * line, one thickness and style for every level; Extend; the levels, 24 in two columns; Use one
+ * color; Background, its opacity; Reverse; Prices; Levels, as values or percents; Labels and
+ * Text, where they're written; Font size, the labels' and the text's; "Fib levels based on log
+ * scale", greyed while the price scale isn't logarithmic, as every one here is (docs/SPEC.md §8,
+ * D7f). A channel's has no Trend line, Reverse, Text or log scale.
+ */
+function FibStyle({
+  drawing,
+  onStyle,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const { style } = drawing;
+  const { fib, levels } = style;
+  const options = TOOL_OPTIONS[drawing.tool];
+  const setFib = (change: Partial<FibSettings>) => onStyle({ fib: { ...fib, ...change } });
+  const setLevel = (index: number, change: Partial<DrawingLevel>) =>
+    onStyle({ levels: levels.map((level, i) => (i === index ? { ...level, ...change } : level)) });
+  const [first] = levels;
+  const colors = lineColors(drawing);
+  const [color = style.color] = colors;
+  return (
+    <>
+      {options.hideLine && (
+        <CheckRow
+          label="Trend line"
+          checked={style.lineVisible}
+          onChecked={(lineVisible) => onStyle({ lineVisible })}
+        >
+          <LineSwatch label="Trend line" look={style} onLook={onStyle} />
+        </CheckRow>
+      )}
+      {first && (
+        <div className={frame.row}>
+          <span className={frame.label}>Levels line</span>
+          <LevelsLineField
+            width={first.width}
+            lineStyle={first.lineStyle}
+            onChange={(change) =>
+              onStyle({ levels: levels.map((level) => ({ ...level, ...change })) })
+            }
+          />
+        </div>
+      )}
+      <ExtendRow style={style} onStyle={onStyle} />
+      <div className={styles.fibLevels}>
+        {levels
+          .map((level, index) => ({ level, index, name: `Level ${index + 1}` }))
+          .map(({ level, index, name }) => (
+            <div key={name} className={styles.fibLevel} data-off={level.visible ? undefined : ''}>
+              <input
+                type="checkbox"
+                className={frame.checkbox}
+                aria-label={name}
+                checked={level.visible}
+                onChange={(event) => setLevel(index, { visible: event.target.checked })}
+              />
+              <NumberField
+                label={`${name} coefficient`}
+                value={level.coeff}
+                min={-MAX_LEVEL_COEFF}
+                max={MAX_LEVEL_COEFF}
+                disabled={!level.visible}
+                onChange={(coeff) => setLevel(index, { coeff })}
+              />
+              <ColorField
+                label={`${name} color`}
+                color={level.color}
+                disabled={!level.visible}
+                editorAt={index % 2 === 0 ? 'left' : 'right'}
+                onChange={(color) => setLevel(index, { color })}
+              />
+            </div>
+          ))}
+      </div>
+      <div className={frame.row}>
+        <span className={frame.label}>Use one color</span>
+        <ColorField
+          label="Use one color"
+          color={color}
+          many={colors.some((other) => other !== color)}
+          onChange={(next) => onDrawing(recolorDrawing(drawing, next))}
+        />
+      </div>
+      <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
+      {options.reverse && (
+        <Check label="Reverse" checked={fib.reverse} onChange={(reverse) => setFib({ reverse })} />
+      )}
+      <Check
+        label="Prices"
+        checked={fib.showPrices}
+        onChange={(showPrices) => setFib({ showPrices })}
+      />
+      <CheckRow
+        label="Levels"
+        checked={fib.showLevels}
+        onChecked={(showLevels) => setFib({ showLevels })}
+      >
+        <div className={styles.fibPair}>
+          <Dropdown
+            label="Levels as"
+            value={fib.percents ? 'percents' : 'values'}
+            options={Object.entries(LEVEL_NAMES).map(([value, label]) => ({ value, label }))}
+            onChange={(value) => setFib({ percents: value === 'percents' })}
+          />
+          <span />
+        </div>
+      </CheckRow>
+      <div className={frame.row}>
+        <span className={frame.label}>Labels</span>
+        <FibPlace
+          name="Labels"
+          h={fib.labelH}
+          v={fib.labelV}
+          onChange={({ h: labelH = fib.labelH, v: labelV = fib.labelV }) =>
+            setFib({ labelH, labelV })
+          }
+        />
+      </div>
+      {options.levelText && (
+        <CheckRow
+          label="Text"
+          checked={fib.showText}
+          onChecked={(showText) => setFib({ showText })}
+        >
+          <FibPlace
+            name="Text"
+            h={fib.textH}
+            v={fib.textV}
+            onChange={({ h: textH = fib.textH, v: textV = fib.textV }) => setFib({ textH, textV })}
+          />
+        </CheckRow>
+      )}
+      <div className={frame.row}>
+        <span className={frame.label}>Font size</span>
+        <div className={styles.fibPair}>
+          <Dropdown
+            label="Font size"
+            value={String(fib.size)}
+            options={textSizeChoices(fib.size, FIB_SIZES).map((size) => ({
+              value: String(size),
+              label: String(size),
+            }))}
+            onChange={(value) => setFib({ size: Number(value) })}
+          />
+          <span />
+        </div>
+      </div>
+      {options.reverse && (
+        <div className={frame.row} data-disabled="">
+          <label className={frame.checkLabel}>
+            <input type="checkbox" className={frame.checkbox} checked={fib.logScale} disabled />
+            Fib levels based on log scale
+          </label>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Where a Fib tool's labels, or its text, are written on each level (D7a): left, center or right
+ * of it, then over it ("Top"), on it or under it, as a line's text is named (LINE_V_NAMES).
+ */
+function FibPlace({
+  name,
+  h,
+  v,
+  onChange,
+}: {
+  name: string;
+  h: HAlign;
+  v: VAlign;
+  onChange(change: { h?: HAlign; v?: VAlign }): void;
+}) {
+  return (
+    <div className={styles.fibPair}>
+      <Dropdown
+        label={`${name} horizontal`}
+        value={h}
+        options={H_ALIGNS.map((value) => ({ value, label: ALIGN_H_NAMES[value] }))}
+        onChange={(value) => onChange({ h: value as HAlign })}
+      />
+      <Dropdown
+        label={`${name} vertical`}
+        value={v}
+        options={LINE_V_ORDER.map((value) => ({ value, label: LINE_V_NAMES[value] }))}
+        onChange={(value) => onChange({ v: value as VAlign })}
+      />
+    </div>
   );
 }
 
@@ -2164,6 +2373,7 @@ function NumberField({
   step = 'any',
   min,
   max,
+  disabled = false,
   onChange,
 }: {
   label: string;
@@ -2171,6 +2381,7 @@ function NumberField({
   step?: number | 'any';
   min?: number;
   max?: number;
+  disabled?: boolean;
   onChange(value: number): void;
 }) {
   const [text, setText] = useState(String(value));
@@ -2189,6 +2400,7 @@ function NumberField({
       step={step}
       min={min}
       max={max}
+      disabled={disabled}
       onChange={(event) => {
         setText(event.target.value);
         const number = Number(event.target.value);
