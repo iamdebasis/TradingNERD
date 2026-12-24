@@ -268,8 +268,9 @@ const clipOf = (box: Box, pad: number) => ({
 
 /**
  * Which device px a drawing changes in a clip: the clip with the drawings and without, each
- * channel more than `threshold` apart (12: a dark box's #2E2E2E against the grid's #1C1C1C, not
- * its shadow's few levels).
+ * channel more than `threshold` apart (12: a dark box's #2E2E2E against the grid's lines, 28,
+ * not its shadow's few levels). Where two grid lines cross (40 or 41), a dark box isn't told
+ * from them: 2 device px, too few to change the sizes measured below.
  */
 async function footprint(page: Page, clip: ReturnType<typeof clipOf>, threshold = 12) {
   await page.mouse.move(1, 1);

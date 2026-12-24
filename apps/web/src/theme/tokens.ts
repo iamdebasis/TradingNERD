@@ -8,6 +8,7 @@ export interface Theme {
     bg: string;
     /** Gaps between panels and 1 px row separators. */
     gutter: string;
+    /** The chart's grid lines, see-through as TradingView's; also a hovered alert's row. */
     grid: string;
     /** Active interval, symbol pill, crosshair labels. */
     chip: string;
@@ -58,7 +59,11 @@ export const darkTheme: Theme = {
   color: {
     bg: '#0F0F0F',
     gutter: '#2E2E2E',
-    grid: '#1C1C1C',
+    /**
+     * `bright` at 6%, fitted to TradingView's grid (docs/SPEC.md §11, item 387): 28 on the
+     * chart's 15, and 41 where two lines cross and it's drawn twice (40 drawn in software).
+     */
+    grid: 'rgba(242, 242, 242, 0.06)',
     chip: '#3D3D3D',
     separator: '#4A4A4A',
     popup: '#1F1F1F',
