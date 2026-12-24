@@ -81,7 +81,9 @@ export default defineConfig({
     // The drawing speed tests (tagged @speed: a hundred drawings, one dragged or drawn, no task
     // over 100 ms) run after everything else too and one at a time: beside the others, three at
     // once, one saw a task of 113 ms that neither tree gives alone (docs/SPEC.md §11, item 243).
-    // They draw in software, as they were measured.
+    // They draw in software, as they were measured. They wait for the perf tests below, not only
+    // for the others: two projects that wait only for the same one run side by side, a speed test
+    // beside a perf test, as measured with Playwright 1.64.1 on 2026-12-24 (§11, item 431).
     ...(live
       ? []
       : [
@@ -90,12 +92,14 @@ export default defineConfig({
             use: chromium,
             testIgnore: /perf\.spec\.ts$/,
             grep: /@speed/,
-            dependencies: ['chromium'],
+            dependencies: ['perf'],
             workers: 1,
           },
         ]),
     // Timing budgets run after everything else and one at a time, so neither other tests nor each
-    // other can skew them (five at once in windows on 2026-11-10, a first switch took 152 ms).
+    // other can skew them (five at once in windows on 2026-11-10, a first switch took 152 ms). The
+    // speed tests above follow them: a failing perf test leaves them unrun, as any other failing
+    // test leaves both, and `--no-deps` runs either project alone.
     {
       name: 'perf',
       use: perfChromium,

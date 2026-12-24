@@ -1060,13 +1060,25 @@ test('shows a grey box for a picture the gateway no longer has, and lets go of p
     near(colorAt(without, x, y), { r: 8, g: 153, b: 129 }) ||
     near(colorAt(without, x, y), { r: 242, g: 54, b: 69 });
   const middle = { x: (left + right) / 2, y: (top + bottom) / 2 };
+  // Each pixel's finding gathered, then checked once for each part, its message counting those off
+  // and naming the first ten: an expect per device px, 3,491 in this test, had it take 4.6 s in
+  // the cloud, 3.7 s gathered (docs/SPEC.md §9; §11, item 430).
+  const parts = new Map<string, { checked: number; off: string[] }>();
+  /** A device px of a part, off when it's further than `limit` from the grey at `alpha`. */
+  const check = (part: string, x: number, y: number, alpha: number, limit = 3) => {
+    const found = parts.get(part) ?? { checked: 0, off: [] };
+    parts.set(part, found);
+    found.checked++;
+    const by = offBy(x, y, alpha);
+    if (by > limit) found.off.push(`${x},${y} off by ${Math.round(by)}`);
+  };
   let fills = 0;
   let edges = 0;
   for (let y = top; y < bottom; y++) {
     for (let x = left; x < right; x++) {
       if (isCandle(x, y)) {
         // Over the picture: as it is without it.
-        expect(offBy(x, y, 0), `candle at ${x},${y}`).toBeLessThanOrEqual(3);
+        check('of a candle over it, as without it', x, y, 0);
         continue;
       }
       const edge = x === left || x === right - 1 || y === top || y === bottom - 1;
@@ -1078,20 +1090,26 @@ test('shows a grey box for a picture the gateway no longer has, and lets go of p
         y < bottom - 2 &&
         Math.max(Math.abs(x + 0.5 - middle.x), Math.abs(y + 0.5 - middle.y)) >= 18;
       if (edge) {
-        expect(offBy(x, y, 0.68), `edge at ${x},${y}`).toBeLessThanOrEqual(3);
+        check('on its edge, at 68%', x, y, 0.68);
         edges++;
       } else if (clear) {
-        expect(offBy(x, y, 0.2), `inside at ${x},${y}`).toBeLessThanOrEqual(3);
+        check('inside it, at 20%', x, y, 0.2);
         fills++;
       }
     }
   }
   for (let x = left - 2; x < right + 2; x++) {
-    expect(offBy(x, top - 1, 0), `above at ${x}`).toBeLessThanOrEqual(2);
-    expect(offBy(x, bottom, 0), `below at ${x}`).toBeLessThanOrEqual(2);
+    check('above it, as without it', x, top - 1, 0, 2);
+    check('below it, as without it', x, bottom, 0, 2);
   }
   expect(edges).toBeGreaterThan(150);
   expect(fills).toBeGreaterThan(400);
+  for (const [part, { checked, off }] of parts) {
+    expect(
+      off.slice(0, 10),
+      `${off.length} of ${checked} device px ${part} off, the first ten`,
+    ).toEqual([]);
+  }
   // Removed, its picture is let go.
   await select(page, 'k');
   await floating(page).getByRole('button', { name: 'Remove' }).click();
