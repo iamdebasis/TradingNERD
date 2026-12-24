@@ -237,8 +237,12 @@ export function ChartPane({
         // A new drawing starts in its tool's last style (D3b).
         styleOf: toolStyles.styleOf,
         // Its text typed on the chart, in the field over it (D5a); a Table's in its cell picked
-        // (D5c).
-        onType: (id, added) => drawingStore.beginTyping(id, added, created.drawingPickedCell(id)),
+        // (D5c), a Fib tool's on the level clicked (D7a).
+        onType: (id, added) =>
+          drawingStore.beginTyping(id, added, {
+            cell: created.drawingPickedCell(id),
+            level: created.drawingTypingLevel(id),
+          }),
         // A measurement lights the ruler and hides the legend; the ruler and the magnifier go
         // off once they've done their work (D6a).
         onMeasure: (state) => drawingStore.setMeasure(state),
@@ -630,12 +634,13 @@ export function ChartPane({
         // Keyed apart from the floating toolbar beside it, keyed by its drawings' ids: a ":" is in
         // no drawing's id, so the two never share a key (React would then keep the field open).
         // A Table's cell has a field of its own, so Tab's next cell starts with its own text
-        // (D5c).
+        // (D5c), as a Fib tool's level has (D7a).
         <DrawingTextEditor
-          key={`typing:${drawings.typing}:${cellKey(drawings.typingCell)}`}
+          key={`typing:${drawings.typing}:${cellKey(drawings.typingCell)}:${drawings.typingLevel}`}
           chart={chart}
           id={drawings.typing}
           cell={drawings.typingCell}
+          level={drawings.typingLevel}
         />
       )}
       {/* Hidden while a measurement shows, as TradingView's GIF of January 2025 hides its

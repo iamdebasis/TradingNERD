@@ -154,6 +154,43 @@ export function CrossLineIcon() {
   );
 }
 
+// The Fibonacci section's icons (D7a), traced from the user's screenshot of TradingView's Fib and
+// Gann menu (24 December 2026, at 2x): each ring and line measured on its 28-unit grid
+// (docs/SPEC.md §7.8).
+
+export function FibRetracementIcon() {
+  return (
+    <Icon>
+      <path d="M3 4.5h22M3 10.5h19.5M3 16.5h22M5.5 22.5H25" strokeLinecap="butt" />
+      <Point x={24.5} y={10.5} />
+      <Point x={3.5} y={22.5} />
+    </Icon>
+  );
+}
+
+export function FibExtensionIcon() {
+  return (
+    <Icon>
+      <path d="M6.4 8.8 16.6 5.2M4.5 11.5v3" />
+      <path d="M6.5 16.5H26M4 20.5h22M4 24.5h22" strokeLinecap="butt" />
+      <Point x={18.5} y={4.5} />
+      <Point x={4.5} y={9.5} />
+      <Point x={4.5} y={16.5} />
+    </Icon>
+  );
+}
+
+export function FibChannelIcon() {
+  return (
+    <Icon>
+      <path d="M7.3 11.6 20.7 4.4M7.3 18.6 22.5 10.5M5.5 26.5l17-9" />
+      <Point x={22.5} y={3.5} />
+      <Point x={5.5} y={12.5} />
+      <Point x={5.5} y={19.5} />
+    </Icon>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -833,6 +870,9 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'horizontal-ray': HorizontalRayIcon,
   'vertical-line': VerticalLineIcon,
   'cross-line': CrossLineIcon,
+  'fib-retracement': FibRetracementIcon,
+  'trend-based-fib-extension': FibExtensionIcon,
+  'fib-channel': FibChannelIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,
   'flat-top-bottom': FlatTopBottomIcon,

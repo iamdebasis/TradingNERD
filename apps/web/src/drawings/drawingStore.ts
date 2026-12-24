@@ -19,6 +19,7 @@ import {
   type DrawingTool,
   drawingName,
   drawingsKey,
+  type FibTool,
   type GeometricTool,
   type GroupItem,
   groupMembers,
@@ -28,6 +29,7 @@ import {
   isAnnotationTool,
   isDrawingTool,
   isEmoji,
+  isFibTool,
   isGeometricTool,
   isIcon,
   isIconTool,
@@ -35,6 +37,7 @@ import {
   itemLevels,
   joinPath,
   type LayoutDrawings,
+  levelText,
   MAX_DRAWINGS_PER_SYMBOL,
   type MeasurerTool,
   moveItems,
@@ -51,6 +54,7 @@ import {
   reorderItems,
   type TableCell,
   type TableLine,
+  TOOL_OPTIONS,
   TREND_LINE_TOOLS,
   type TreePlace,
   type TreeTarget,
@@ -137,6 +141,8 @@ export interface ToolbarPrefs {
   hideOn: boolean;
   /** The trend line tools' button shows the last of them chosen (Lines, Channels, Pitchforks). */
   lineTool: DrawingTool;
+  /** The Gann and Fibonacci tools group's button: its last choice (D7a). */
+  fibTool: FibTool;
   /**
    * The Forecasting and measurement tools group's button: its last choice among the measurers
    * (D6a: its Measurers section; its Forecasting and Volume-based sections aren't ours).
@@ -194,6 +200,7 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   hideMode: 'drawings',
   hideOn: false,
   lineTool: 'trend-line',
+  fibTool: 'fib-retracement',
   measurerTool: 'price-range',
   shapeTool: 'rectangle',
   annotationTool: 'text',
@@ -230,6 +237,7 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
       isDrawingTool(raw.lineTool) && (TREND_LINE_TOOLS as readonly string[]).includes(raw.lineTool)
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
+    fibTool: isFibTool(raw.fibTool) ? raw.fibTool : DEFAULT_TOOLBAR.fibTool,
     measurerTool: isMeasurerTool(raw.measurerTool)
       ? raw.measurerTool
       : DEFAULT_TOOLBAR.measurerTool,
@@ -332,6 +340,11 @@ export interface DrawingsState {
    */
   typingCell: TableCell | null;
   /**
+   * The level typed in while it's a Fib retracement's or extension's (D7a), or null: one of its
+   * style's levels, whose text is the field's.
+   */
+  typingLevel: number | null;
+  /**
    * The Image dialog is open (D5d2). The Image is never a tool held to click the chart with:
    * choosing it opens its dialog at once, as TradingView's does (its Help Center's image of the
    * dialog; docs/SPEC.md §4.39).
@@ -339,6 +352,12 @@ export interface DrawingsState {
   imageDialog: boolean;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+/** Which of a drawing's texts is typed: a Table's cell (D5c), or a Fib tool's level (D7a). */
+export interface TypedPart {
+  cell?: TableCell | null;
+  level?: number | null;
 }
 
 /**
@@ -431,6 +450,7 @@ export class DrawingStore {
       picked: [],
       typing: null,
       typingCell: null,
+      typingLevel: null,
       imageDialog: false,
       canUndo: false,
       canRedo: false,
@@ -871,9 +891,14 @@ export class DrawingStore {
    * Typing starts in a drawing's text on the chart (D5a): a Text just placed (`added`), which
    * joins the group its tool was chosen in as any drawing made with a tool does and brings the
    * drawings back while they're hidden; or a drawing here already, a Table's in its `cell`
-   * (D5c). What's typed shows at once and is kept when typing ends (endTyping), as one undo step.
+   * (D5c), a Fib tool's on its `level` (D7a). What's typed shows at once and is kept when typing
+   * ends (endTyping), as one undo step.
    */
-  beginTyping(id: string, added: Drawing | null, cell: TableCell | null = null): void {
+  beginTyping(
+    id: string,
+    added: Drawing | null,
+    { cell = null, level = null }: TypedPart = {},
+  ): void {
     this.endTyping();
     const before = this.value.drawings;
     let drawings = before;
@@ -884,23 +909,27 @@ export class DrawingStore {
       drawings = placeNewDrawings(before, [...before, joined]);
     } else if (!before.some((drawing) => drawing.id === id)) return;
     this.session = { id, added: added !== null, before };
-    const table = drawings.find((drawing) => drawing.id === id)?.table;
-    this.commit({ ...this.value, typingCell: table && cell ? cell : null });
+    const typed = drawings.find((drawing) => drawing.id === id);
+    this.commit({
+      ...this.value,
+      typingCell: typed?.table && cell ? cell : null,
+      typingLevel: typed && TOOL_OPTIONS[typed.tool].levelText ? level : null,
+    });
     this.show(drawings, id);
     if (added) this.showDrawings();
   }
 
   /**
-   * The text typed on the chart so far (D5a), a Table's in the cell typed in (D5c): shown at
-   * once, kept when typing ends.
+   * The text typed on the chart so far (D5a), a Table's in the cell typed in (D5c), a Fib tool's
+   * on the level typed in (D7a): shown at once, kept when typing ends.
    */
   typed(id: string, value: string): void {
     if (this.session?.id !== id) return;
-    const cell = this.value.typingCell;
+    const part: TypedPart = { cell: this.value.typingCell, level: this.value.typingLevel };
     let changed = false;
     const drawings = this.value.drawings.map((drawing) => {
       if (drawing.id !== id) return drawing;
-      const next = typedIn(drawing, cell, value);
+      const next = typedIn(drawing, part, value);
       changed ||= next !== drawing;
       return next;
     });
@@ -956,7 +985,13 @@ export class DrawingStore {
     const { before } = session;
     const changed = !sameDrawings(kept(this.value.drawings), kept(before));
     if (changed) this.pushHistory(before);
-    this.commit({ ...this.value, typing: null, typingCell: null, ...this.undoFlags() });
+    this.commit({
+      ...this.value,
+      typing: null,
+      typingCell: null,
+      typingLevel: null,
+      ...this.undoFlags(),
+    });
     if (changed) this.settle();
     this.dropBlanks();
   }
@@ -1064,21 +1099,24 @@ export class DrawingStore {
    */
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
-    // A trend line tool becomes its group's button, a measurer the Forecasting and measurement
-    // tools' (D6a), a shape or brush the geometric shapes' (D4a, D4b), the Text the Annotation
-    // group's (D5a), an emoji or icon the Icons group's (D5d1).
+    // A trend line tool becomes its group's button, a Fib tool the Gann and Fibonacci tools'
+    // (D7a), a measurer the Forecasting and measurement tools' (D6a), a shape or brush the
+    // geometric shapes' (D4a, D4b), the Text the Annotation group's (D5a), an emoji or icon the
+    // Icons group's (D5d1).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
-        : isMeasurerTool(tool) && tool !== current.measurerTool
-          ? { ...current, measurerTool: tool }
-          : isGeometricTool(tool) && tool !== current.shapeTool
-            ? { ...current, shapeTool: tool }
-            : isAnnotationTool(tool) && tool !== current.annotationTool
-              ? { ...current, annotationTool: tool }
-              : isIconTool(tool) && tool !== current.iconTool
-                ? { ...current, iconTool: tool }
-                : current;
+        : isFibTool(tool) && tool !== current.fibTool
+          ? { ...current, fibTool: tool }
+          : isMeasurerTool(tool) && tool !== current.measurerTool
+            ? { ...current, measurerTool: tool }
+            : isGeometricTool(tool) && tool !== current.shapeTool
+              ? { ...current, shapeTool: tool }
+              : isAnnotationTool(tool) && tool !== current.annotationTool
+                ? { ...current, annotationTool: tool }
+                : isIconTool(tool) && tool !== current.iconTool
+                  ? { ...current, iconTool: tool }
+                  : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
     // The Image is chosen, never held: its dialog opens, and the tool held is put down (D5d2).
     // A tool, or the cursor, puts the ruler or magnifier down (D6a).
@@ -1433,12 +1471,20 @@ function kept(drawings: readonly Drawing[]): readonly Drawing[] {
 }
 
 /**
- * A drawing with the text typed: a Table's in the cell typed in (D5c), any other's its own; the
- * same drawing when that's its text already.
+ * A drawing with the text typed: a Table's in the cell typed in (D5c), a Fib tool's on the level
+ * typed in, on one line (D7a), any other's its own; the same drawing when that's its text already.
  */
-function typedIn(drawing: Drawing, cell: TableCell | null, value: string): Drawing {
+function typedIn(drawing: Drawing, { cell, level }: TypedPart, value: string): Drawing {
   if (drawing.table) {
     return cell ? withTable(drawing, withCellText(drawing.table, cell, value)) : drawing;
+  }
+  if (TOOL_OPTIONS[drawing.tool].levelText) {
+    const text = levelText(value);
+    const { levels } = drawing.style;
+    const was = levels[level ?? -1];
+    if (!was || was.text === text) return drawing;
+    const next = levels.map((item, i) => (i === level ? { ...item, text } : item));
+    return { ...drawing, style: { ...drawing.style, levels: next } };
   }
   if (drawing.style.text.value === value) return drawing;
   return { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, value } } };

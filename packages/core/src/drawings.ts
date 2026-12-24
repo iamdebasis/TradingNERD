@@ -61,6 +61,13 @@ export const PITCHFORK_TOOLS = [
 export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_TOOLS] as const;
 
 /**
+ * The Fibonacci section of TradingView's "Gann and Fibonacci tools", its toolbar's second group
+ * (the user's screenshot of its menu, 24 December 2026): a retracement, a trend-based extension
+ * and a channel (D7a). The rest of that menu follows in D7c to D7e (docs/SPEC.md §8).
+ */
+export const FIB_TOOLS = ['fib-retracement', 'trend-based-fib-extension', 'fib-channel'] as const;
+
+/**
  * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
  * after the Fibonacci and pattern tools ("With measurers, you can gauge time and date": its Help
  * Center, Drawing tools available on TradingView; D6a). Its Forecasting and Volume-based sections
@@ -171,6 +178,7 @@ export const ICON_TOOLS = ['emoji', 'icon'] as const;
 /** Every tool a drawing can be made with, in the toolbar's order. */
 export const DRAWING_TOOLS = [
   ...TREND_LINE_TOOLS,
+  ...FIB_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -191,6 +199,7 @@ export type LineTool = (typeof LINE_TOOLS)[number];
 export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
 export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
+export type FibTool = (typeof FIB_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -200,12 +209,17 @@ export function isPitchforkTool(value: unknown): value is PitchforkTool {
   return typeof value === 'string' && (PITCHFORK_TOOLS as readonly string[]).includes(value);
 }
 
-/** In the Geometric shapes group's Shapes section. */
+/** A Fibonacci tool: the retracement, the trend-based extension or the channel (D7a). */
+export function isFibTool(value: unknown): value is FibTool {
+  return (FIB_TOOLS as readonly unknown[]).includes(value);
+}
+
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
 export function isMeasurerTool(value: unknown): value is MeasurerTool {
   return (MEASURER_TOOLS as readonly unknown[]).includes(value);
 }
 
+/** In the Geometric shapes group's Shapes section. */
 export function isShapeTool(value: unknown): value is ShapeTool {
   return typeof value === 'string' && (SHAPE_TOOLS as readonly string[]).includes(value);
 }
@@ -310,6 +324,11 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'schiff-pitchfork': 'Schiff pitchfork',
   'modified-schiff-pitchfork': 'Modified Schiff pitchfork',
   'inside-pitchfork': 'Inside pitchfork',
+  // Sentence case, as the user's screenshot of the menu of December 2026 writes them (the Help
+  // Center's images up to 2025 have "Fib Retracement").
+  'fib-retracement': 'Fib retracement',
+  'trend-based-fib-extension': 'Trend-based fib extension',
+  'fib-channel': 'Fib channel',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -387,7 +406,11 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * icon's centre, which they're turned and sized round (the Charting Library's Emoji and Icon
  * tools, one point each; D5d1). An image's centre, its box round it (D5d2; TradingView's pictures
  * pasted on its chart, its idea of July 2022's images, centred at the pane's middle height; the
- * Charting Library's linetoolimage keeps its box's cssWidth and cssHeight).
+ * Charting Library's linetoolimage keeps its box's cssWidth and cssHeight). A Fib retracement's
+ * trend line's two ends, level 1 at the first and level 0 at the second; a trend-based
+ * extension's trend, then the point its levels are measured from; a Fib channel's first line,
+ * then a point its level 1 goes through (their Coordinates tabs' rows and their images' handles;
+ * D7a).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -407,6 +430,9 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'schiff-pitchfork': 3,
   'modified-schiff-pitchfork': 3,
   'inside-pitchfork': 3,
+  'fib-retracement': 2,
+  'trend-based-fib-extension': 3,
+  'fib-channel': 3,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -491,14 +517,17 @@ export interface ToolOptions {
   showTime: boolean;
   /** The Text tab. */
   text: boolean;
-  /** The levels: a parallel channel's extra lines, a pitchfork's lines beside its median. */
+  /**
+   * The levels: a parallel channel's extra lines, a pitchfork's lines beside its median, a Fib
+   * tool's.
+   */
   levels: boolean;
   /**
    * The Background row: a color of its own (the channels), an opacity over its lines' colors
    * (the pitchforks), or none (a regression's bands are always filled, in its lines' colors).
    */
   fill: 'none' | 'color' | 'opacity';
-  /** The main line can be hidden: a pitchfork's Median, a regression's Base. */
+  /** The main line can be hidden: a pitchfork's Median, a regression's Base, a Fib's Trend line. */
   hideLine: boolean;
   /** A regression trend's Inputs tab and its Up and Down lines. */
   regression: boolean;
@@ -628,6 +657,25 @@ export interface ToolOptions {
    * 2026-12-23; the Charting Library docs, DateandpricerangeLineToolOverrides: drawBorder).
    */
   measures: 'price' | 'time' | 'both' | null;
+  /**
+   * Its levels counted from its first point, or from its last ("Reverse: Reverses the direction
+   * of the fib retracement (reflects it vertically)": TradingView's Help Center, Fib retracement
+   * and Trend-based fib extension; none on the Fib channel's dialog, its image of 2026; D7a).
+   */
+  reverse: boolean;
+  /**
+   * Text on each of its levels, typed on the chart (TradingView's blog, Introducing text for
+   * Fibonacci tools, 23 May 2024: "the Fib Retracement and Trend-Based Fib Extension tools";
+   * D7a), its place and whether it shows on the Style tab's Text row.
+   */
+  levelText: boolean;
+  /**
+   * The floating toolbar's thickness, "— 2px", and its Line style: a Fib retracement's and
+   * extension's have the thickness alone, a Fib channel's neither (TradingView's images of all
+   * three toolbars, 2024 to 2026; D7a). Off, neither do Selected Drawings' lines set it.
+   */
+  toolbarWidth: boolean;
+  toolbarLineStyle: boolean;
 }
 
 const NO_OPTIONS: ToolOptions = {
@@ -662,6 +710,10 @@ const NO_OPTIONS: ToolOptions = {
   toolbarLine: false,
   textColor: true,
   measures: null,
+  reverse: false,
+  levelText: false,
+  toolbarWidth: true,
+  toolbarLineStyle: true,
 };
 /**
  * A line's text, along the line, typed on the chart, its Text color on the floating toolbar
@@ -731,6 +783,33 @@ const MEASURER_OPTIONS: ToolOptions = {
   styledLine: false,
 };
 
+/**
+ * A Fib retracement and a Trend-based fib extension (D7a): one dialog between them, Trend line,
+ * Levels line, Extend, the levels, Use one color, Background, Reverse, Prices, Levels, Labels,
+ * Text, Font size, Fib levels based on log scale (TradingView's Help Center: their text, and
+ * their images and GIFs of 2024 to 2026).
+ */
+const FIB_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  extendMenu: true,
+  levels: true,
+  fill: 'opacity',
+  hideLine: true,
+  reverse: true,
+  levelText: true,
+  typing: true,
+  toolbarLineStyle: false,
+};
+/** A Fib channel (D7a): as theirs without a Trend line, Reverse, Text or a log scale's levels. */
+const FIB_CHANNEL_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  extendMenu: true,
+  levels: true,
+  fill: 'opacity',
+  toolbarWidth: false,
+  toolbarLineStyle: false,
+};
+
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
   ray: TREND_OPTIONS,
@@ -761,6 +840,9 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'schiff-pitchfork': PITCHFORK_OPTIONS,
   'modified-schiff-pitchfork': PITCHFORK_OPTIONS,
   'inside-pitchfork': PITCHFORK_OPTIONS,
+  'fib-retracement': FIB_OPTIONS,
+  'trend-based-fib-extension': FIB_OPTIONS,
+  'fib-channel': FIB_CHANNEL_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -1106,10 +1188,12 @@ export interface DrawingPin {
 }
 
 /**
- * A level of a parallel channel or a pitchfork (TradingView's levels: on or off, a coefficient,
- * and a line of its own). A channel's level `coeff` sits that share of the way from its first
- * line to its second (0.5 its middle line); a pitchfork's that share of its half-width out from
- * the median on each side (1 the lines through its second and third points).
+ * A level of a parallel channel, a pitchfork or a Fib tool (TradingView's levels: on or off, a
+ * coefficient, and a line of its own). A channel's level `coeff` sits that share of the way from
+ * its first line to its second (0.5 its middle line); a pitchfork's that share of its half-width
+ * out from the median on each side (1 the lines through its second and third points); a Fib
+ * tool's that share of its move (packages/chart, fibs.ts). A Fib tool's levels are all of one
+ * thickness and style (its dialog's one Levels line row; D7a).
  */
 export interface DrawingLevel {
   coeff: number;
@@ -1117,6 +1201,12 @@ export interface DrawingLevel {
   color: string;
   width: number;
   lineStyle: DrawingLineStyle;
+  /**
+   * Its own text, one line, at most MAX_LEVEL_TEXT characters: a Fib retracement's and a
+   * Trend-based fib extension's, typed on the level (D7a; protocol 31). Every other tool's is
+   * empty and unused.
+   */
+  text: string;
 }
 
 /** A line of its own look that can be hidden: a regression trend's Up and Down lines. */
@@ -1134,6 +1224,34 @@ export interface DrawingLine {
 export interface DrawingFill {
   on: boolean;
   color: string;
+}
+
+/**
+ * A Fib tool's settings (D7a; protocol 31), as its Style tab lists them: Reverse, Prices, Levels
+ * (shown or not, as values or percents), Labels (where the levels' labels sit), Text (shown or
+ * not, and where the levels' texts sit), Font size (the labels' and texts' both: "You can change
+ * the font size of labels and text"), Fib levels based on log scale (TradingView's Help Center,
+ * Fib retracement). An alignment is kept as a line's text's is: vertical 'bottom' is the
+ * dialog's Top, over the line. Every other tool's is unused.
+ */
+export interface FibSettings {
+  reverse: boolean;
+  showPrices: boolean;
+  showLevels: boolean;
+  /** The levels as percents ("23.60%") rather than values ("0.236"). */
+  percents: boolean;
+  labelH: HAlign;
+  labelV: VAlign;
+  showText: boolean;
+  textH: HAlign;
+  textV: VAlign;
+  size: number;
+  /**
+   * The levels worked out on the logarithms of the prices. TradingView's dialog lets it be set
+   * only while the price scale is logarithmic, which ours isn't yet: kept, shown greyed out and
+   * without effect until D7f (docs/SPEC.md §8).
+   */
+  logScale: boolean;
 }
 
 /** TradingView's price sources, as the indicators' Source inputs list them. */
@@ -1169,12 +1287,16 @@ export interface RegressionSettings {
 export interface DrawingStyle {
   /**
    * The main line's look, "#RRGGBB" or "#RRGGBBAA": a line tool's line, a channel's lines (a
-   * parallel channel's first and second), a pitchfork's median, a regression trend's base line.
+   * parallel channel's first and second), a pitchfork's median, a regression trend's base line,
+   * a Fib retracement's and extension's Trend line (a Fib channel has levels alone: unused).
    */
   color: string;
   width: number;
   lineStyle: DrawingLineStyle;
-  /** The main line shows (a pitchfork's Median and a regression's Base can be turned off). */
+  /**
+   * The main line shows (a pitchfork's Median, a regression's Base and a Fib tool's Trend line can
+   * hide).
+   */
   lineVisible: boolean;
   extendLeft: boolean;
   extendRight: boolean;
@@ -1235,6 +1357,8 @@ export interface DrawingStyle {
    * and unused.
    */
   transparency: number;
+  /** A Fib tool's settings (D7a; protocol 31). */
+  fib: FibSettings;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -1271,11 +1395,11 @@ const NO_STATS: DrawingStats = {
  * (Charting Library docs: showMidline, 1 px, dashed). Provisional (§11).
  */
 export const PARALLEL_CHANNEL_LEVELS: readonly DrawingLevel[] = [
-  { coeff: -0.25, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid' },
-  { coeff: 0.25, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid' },
-  { coeff: 0.5, visible: true, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed' },
-  { coeff: 0.75, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid' },
-  { coeff: 1.25, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid' },
+  { coeff: -0.25, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid', text: '' },
+  { coeff: 0.25, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid', text: '' },
+  { coeff: 0.5, visible: true, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed', text: '' },
+  { coeff: 0.75, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid', text: '' },
+  { coeff: 1.25, visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'solid', text: '' },
 ];
 
 /**
@@ -1283,16 +1407,76 @@ export const PARALLEL_CHANNEL_LEVELS: readonly DrawingLevel[] = [
  * TradingView's "two additional sets of lines" (Help Center, Pitchfork), the rest off.
  */
 export const PITCHFORK_LEVELS: readonly DrawingLevel[] = [
-  { coeff: 0.25, visible: false, color: '#FFB74D', width: 2, lineStyle: 'solid' },
-  { coeff: 0.382, visible: false, color: '#81C784', width: 2, lineStyle: 'solid' },
-  { coeff: 0.5, visible: true, color: '#089981', width: 2, lineStyle: 'solid' },
-  { coeff: 0.618, visible: false, color: '#089981', width: 2, lineStyle: 'solid' },
-  { coeff: 0.75, visible: false, color: '#00BCD4', width: 2, lineStyle: 'solid' },
-  { coeff: 1, visible: true, color: DRAWING_BLUE, width: 2, lineStyle: 'solid' },
-  { coeff: 1.5, visible: false, color: '#9C27B0', width: 2, lineStyle: 'solid' },
-  { coeff: 1.75, visible: false, color: '#E91E63', width: 2, lineStyle: 'solid' },
-  { coeff: 2, visible: false, color: '#F77C80', width: 2, lineStyle: 'solid' },
+  { coeff: 0.25, visible: false, color: '#FFB74D', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 0.382, visible: false, color: '#81C784', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 0.5, visible: true, color: '#089981', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 0.618, visible: false, color: '#089981', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 0.75, visible: false, color: '#00BCD4', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 1, visible: true, color: DRAWING_BLUE, width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 1.5, visible: false, color: '#9C27B0', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 1.75, visible: false, color: '#E91E63', width: 2, lineStyle: 'solid', text: '' },
+  { coeff: 2, visible: false, color: '#F77C80', width: 2, lineStyle: 'solid', text: '' },
 ];
+
+/**
+ * A Fib tool's 24 levels, in its dialog's order, two to a row (Charting Library docs,
+ * FibretracementLineToolOverrides, TrendbasedfibextensionLineToolOverrides and
+ * FibchannelLineToolOverrides, one list between them, read 2026-12-24; the same coefficients,
+ * colors and checkboxes in its Help Center's images of all three dialogs, 2024 to 2026): eleven
+ * on, the rest off, each solid and 2 px. The order counts: the background's bands go from one
+ * shown level to the next in it, whatever their coefficients (its Help Center's image of a
+ * retracement with 1.272 on after 4.236; packages/chart, fibs.ts).
+ */
+export const FIB_LEVELS: readonly DrawingLevel[] = (
+  [
+    [0, '#808080', true],
+    [0.236, '#F23645', true],
+    [0.382, '#FF9800', true],
+    [0.5, '#4CAF50', true],
+    [0.618, '#089981', true],
+    [0.786, '#00BCD4', true],
+    [1, '#808080', true],
+    [1.618, '#2962FF', true],
+    [2.618, '#F23645', true],
+    [3.618, '#9C27B0', true],
+    [4.236, '#E91E63', true],
+    [1.272, '#FF9800', false],
+    // biome-ignore lint/suspicious/noApproximativeNumericConstant: TradingView's level, as it writes it
+    [1.414, '#F23645', false],
+    [2.272, '#FF9800', false],
+    [2.414, '#4CAF50', false],
+    [2, '#089981', false],
+    [3, '#00BCD4', false],
+    [3.272, '#808080', false],
+    [3.414, '#2962FF', false],
+    [4, '#F23645', false],
+    [4.272, '#9C27B0', false],
+    [4.414, '#E91E63', false],
+    [4.618, '#FF9800', false],
+    [4.764, '#089981', false],
+  ] as const
+).map(([coeff, color, visible]) => ({
+  coeff,
+  visible,
+  color,
+  width: 2,
+  lineStyle: 'solid',
+  text: '',
+}));
+
+/** A Fib retracement's and extension's Trend line: grey, dashed (Charting Library docs; D7a). */
+export const FIB_GREY = '#808080';
+
+/**
+ * A level's text, at most: "text is limited to one line with a maximum of 50 characters,
+ * including spaces" (TradingView's blog, Introducing text for Fibonacci tools, 23 May 2024).
+ */
+export const MAX_LEVEL_TEXT = 50;
+
+/** A level's text as kept: one line (a line break a space), at most MAX_LEVEL_TEXT characters. */
+export function levelText(value: string): string {
+  return value.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, MAX_LEVEL_TEXT);
+}
 
 /** A level's coefficient stays within this, either way. */
 export const MAX_LEVEL_COEFF = 100;
@@ -1315,6 +1499,21 @@ const DEFAULT_REGRESSION: RegressionSettings = {
   up: { visible: true, color: DRAWING_BLUE, width: 2, lineStyle: 'solid' },
   down: { visible: true, color: DRAWING_BLUE, width: 2, lineStyle: 'solid' },
   showPearsons: true,
+};
+
+/** Charting Library docs, the three Fib tools' overrides (D7a). */
+const DEFAULT_FIB: FibSettings = {
+  reverse: false,
+  showPrices: true,
+  showLevels: true,
+  percents: false,
+  labelH: 'left',
+  labelV: 'middle',
+  showText: true,
+  textH: 'center',
+  textV: 'middle',
+  size: 12,
+  logScale: false,
 };
 
 const BASE_STYLE: DrawingStyle = {
@@ -1372,6 +1571,7 @@ const BASE_STYLE: DrawingStyle = {
   },
   pin: { on: false, emoji: PIN_EMOJI, plate: DRAWING_BLUE },
   transparency: 0,
+  fib: DEFAULT_FIB,
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -1395,6 +1595,7 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
     border: { ...style.border },
     label: { ...style.label },
     pin: { ...style.pin },
+    fib: { ...style.fib },
   };
 }
 
@@ -1503,6 +1704,16 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.color = DRAWING_RED;
       style.fill = { on: true, color: '#00000033' };
       style.levels = PITCHFORK_LEVELS.map((level) => ({ ...level }));
+      break;
+    // The Fib tools (D7a; Charting Library docs, each tool's overrides, read 2026-12-24): the
+    // trend line grey, dashed, 2 px; each band between two shown levels at 20% (transparency 80).
+    case 'fib-retracement':
+    case 'trend-based-fib-extension':
+    case 'fib-channel':
+      style.color = FIB_GREY;
+      style.lineStyle = 'dashed';
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = FIB_LEVELS.map((level) => ({ ...level }));
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -1722,10 +1933,25 @@ function hueOf(color: string, fill: string): string {
 }
 
 /**
+ * The drawing with lines this thick, as the floating toolbar's thickness and Selected Drawings
+ * set it: a Fib tool's trend line and levels together (TradingView's toolbar on one says "2px"
+ * with both at 2 and "1px" with both at 1, and its dialog has one thickness for every level: its
+ * Help Center's GIFs of 2024; D7a), every other tool's main line alone.
+ */
+export function withLineWidth(style: DrawingStyle, tool: DrawingTool, width: number): DrawingStyle {
+  const next = copyStyle(style);
+  next.width = width;
+  if (isFibTool(tool)) for (const level of next.levels) level.width = width;
+  return next;
+}
+
+/**
  * The drawing in one color, as the floating toolbar's Line color sets it: every line of it (its
  * main line, its levels, a regression's Up and Down) and a channel's background, which keeps its
- * opacity; its text keeps its own color (ours: TradingView's toolbar for these tools isn't
- * measured yet, provisional §11).
+ * opacity (a pitchfork's and a Fib tool's bands are in their levels' colors already; "Use this
+ * drop-down to select one color for all the lines and the background of the fib retracement":
+ * TradingView's Help Center on Use one color, which does the same; D7a); its text keeps its own
+ * color (ours: TradingView's toolbar for these tools isn't measured yet, provisional §11).
  */
 export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   const options = TOOL_OPTIONS[drawing.tool];
@@ -2231,8 +2457,28 @@ function parseLevels(value: unknown, base: readonly DrawingLevel[]): DrawingLeve
       color: color(item.color, level.color),
       width: lineWidth(item.width, level.width),
       lineStyle: oneOf(LINE_STYLES, item.lineStyle, level.lineStyle),
+      // Protocol 31: an older file's levels have none.
+      text: typeof item.text === 'string' ? levelText(item.text) : level.text,
     };
   });
+}
+
+/** A Fib tool's settings as stored (protocol 31: an older file's take the defaults). */
+function parseFib(value: unknown, base: FibSettings): FibSettings {
+  if (!isRecord(value)) return { ...base };
+  return {
+    reverse: bool(value.reverse, base.reverse),
+    showPrices: bool(value.showPrices, base.showPrices),
+    showLevels: bool(value.showLevels, base.showLevels),
+    percents: bool(value.percents, base.percents),
+    labelH: oneOf(H_ALIGNS, value.labelH, base.labelH),
+    labelV: oneOf(V_ALIGNS, value.labelV, base.labelV),
+    showText: bool(value.showText, base.showText),
+    textH: oneOf(H_ALIGNS, value.textH, base.textH),
+    textV: oneOf(V_ALIGNS, value.textV, base.textV),
+    size: Math.round(number(value.size, 6, 100, base.size)),
+    logScale: bool(value.logScale, base.logScale),
+  };
 }
 
 function parseRegression(value: unknown, base: RegressionSettings): RegressionSettings {
@@ -2327,6 +2573,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     pin: parsePin(value.pin, base.pin),
     // Protocol 29: an older file's is 0, the picture as it is.
     transparency: Math.round(number(value.transparency, 0, 100, base.transparency)),
+    fib: parseFib(value.fib, base.fib),
   };
 }
 

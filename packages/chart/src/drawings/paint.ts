@@ -63,6 +63,8 @@ export interface LineLook {
   color: string;
   width: number;
   lineStyle: DrawingLineStyle;
+  /** A dashed line's dash and gap, in line widths, where they're not `dashOf`'s (a Fib's, D7a). */
+  dash?: readonly [number, number];
 }
 
 /** Lines in a drawing's look: solid ones with round ends, as TradingView's. */
@@ -75,7 +77,7 @@ export function strokeSegments(
   ctx.save();
   ctx.strokeStyle = look.color;
   ctx.lineWidth = look.width;
-  ctx.setLineDash(dashOf(look.lineStyle, look.width));
+  ctx.setLineDash(dashOf(look.lineStyle, look.width, look.dash));
   ctx.lineCap = look.lineStyle === 'solid' ? 'round' : 'butt';
   ctx.beginPath();
   for (const [a, b] of segments) {
@@ -84,6 +86,37 @@ export function strokeSegments(
     ctx.lineTo(q.x, q.y);
   }
   ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * A Fib level's line (D7a), left out inside `gaps`: cut straight at their edges, as TradingView's
+ * is round a level's text, while its own ends stay round.
+ */
+export function strokeLevel(
+  ctx: CanvasRenderingContext2D,
+  line: readonly [Pt, Pt],
+  look: LineLook,
+  gaps: readonly Rect[],
+): void {
+  if (gaps.length === 0) {
+    strokeSegments(ctx, [line], look);
+    return;
+  }
+  const [a, b] = line;
+  const left = Math.min(a.x, b.x) - look.width;
+  const top = Math.min(a.y, b.y) - look.width;
+  const width = Math.abs(b.x - a.x) + 2 * look.width;
+  const height = Math.abs(b.y - a.y) + 2 * look.width;
+  ctx.save();
+  for (const gap of gaps) {
+    // Everything but the gap: each on its own, so two that overlap stay out both.
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.rect(gap.left, gap.top, gap.right - gap.left, gap.bottom - gap.top);
+    ctx.clip('evenodd');
+  }
+  strokeSegments(ctx, [line], look);
   ctx.restore();
 }
 

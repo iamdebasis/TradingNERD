@@ -746,7 +746,8 @@ test.describe('the toolbar', () => {
     const menu = await openGroup(page, 'Trend line tools');
     await page.mouse.move(800, 600);
     const menuBox = await box(menu);
-    expect(menuBox).toMatchObject({ x: 53.5, width: 283 });
+    // Its three sections 790 px tall, as the screenshot's (measured 2026-12-24).
+    expect(menuBox).toMatchObject({ x: 53.5, width: 283, height: 790 });
     expect(menuBox.y).toBe(trend.y - 8);
     const title = menu.getByRole('heading', { name: 'Lines' });
     expect((await box(title)).height).toBe(24);

@@ -5,7 +5,14 @@ import {
   type TextField,
   turned,
 } from '@tradingnerd/chart';
-import { cellText, MAX_DRAWING_TEXT, nextCell, type TableCell } from '@tradingnerd/core';
+import {
+  cellText,
+  levelText,
+  MAX_DRAWING_TEXT,
+  MAX_LEVEL_TEXT,
+  nextCell,
+  type TableCell,
+} from '@tradingnerd/core';
 import { useLayoutEffect, useRef } from 'react';
 import { isEditable } from '../lib/dom';
 import styles from './Drawings.module.css';
@@ -39,19 +46,24 @@ const GIVES_FOCUS_BACK = '[data-keeps-typing]';
  * the page end the typing, and the text typed is kept (drawingStore.endTyping); so do the drawing
  * going, locked or off the chart, and the chart going (ChartPane). A Table's is its `cell`'s
  * (D5c), with no placeholder; Tab and Shift+Tab take the typing to the next cell and back, along
- * its rows, round from the last to the first (ChartPane gives each cell a field of its own).
+ * its rows, round from the last to the first (ChartPane gives each cell a field of its own). A Fib
+ * tool's is its `level`'s (D7a): "text is limited to one line with a maximum of 50 characters,
+ * including spaces" (TradingView's blog, Introducing text for Fibonacci tools, 23 May 2024), so
+ * Enter ends the typing instead of breaking the line (ours, provisional §11).
  */
 export function DrawingTextEditor({
   chart,
   id,
   cell = null,
+  level = null,
 }: {
   chart: ChartController;
   id: string;
   cell?: TableCell | null;
+  level?: number | null;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
-  const initial = useRef(textOf(id, cell));
+  const initial = useRef(textOf(id, cell, level));
   /** Ends the typing; set while the field is open. */
   const close = useRef<() => void>(() => {});
 
@@ -137,7 +149,7 @@ export function DrawingTextEditor({
       aria-label="Text"
       defaultValue={initial.current}
       placeholder={cell ? '' : PLACEHOLDER}
-      maxLength={MAX_DRAWING_TEXT}
+      maxLength={level === null ? MAX_DRAWING_TEXT : MAX_LEVEL_TEXT}
       spellCheck={false}
       autoComplete="off"
       autoCorrect="off"
@@ -145,11 +157,19 @@ export function DrawingTextEditor({
       wrap="soft"
       data-keeps-typing
       onInput={(event) => {
-        drawingStore.typed(id, event.currentTarget.value);
+        const field = event.currentTarget;
+        // A level's text is one line: a line break pasted is a space, the caret where it was.
+        const line = level === null ? field.value : levelText(field.value);
+        if (line !== field.value) {
+          const caret = field.selectionEnd;
+          field.value = line;
+          field.setSelectionRange(caret, caret);
+        }
+        drawingStore.typed(id, field.value);
         // The chart lays the text out again at once, and the field follows it in this frame.
         chart.setDrawings(drawingStore.get().drawings);
         const at = chart.drawingTextField(id);
-        if (at) event.currentTarget.style.cssText = fieldStyle(at, typingShift(at));
+        if (at) field.style.cssText = fieldStyle(at, typingShift(at));
       }}
       onKeyDown={(event) => {
         if (event.key === 'Tab' && cell) {
@@ -163,7 +183,9 @@ export function DrawingTextEditor({
           drawingStore.typeInCell(next);
           return;
         }
-        if (event.key !== 'Escape') return;
+        const ends = event.key === 'Escape' || (event.key === 'Enter' && level !== null);
+        // Enter while a word is being composed (Japanese, Chinese) is that word's.
+        if (!ends || event.nativeEvent.isComposing) return;
         event.preventDefault();
         event.stopPropagation();
         close.current();
@@ -181,11 +203,15 @@ export function DrawingTextEditor({
   );
 }
 
-/** The text a drawing's field starts with: a Table's cell's (D5c), any other's own. */
-function textOf(id: string, cell: TableCell | null): string {
+/**
+ * The text a drawing's field starts with: a Table's cell's (D5c), a Fib tool's level's (D7a), any
+ * other's own.
+ */
+function textOf(id: string, cell: TableCell | null, level: number | null): string {
   const drawing = drawingStore.get().drawings.find((item) => item.id === id);
   if (!drawing) return '';
   if (drawing.table) return cell ? cellText(drawing.table, cell) : '';
+  if (level !== null) return drawing.style.levels[level]?.text ?? '';
   return drawing.style.text.value;
 }
 

@@ -1,9 +1,23 @@
-import { type DrawingStats, LINE_ENDS, type LineEnd } from '@tradingnerd/core';
-import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type DrawingLineStyle,
+  type DrawingStats,
+  LINE_ENDS,
+  type LineEnd,
+} from '@tradingnerd/core';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import dropdown from '../chart/Dropdown.module.css';
 import frame from '../indicators/IndicatorSettingsDialog.module.css';
 import { ChevronDownIcon } from '../toolbar/icons';
+import { LineStyles, LineWidths, STYLE_NAMES } from './ColorEditor';
 import styles from './Drawings.module.css';
 
 /**
@@ -49,8 +63,7 @@ export function EndIcon({ side, end }: { side: 'left' | 'right'; end: LineEnd })
 
 /**
  * A line's left or right end: a button showing it, opening the two ends a line can have under
- * it (TradingView's own list isn't seen: ours, provisional §11). Escape and a press outside it
- * close it.
+ * it (TradingView's own list isn't seen: ours, provisional §11).
  */
 export function LineEndField({
   side,
@@ -61,9 +74,54 @@ export function LineEndField({
   end: LineEnd;
   onChange(end: LineEnd): void;
 }) {
+  const name = side === 'left' ? 'Left end' : 'Right end';
+  return (
+    <ChoiceButton name={name} value={END_NAMES[end]} mark={<EndIcon side={side} end={end} />}>
+      {(close) => (
+        <fieldset className={styles.endEditor} aria-label={name}>
+          {LINE_ENDS.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              className={styles.choice}
+              aria-label={END_NAMES[choice]}
+              title={END_NAMES[choice]}
+              aria-pressed={choice === end}
+              onClick={() => {
+                close();
+                if (choice !== end) onChange(choice);
+              }}
+            >
+              <EndIcon side={side} end={choice} />
+            </button>
+          ))}
+        </fieldset>
+      )}
+    </ChoiceButton>
+  );
+}
+
+/**
+ * A button showing what's chosen (`mark`), opening its choices under it. Escape and a press
+ * outside it close them.
+ */
+function ChoiceButton({
+  name,
+  value,
+  mark,
+  wide = false,
+  children,
+}: {
+  name: string;
+  /** What's chosen, in words. */
+  value: string;
+  mark: ReactNode;
+  /** As wide as a line's swatch, for a line drawn across it (a Fib tool's Levels line; D7a). */
+  wide?: boolean;
+  children(close: () => void): ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const name = side === 'left' ? 'Left end' : 'Right end';
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -88,33 +146,79 @@ export function LineEndField({
       <button
         type="button"
         className={styles.endButton}
-        aria-label={`${name}: ${END_NAMES[end]}`}
+        data-wide={wide || undefined}
+        aria-label={`${name}: ${value}`}
         aria-expanded={open}
         title={name}
         onClick={() => setOpen(!open)}
       >
-        <EndIcon side={side} end={end} />
+        {mark}
       </button>
-      {open && (
-        <fieldset className={styles.endEditor} aria-label={name}>
-          {LINE_ENDS.map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              className={styles.choice}
-              aria-label={END_NAMES[choice]}
-              title={END_NAMES[choice]}
-              aria-pressed={choice === end}
-              onClick={() => {
-                setOpen(false);
-                if (choice !== end) onChange(choice);
+      {open && children(() => setOpen(false))}
+    </div>
+  );
+}
+
+/**
+ * A Fib tool's Levels line (D7a): one thickness and one style for every level, each a button
+ * showing it, as TradingView's image of a trend-based fib extension's dialog has them (2025): a
+ * line as thick as the levels, then a short one in their style.
+ */
+export function LevelsLineField({
+  width,
+  lineStyle,
+  onChange,
+}: {
+  width: number;
+  lineStyle: DrawingLineStyle;
+  onChange(change: { width: number } | { lineStyle: DrawingLineStyle }): void;
+}) {
+  const dash = lineStyle === 'dashed' ? '4 2' : lineStyle === 'dotted' ? '1 2' : undefined;
+  return (
+    <div className={styles.lineRow}>
+      <ChoiceButton
+        name="Levels line thickness"
+        value={`${width}px`}
+        wide
+        mark={
+          <svg width="52" height="6" viewBox="0 0 52 6" aria-hidden>
+            <path d="M0 3h52" stroke="currentColor" strokeWidth={width} />
+          </svg>
+        }
+      >
+        {(close) => (
+          <div className={styles.endEditor}>
+            <LineWidths
+              width={width}
+              onWidth={(next) => {
+                close();
+                if (next !== width) onChange({ width: next });
               }}
-            >
-              <EndIcon side={side} end={choice} />
-            </button>
-          ))}
-        </fieldset>
-      )}
+            />
+          </div>
+        )}
+      </ChoiceButton>
+      <ChoiceButton
+        name="Levels line style"
+        value={STYLE_NAMES[lineStyle]}
+        mark={
+          <svg width="20" height="4" viewBox="0 0 20 4" aria-hidden>
+            <path d="M0 2h20" stroke="currentColor" strokeDasharray={dash} />
+          </svg>
+        }
+      >
+        {(close) => (
+          <div className={styles.endEditor}>
+            <LineStyles
+              lineStyle={lineStyle}
+              onStyle={(next) => {
+                close();
+                if (next !== lineStyle) onChange({ lineStyle: next });
+              }}
+            />
+          </div>
+        )}
+      </ChoiceButton>
     </div>
   );
 }

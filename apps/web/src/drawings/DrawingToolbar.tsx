@@ -6,7 +6,9 @@ import {
   CHANNEL_TOOLS,
   CONTENT_TOOLS,
   type DrawingTool,
+  FIB_TOOLS,
   isAnnotationTool,
+  isFibTool,
   isGeometricTool,
   isIconTool,
   isMeasurerTool,
@@ -64,13 +66,17 @@ export const CURSOR_NAMES: Record<CursorMode, string> = {
 
 const CURSOR_ORDER: readonly CursorMode[] = ['cross', 'dot', 'arrow', 'eraser'];
 
-/** The Lines tools' shortcuts, as the user's screenshot of TradingView's menu lists them. */
+/**
+ * The Lines tools' shortcuts, and the Fib retracement's (D7a), as the user's screenshots of
+ * TradingView's menus list them.
+ */
 export const TOOL_KEYS: Partial<Record<DrawingTool, string>> = {
   'trend-line': 'T',
   'horizontal-line': 'H',
   'horizontal-ray': 'J',
   'vertical-line': 'V',
   'cross-line': 'C',
+  'fib-retracement': 'F',
 };
 
 /**
@@ -118,6 +124,7 @@ export function hideTitle(prefs: Pick<ToolbarPrefs, 'hideMode' | 'hideOn'>): str
 type MenuName =
   | 'cursors'
   | 'lines'
+  | 'fibs'
   | 'measurers'
   | 'shapes'
   | 'annotation'
@@ -135,6 +142,13 @@ const TREND_SECTIONS: readonly ToolSection[] = [
   { name: 'Channels', tools: CHANNEL_TOOLS },
   { name: 'Pitchforks', tools: PITCHFORK_TOOLS },
 ];
+
+/**
+ * The Gann and Fibonacci tools' menu: its Fibonacci section, in TradingView's order (the user's
+ * screenshot of 24 December 2026): the retracement, the extension and the channel (D7a). The
+ * others of that section and the Gann one aren't here yet (docs/SPEC.md §8, D7c to D7e).
+ */
+const FIB_SECTIONS: readonly ToolSection[] = [{ name: 'Fibonacci', tools: FIB_TOOLS }];
 
 /**
  * The Forecasting and measurement tools' menu: its Measurers section ("With measurers, you can
@@ -168,10 +182,11 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
 
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
- * (Lines, D1; Channels and Pitchforks, D2), the forecasting and measurement tools (the
- * Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the
- * annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost, D5c), each group's
- * button holding its last choice and a tab opening its menu; the Icons group (D5d1), its button
+ * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (the retracement,
+ * extension and channel, D7a), the forecasting and measurement tools (the Measurers, D6a), the
+ * geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the Text,
+ * D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last choice
+ * and a tab opening its menu; the Icons group (D5d1), its button
  * placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom in, and
  * Zoom out while there's a view to go back to (D6a); then the magnet (weak or strong), Keep
  * drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide indicators,
@@ -186,6 +201,7 @@ export function DrawingToolbar() {
   const anchors = {
     cursors: useRef<HTMLDivElement>(null),
     lines: useRef<HTMLDivElement>(null),
+    fibs: useRef<HTMLDivElement>(null),
     measurers: useRef<HTMLDivElement>(null),
     shapes: useRef<HTMLDivElement>(null),
     annotation: useRef<HTMLDivElement>(null),
@@ -199,6 +215,9 @@ export function DrawingToolbar() {
   const drawingLine = tool !== null && (TREND_LINE_TOOLS as readonly string[]).includes(tool);
   const CursorIcon = CURSOR_ICONS[prefs.cursor];
   const LineIcon = TOOL_ICONS[lineTool];
+  const fibTool = prefs.fibTool;
+  const drawingFib = isFibTool(tool);
+  const FibIcon = TOOL_ICONS[fibTool];
   const measurerTool = prefs.measurerTool;
   const drawingMeasurer = isMeasurerTool(tool);
   const MeasurerIcon = TOOL_ICONS[measurerTool];
@@ -278,7 +297,18 @@ export function DrawingToolbar() {
       >
         <LineIcon />
       </Group>
-      {/* TradingView's Gann and Fibonacci tools and its patterns aren't ours (SPEC §3). */}
+      <Group
+        anchor={anchors.fibs}
+        label={toolTitle(fibTool)}
+        menuLabel="Gann and Fibonacci tools"
+        pressed={drawingFib}
+        menuOpen={menu === 'fibs'}
+        onClick={() => drawingStore.setTool(drawingFib ? null : fibTool)}
+        onMenu={() => toggle('fibs')}
+      >
+        <FibIcon />
+      </Group>
+      {/* TradingView's patterns, its next group, aren't ours (SPEC §3). */}
       <Group
         anchor={anchors.measurers}
         label={toolTitle(measurerTool)}
@@ -446,6 +476,17 @@ export function DrawingToolbar() {
       {menu === 'lines' && (
         <ToolMenu anchor={anchors.lines} toolbar={toolbar} label="Trend line tools" onClose={close}>
           {sections(TREND_SECTIONS)}
+        </ToolMenu>
+      )}
+      {menu === 'fibs' && (
+        <ToolMenu
+          anchor={anchors.fibs}
+          toolbar={toolbar}
+          label="Gann and Fibonacci tools"
+          width="fibs"
+          onClose={close}
+        >
+          {sections(FIB_SECTIONS)}
         </ToolMenu>
       )}
       {menu === 'measurers' && (
@@ -734,7 +775,7 @@ function ToolMenu({
    * alone (TradingView's, measured); the Icons panel its own (D5d1). The trend line tools'
    * menu has none.
    */
-  width?: 'wide' | 'narrow' | 'shapes' | 'annotation' | 'icons';
+  width?: 'wide' | 'narrow' | 'fibs' | 'shapes' | 'annotation' | 'icons';
   /**
    * What takes the keys once it's shown: the Icons panel's first emoji or icon (D5d1). A menu's
    * own focus, below, runs while it's still hidden and doesn't take (docs/SPEC.md §11).

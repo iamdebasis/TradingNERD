@@ -23,6 +23,9 @@ describe('the drawing tools’ keys', () => {
     expect(key('KeyJ', '∆', { alt: true })).toEqual({ kind: 'tool', tool: 'horizontal-ray' });
     expect(key('KeyV', '√', { alt: true })).toEqual({ kind: 'tool', tool: 'vertical-line' });
     expect(key('KeyC', 'ç', { alt: true })).toEqual({ kind: 'tool', tool: 'cross-line' });
+    // The retracement's, TradingView's too (its Charting Library's Shortcuts page; D7a).
+    expect(key('KeyF', 'ƒ', { alt: true })).toEqual({ kind: 'tool', tool: 'fib-retracement' });
+    expect(key('KeyF', 'Ï', { alt: true, shift: true })).toBeNull();
     // ⌥A is Create alert's, ⌥R the chart's reset.
     expect(key('KeyA', 'å', { alt: true })).toBeNull();
     expect(key('KeyR', '®', { alt: true })).toBeNull();

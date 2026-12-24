@@ -15,6 +15,7 @@ import {
   hasText,
   hasTextColor,
   hasWidth,
+  lineColors,
   severalStyle,
   sizedText,
   withFill,
@@ -114,6 +115,45 @@ describe('every shape’s line on the floating toolbar (D4b)', () => {
     const set = withLine([box, circle], { lineStyle: 'dotted' });
     expect(set.map((drawing) => drawing.style.lineStyle)).toEqual(['dotted', 'solid']);
     expect(set[1]).toEqual(circle);
+  });
+});
+
+describe('a Fib tool’s lines on the floating toolbar (D7a)', () => {
+  const fib = make('f', 'fib-retracement', '#808080');
+  const widths = (drawing: Drawing | undefined) => [
+    ...new Set(drawing?.style.levels.map((level) => level.width)),
+  ];
+
+  it('have a rainbow for a color while they differ, one color once it’s set', () => {
+    expect(severalStyle([fib]).line?.color.mixed).toBe(true);
+    const [set] = withLineColor([fib], '#2962FF');
+    if (!set) throw new Error('Not set');
+    expect([...new Set(lineColors(set))]).toEqual(['#2962FF']);
+    expect(severalStyle([set]).line?.color).toEqual({ value: '#2962FF', mixed: false });
+  });
+
+  it('leave out a channel’s main line, which it doesn’t draw', () => {
+    const channel = make('c', 'fib-channel', '#123456');
+    expect(lineColors(channel)).toHaveLength(channel.style.levels.length);
+    expect(lineColors(channel)).not.toContain('#123456');
+    expect(lineColors(fib)).toHaveLength(fib.style.levels.length + 1);
+    // Any other tool's is its main line's, a pitchfork's levels' own.
+    expect(lineColors(make('p', 'pitchfork', '#F23645'))).toEqual(['#F23645']);
+  });
+
+  it('take a thickness together, the trend line’s style and a channel’s left as they are', () => {
+    const channel = make('c', 'fib-channel');
+    const set = withLine([fib, channel], { width: 4, lineStyle: 'dotted' });
+    expect(set[0]?.style).toMatchObject({ width: 4, lineStyle: 'dashed' });
+    expect(widths(set[0])).toEqual([4]);
+    expect(set[1]).toBe(channel);
+    expect(hasLineStyle('fib-retracement')).toBe(false);
+    expect(hasWidth('fib-channel')).toBe(false);
+    // A pitchfork's levels keep theirs.
+    const pitchfork = make('p', 'pitchfork');
+    const [wide] = withLine([pitchfork], { width: 4 });
+    expect(wide?.style.width).toBe(4);
+    expect(wide?.style.levels).toEqual(pitchfork.style.levels);
   });
 });
 

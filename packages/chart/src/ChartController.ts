@@ -299,6 +299,15 @@ function indexOfTime(bars: readonly Bar[], time: number): number {
   return -1;
 }
 
+/** A Fib tool's label or level's text as painted (the debug state's; D7a). */
+interface LevelTextShown {
+  value: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /**
  * A view Zoom in left, for Zoom out to go back to (D6a): the bars shown, and the prices and
  * auto-scale of the pane it zoomed into, on that pane's scale series.
@@ -1154,6 +1163,11 @@ export class ChartController {
     return this.drawings.pickedCell(id);
   }
 
+  /** The level typed in now on a Fib retracement or extension (D7a), one of its style's levels. */
+  drawingTypingLevel(id: string): number | null {
+    return this.drawings.typingLevel(id);
+  }
+
   /**
    * Picks a cell of the Table selected alone, or none (D5c): Tab's next cell while it's typed in.
    */
@@ -1285,6 +1299,21 @@ export class ChartController {
         box: { left: number; top: number; right: number; bottom: number };
         picture: 'loading' | 'in' | 'none' | null;
       } | null;
+      /**
+       * A Fib tool's shown levels as painted now (D7a), in the order of its dialog: each one's
+       * ends, its label and its text ("+ Add text" while it shows; the field over the chart shows
+       * the one typed in), and where its line is left out round them; null for any other drawing.
+       */
+      levels:
+        | {
+            index: number;
+            price: number | null;
+            ends: Pt[];
+            label: LevelTextShown | null;
+            text: (LevelTextShown & { placeholder: boolean }) | null;
+            gaps: { left: number; top: number; right: number; bottom: number }[];
+          }[]
+        | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1377,6 +1406,28 @@ export class ChartController {
             box: frame(shape.image.box),
             picture: shape.drawing.image ? this.images.stateOf(shape.drawing.image.file) : null,
           },
+          levels:
+            shape.levels?.map((level) => {
+              const texts = this.drawings.levelTexts(shape, level);
+              const shown = ({ lines, left, top: y, width, height }: TextField) => ({
+                value: lines[0] ?? '',
+                left,
+                top: y + top,
+                width,
+                height,
+              });
+              return {
+                index: level.index,
+                price: level.price,
+                ends: level.ends.map(move),
+                label: texts.label && shown(texts.label),
+                text: texts.text && {
+                  ...shown(texts.text),
+                  placeholder: texts.text.placeholder,
+                },
+                gaps: texts.gaps.map(frame),
+              };
+            }) ?? null,
         };
       }),
     );

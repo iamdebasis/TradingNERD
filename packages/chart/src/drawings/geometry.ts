@@ -177,9 +177,13 @@ export function angleOf(a: Pt, b: Pt): number {
  * A line style's dashes at a width: "2 3" dotted and "6 4" dashed at the default 2 px (the
  * third-party capture's), in step with the width (provisional, §11).
  */
-export function dashOf(style: DrawingLineStyle, width: number): number[] {
+export function dashOf(
+  style: DrawingLineStyle,
+  width: number,
+  dash: readonly [number, number] = [3, 2],
+): number[] {
   if (style === 'dotted') return [width, width * 1.5];
-  if (style === 'dashed') return [width * 3, width * 2];
+  if (style === 'dashed') return [width * dash[0], width * dash[1]];
   return [];
 }
 

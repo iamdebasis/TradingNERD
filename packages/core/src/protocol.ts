@@ -54,8 +54,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     Date range's Extend top and bottom (`extendTop`, `extendBottom`), a Date and price range's
  *     `border` and a measurer's label switch (`label.filled`) in every drawing's style, and the
  *     Volume among its stats (`stats.volume`).
+ * 31: the first Fib tools (D7a): the Fib retracement, the Trend-based fib extension and the Fib
+ *     channel, with their settings (`fib` in every drawing's style) and a text on each level
+ *     (`text` in every level).
  */
-export const PROTOCOL_VERSION = 30;
+export const PROTOCOL_VERSION = 31;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

@@ -2,7 +2,8 @@ import type { DrawingTool } from '@tradingnerd/core';
 
 /**
  * The drawing tools' keys (docs/SPEC.md §5.27): TradingView's ⌥T, ⌥H, ⌥J, ⌥V and ⌥C for the
- * Lines tools (the user's screenshot of its menu), ⌥⇧R for the Rectangle (D4a), Ctrl/⌘ + Z to
+ * Lines tools and ⌥F for the Fib retracement (D7a; the user's screenshots of its menus), ⌥⇧R
+ * for the Rectangle (D4a), Ctrl/⌘ + Z to
  * undo and Ctrl+Y or ⌘⇧Z to redo, Ctrl+Alt+H (⌘⌥H) to hide every drawing, Escape to let go,
  * Delete (a Mac's delete key is Backspace) to remove the selection, and Ctrl/⌘ + C and V to copy
  * and paste drawings (D3a; Charting Library shortcuts: "Copy selected object", "Paste object"),
@@ -26,6 +27,7 @@ const ALT_TOOLS: Record<string, DrawingTool> = {
   KeyJ: 'horizontal-ray',
   KeyV: 'vertical-line',
   KeyC: 'cross-line',
+  KeyF: 'fib-retracement',
 };
 
 type KeyInput = Pick<KeyboardEvent, 'key' | 'code' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>;

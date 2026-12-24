@@ -23,6 +23,8 @@ import {
   drawingName,
   drawingsFileOf,
   drawingsKey,
+  FIB_LEVELS,
+  FIB_TOOLS,
   GEOMETRIC_TOOLS,
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
@@ -35,6 +37,7 @@ import {
   isBrushTool,
   isClickTool,
   isContentTool,
+  isFibTool,
   isGeometricTool,
   isIconTool,
   isImageFile,
@@ -43,12 +46,14 @@ import {
   isNoteTool,
   isShapeTool,
   layoutDrawingOf,
+  levelText,
   MAX_DRAWING_NAME,
   MAX_DRAWING_POINTS,
   MAX_DRAWING_TEXT,
   MAX_DRAWINGS_PER_SYMBOL,
   MAX_IMAGE_PIXELS,
   MAX_IMAGE_SIDE,
+  MAX_LEVEL_TEXT,
   MAX_WRAP_WIDTH,
   MEASURER_TOOLS,
   MIN_IMAGE_SIDE,
@@ -78,6 +83,7 @@ import {
   toolClicks,
   visibilityRowOf,
   visibleOn,
+  withLineWidth,
 } from './drawings.ts';
 import { styleWithoutText } from './drawingTemplates.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
@@ -172,7 +178,7 @@ describe('a stored drawing', () => {
     const base = JSON.parse(JSON.stringify(line()));
     expect(parseDrawing({ ...base, points: [base.points[0]] })).toBeNull();
     expect(parseDrawing({ ...base, points: [base.points[0], { time: 1, price: NaN }] })).toBeNull();
-    expect(parseDrawing({ ...base, tool: 'fib-retracement' })).toBeNull();
+    expect(parseDrawing({ ...base, tool: 'elliott-wave' })).toBeNull();
     expect(parseDrawing({ ...base, id: 'a b' })).toBeNull();
     expect(parseDrawing({ ...base, pane: '' })).toBeNull();
   });
@@ -402,7 +408,7 @@ describe('the channels and pitchforks (D2)', () => {
     expect(style.fill).toEqual({ on: true, color: '#2962FF33' });
     expect(style.levels.map((level) => level.coeff)).toEqual([-0.25, 0.25, 0.5, 0.75, 1.25]);
     expect(style.levels.filter((level) => level.visible)).toEqual([
-      { coeff: 0.5, visible: true, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed' },
+      { coeff: 0.5, visible: true, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed', text: '' },
     ]);
     expect([style.text.alignH, style.text.alignV, style.text.size]).toEqual(['left', 'bottom', 14]);
   });
@@ -675,6 +681,7 @@ describe('the geometric shapes (D4a)', () => {
     ]);
     expect(DRAWING_TOOLS).toEqual([
       ...TREND_LINE_TOOLS,
+      ...FIB_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1115,8 +1122,11 @@ describe('the Text (D5a)', () => {
   });
 
   it('takes typing on the chart in the lines with text, a rectangle, a circle and an ellipse too, and nowhere else', () => {
-    // And D5b's Note, Callout and Comment; D5c's Table, in its cells, and Signpost.
-    expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].typing)).toEqual([
+    // And D5b's Note, Callout and Comment; D5c's Table, in its cells, and Signpost. D7a's Fib
+    // retracement and extension have their levels' texts typed on instead (`levelText`).
+    expect(
+      DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].typing && !TOOL_OPTIONS[tool].levelText),
+    ).toEqual([
       ...LINES_TYPED_ON,
       'rectangle',
       'circle',
@@ -2056,9 +2066,9 @@ describe('the measurers: the Price range, the Date range and the Date and price 
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the pitchforks, in the toolbar’s order, with TradingView’s names', () => {
+  it('come after the Fib tools, in the toolbar’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('inside-pitchfork');
+    const from = DRAWING_TOOLS.indexOf('fib-channel');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2186,9 +2196,214 @@ describe('the measurers: the Price range, the Date range and the Date and price 
     expect(red.style.color).toBe('#F23645');
     expect(red.style.fill).toEqual({ on: true, color: '#2962FF26' });
   });
+});
 
-  it('is protocol 30', () => {
-    expect(PROTOCOL_VERSION).toBe(30);
+describe('the Fib retracement, the Trend-based fib extension and the Fib channel (D7a)', () => {
+  const at = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + i }));
+
+  it('come after the lines, channels and pitchforks, with the names TradingView’s menu has', () => {
+    expect([...FIB_TOOLS]).toEqual(['fib-retracement', 'trend-based-fib-extension', 'fib-channel']);
+    const first = DRAWING_TOOLS.indexOf('fib-retracement');
+    expect(DRAWING_TOOLS[first - 1]).toBe('inside-pitchfork');
+    expect(DRAWING_TOOLS[first + 3]).toBe('price-range');
+    expect(FIB_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Fib retracement',
+      'Trend-based fib extension',
+      'Fib channel',
+    ]);
+    expect(DRAWING_TOOLS.filter(isFibTool)).toEqual([...FIB_TOOLS]);
+    expect(FIB_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 3, 3]);
+  });
+
+  it('start with TradingView’s 24 levels, eleven of them on, in its dialog’s order', () => {
+    expect(FIB_LEVELS.map((level) => level.coeff).join(' ')).toBe(
+      '0 0.236 0.382 0.5 0.618 0.786 1 1.618 2.618 3.618 4.236 ' +
+        '1.272 1.414 2.272 2.414 2 3 3.272 3.414 4 4.272 4.414 4.618 4.764',
+    );
+    expect(FIB_LEVELS.map((level) => level.visible)).toEqual(
+      Array.from({ length: 24 }, (_, i) => i < 11),
+    );
+    expect(FIB_LEVELS.slice(0, 11).map((level) => level.color)).toEqual([
+      '#808080',
+      '#F23645',
+      '#FF9800',
+      '#4CAF50',
+      '#089981',
+      '#00BCD4',
+      '#808080',
+      '#2962FF',
+      '#F23645',
+      '#9C27B0',
+      '#E91E63',
+    ]);
+    for (const tool of FIB_TOOLS) {
+      const { levels } = defaultDrawingStyle(tool);
+      expect(levels).toEqual(FIB_LEVELS);
+      expect(levels.every((l) => l.width === 2 && l.lineStyle === 'solid' && l.text === '')).toBe(
+        true,
+      );
+    }
+  });
+
+  it('start as the Charting Library’s: a grey dashed trend line, bands at 20%, labels at the left', () => {
+    for (const tool of FIB_TOOLS) {
+      const style = defaultDrawingStyle(tool);
+      expect(style).toMatchObject({
+        color: '#808080',
+        width: 2,
+        lineStyle: 'dashed',
+        lineVisible: true,
+        extendLeft: false,
+        extendRight: false,
+        fill: { on: true, color: '#00000033' },
+      });
+      expect(style.fib).toEqual({
+        reverse: false,
+        showPrices: true,
+        showLevels: true,
+        percents: false,
+        labelH: 'left',
+        labelV: 'middle',
+        showText: true,
+        textH: 'center',
+        textV: 'middle',
+        size: 12,
+        logScale: false,
+      });
+    }
+  });
+
+  it('offer what each dialog and toolbar has: no Trend line, Reverse or Text for a channel', () => {
+    for (const tool of ['fib-retracement', 'trend-based-fib-extension'] as const) {
+      expect(TOOL_OPTIONS[tool]).toMatchObject({
+        text: false,
+        levels: true,
+        fill: 'opacity',
+        extendMenu: true,
+        hideLine: true,
+        reverse: true,
+        levelText: true,
+        typing: true,
+        coordinates: true,
+        // "— 2px" on the floating toolbar, no Line style.
+        toolbarWidth: true,
+        toolbarLineStyle: false,
+      });
+    }
+    expect(TOOL_OPTIONS['fib-channel']).toMatchObject({
+      text: false,
+      levels: true,
+      fill: 'opacity',
+      extendMenu: true,
+      hideLine: false,
+      reverse: false,
+      levelText: false,
+      typing: false,
+      coordinates: true,
+      toolbarWidth: false,
+      toolbarLineStyle: false,
+    });
+  });
+
+  it('leave every other tool’s toolbar lines, levels’ texts and settings as they were', () => {
+    for (const tool of DRAWING_TOOLS.filter((each) => !isFibTool(each))) {
+      expect(TOOL_OPTIONS[tool]).toMatchObject({
+        reverse: false,
+        levelText: false,
+        toolbarWidth: true,
+        toolbarLineStyle: true,
+      });
+      expect(defaultDrawingStyle(tool).levels.every((level) => level.text === '')).toBe(true);
+    }
+  });
+
+  it('read back as written: levels with their texts, and every setting', () => {
+    const drawing = newDrawing('a', 'fib-retracement', at(2), null);
+    drawing.style.levels[4] = {
+      coeff: 0.65,
+      visible: false,
+      color: '#11223380',
+      width: 4,
+      lineStyle: 'dotted',
+      text: 'golden pocket',
+    };
+    drawing.style.fib = {
+      reverse: true,
+      showPrices: false,
+      showLevels: false,
+      percents: true,
+      labelH: 'right',
+      labelV: 'bottom',
+      showText: false,
+      textH: 'left',
+      textV: 'top',
+      size: 20,
+      logScale: true,
+    };
+    expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+  });
+
+  it('read a setting that’s missing or wrong as its default, a level’s text as one line of 50', () => {
+    const style = parseDrawingStyle(
+      {
+        fib: { reverse: 'yes', labelH: 'middle', labelV: 'left', size: 900, percents: true },
+        levels: [{ text: `one\r\ntwo\n${'x'.repeat(80)}` }, { text: 7 }],
+      },
+      'fib-retracement',
+    );
+    expect(style.fib).toEqual({
+      ...defaultDrawingStyle('fib-retracement').fib,
+      percents: true,
+      size: 100,
+    });
+    expect(style.levels[0]?.text).toBe(`one two ${'x'.repeat(42)}`);
+    expect(style.levels[1]?.text).toBe('');
+    expect(style.levels).toHaveLength(24);
+    expect(levelText('a b  c ')).toBe('a b  c ');
+    expect(levelText('y'.repeat(51))).toHaveLength(MAX_LEVEL_TEXT);
+  });
+
+  it('read an older file’s levels (before protocol 31) without a text', () => {
+    const stored = JSON.parse(JSON.stringify(newDrawing('a', 'pitchfork', at(3), null))) as {
+      style: { levels: { text?: string }[]; fib?: unknown };
+    };
+    for (const level of stored.style.levels) delete level.text;
+    delete stored.style.fib;
+    expect(parseDrawing(stored)).toEqual(newDrawing('a', 'pitchfork', at(3), null));
+  });
+
+  it('keep their settings and levels their own when copied', () => {
+    const style = defaultDrawingStyle('fib-channel');
+    const copy = copyStyle(style);
+    copy.fib.size = 20;
+    (copy.levels[0] as DrawingLevel).text = 'mine';
+    expect(style.fib.size).toBe(12);
+    expect(style.levels[0]?.text).toBe('');
+    expect(defaultDrawingStyle('fib-channel').fib.size).toBe(12);
+  });
+
+  it('take one color on their trend line and every level, the bands’ opacity kept', () => {
+    const drawing = newDrawing('a', 'fib-retracement', at(2), null);
+    const red = recolorDrawing(drawing, '#F23645');
+    expect(red.style.color).toBe('#F23645');
+    expect(new Set(red.style.levels.map((level) => level.color))).toEqual(new Set(['#F23645']));
+    expect(red.style.fill).toEqual({ on: true, color: '#00000033' });
+  });
+
+  it('take one thickness on their trend line and every level; a pitchfork’s its median alone', () => {
+    const fib = withLineWidth(defaultDrawingStyle('fib-retracement'), 'fib-retracement', 4);
+    expect(fib.width).toBe(4);
+    expect(new Set(fib.levels.map((level) => level.width))).toEqual(new Set([4]));
+    const fork = withLineWidth(defaultDrawingStyle('pitchfork'), 'pitchfork', 4);
+    expect(fork.width).toBe(4);
+    expect(new Set(fork.levels.map((level) => level.width))).toEqual(new Set([2]));
+    // The style given is left as it was.
+    expect(defaultDrawingStyle('fib-retracement').levels[0]?.width).toBe(2);
+  });
+
+  it('is protocol 31', () => {
+    expect(PROTOCOL_VERSION).toBe(31);
   });
 });
 

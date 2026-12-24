@@ -55,10 +55,14 @@ export function templateName(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-/** The style a template, or a tool's last style, keeps: the drawing's, its text left out. */
+/**
+ * The style a template, or a tool's last style, keeps: the drawing's, its text left out, and the
+ * texts on a Fib tool's levels with it (D7a).
+ */
 export function styleWithoutText(style: DrawingStyle): DrawingStyle {
   const kept = copyStyle(style);
   kept.text.value = '';
+  for (const level of kept.levels) level.text = '';
   return kept;
 }
 
@@ -88,13 +92,16 @@ export function sameStyle(a: DrawingStyle, b: DrawingStyle): boolean {
 
 /**
  * A drawing in a template's style, or its tool's defaults ("Apply default drawing template"):
- * its own text, points, visibility, lock and place kept. The same drawing back when its style
- * is that one already.
+ * its own text, its levels' texts (each on the level in its place), points, visibility, lock
+ * and place kept. The same drawing back when its style is that one already.
  */
 export function applyDrawingStyle(drawing: Drawing, style: DrawingStyle): Drawing {
   if (sameStyle(drawing.style, style)) return drawing;
   const next = copyStyle(style);
   next.text.value = drawing.style.text.value;
+  next.levels.forEach((level, i) => {
+    level.text = drawing.style.levels[i]?.text ?? '';
+  });
   return { ...drawing, style: next };
 }
 

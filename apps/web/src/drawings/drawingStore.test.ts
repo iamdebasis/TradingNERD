@@ -1065,6 +1065,18 @@ describe('the left toolbar’s state', () => {
     expect(sanitizeToolbar({ lineTool: 'circle' }).lineTool).toBe('trend-line');
   });
 
+  it('remembers the last Fib tool as the Gann and Fibonacci tools’ choice (D7a)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    expect(store.get().prefs.fibTool).toBe('fib-retracement');
+    store.setTool('fib-channel');
+    store.setTool('ray');
+    const again = new DrawingStore(new FakeGateway()).get().prefs;
+    expect(again.fibTool).toBe('fib-channel');
+    expect(again.lineTool).toBe('ray');
+    expect(sanitizeToolbar({ fibTool: 'ray' }).fibTool).toBe('fib-retracement');
+    expect(sanitizeToolbar({ lineTool: 'fib-channel' }).lineTool).toBe('trend-line');
+  });
+
   it('keeps a brush or a path as the geometric shapes’ choice too (D4b)', () => {
     const store = new DrawingStore(new FakeGateway());
     store.setTool('highlighter');
@@ -1468,6 +1480,64 @@ describe('the notes typed on the chart (D5b)', () => {
   });
 });
 
+describe('a Fib tool’s levels typed on (D7a)', () => {
+  const SYMBOL = 'BINANCE:XRPUSDT';
+  const at = { time: 1_700_000_000, price: 1 };
+  const to = { time: 1_700_003_600, price: 2 };
+  const fib = (id = 'f'): Drawing => newDrawing(id, 'fib-retracement', [at, to]);
+  const texts = (store: DrawingStore) =>
+    store.get().drawings[0]?.style.levels.map((level) => level.text);
+
+  it('takes what’s typed on its level alone, one undo step, then saves', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store);
+    store.edit([fib()]);
+    store.beginTyping('f', null, { level: 2 });
+    expect(store.get().typingLevel).toBe(2);
+    store.typed('f', 'Entry');
+    store.typed('f', 'Entry zone');
+    expect(texts(store)?.slice(0, 4)).toEqual(['', '', 'Entry zone', '']);
+    // The levels' text alone: the drawing's own stays empty.
+    expect(store.get().drawings[0]?.style.text.value).toBe('');
+    store.endTyping();
+    expect(store.get().typingLevel).toBeNull();
+    await store.whenSaved();
+    expect(gateway.held.get(SYMBOL)?.[0]?.style.levels[2]?.text).toBe('Entry zone');
+    store.undo();
+    expect(texts(store)?.every((text) => text === '')).toBe(true);
+    store.redo();
+    expect(texts(store)?.[2]).toBe('Entry zone');
+  });
+
+  it('keeps it to one line of 50 characters, as TradingView’s blog says', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([fib()]);
+    store.beginTyping('f', null, { level: 0 });
+    store.typed('f', 'Stop\nhere');
+    expect(texts(store)?.[0]).toBe('Stop here');
+    store.typed('f', 'x'.repeat(60));
+    expect(texts(store)?.[0]).toBe('x'.repeat(50));
+  });
+
+  it('types on no level of a channel or of another drawing', async () => {
+    const store = storeOf(new FakeGateway());
+    await ready(store);
+    store.edit([newDrawing('r', 'rectangle', [at, to])]);
+    store.beginTyping('r', null, { level: 1 });
+    expect(store.get().typingLevel).toBeNull();
+    store.typed('r', 'Zone');
+    expect(store.get().drawings[0]?.style.text.value).toBe('Zone');
+    // A level the drawing doesn't have takes nothing.
+    store.edit([fib()]);
+    store.beginTyping('f', null, { level: 99 });
+    const before = store.get().drawings;
+    store.typed('f', 'Nowhere');
+    expect(store.get().drawings).toBe(before);
+  });
+});
+
 describe('a Table typed in, and its rows and columns (D5c)', () => {
   const SYMBOL = 'BINANCE:XRPUSDT';
   const at = { time: 1_700_000_000, price: 1 };
@@ -1495,7 +1565,7 @@ describe('a Table typed in, and its rows and columns (D5c)', () => {
     const store = storeOf(gateway);
     await ready(store);
     store.edit([newDrawing('g', 'table', [at])]);
-    store.beginTyping('g', null, { row: 0, column: 0 });
+    store.beginTyping('g', null, { cell: { row: 0, column: 0 } });
     expect(store.get().typingCell).toEqual({ row: 0, column: 0 });
     store.typed('g', 'Entry');
     store.typeInCell({ row: 0, column: 1 });
@@ -1518,7 +1588,7 @@ describe('a Table typed in, and its rows and columns (D5c)', () => {
     const store = storeOf(new FakeGateway());
     await ready(store);
     store.edit([newDrawing('r', 'rectangle', [at, { time: 1_700_003_600, price: 2 }])]);
-    store.beginTyping('r', null, { row: 0, column: 0 });
+    store.beginTyping('r', null, { cell: { row: 0, column: 0 } });
     expect(store.get().typingCell).toBeNull();
     store.typeInCell({ row: 1, column: 1 });
     expect(store.get().typingCell).toBeNull();
@@ -1574,7 +1644,7 @@ describe('a Table typed in, and its rows and columns (D5c)', () => {
     const store = storeOf(new FakeGateway());
     await ready(store);
     store.edit([lettered()]);
-    store.beginTyping('g', null, { row: 1, column: 1 });
+    store.beginTyping('g', null, { cell: { row: 1, column: 1 } });
     store.typed('g', 'E2');
     store.removeTableLine('g', 'row', { row: 1, column: 1 });
     expect(store.get().typing).toBeNull();

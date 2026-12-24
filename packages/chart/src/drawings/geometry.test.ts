@@ -90,6 +90,12 @@ describe('dashOf', () => {
     expect(dashOf('dashed', 2)).toEqual([6, 4]);
     expect(dashOf('dashed', 1)).toEqual([3, 2]);
   });
+
+  it('takes a dash and a gap of its own, for a dashed line alone (a Fib’s, D7a)', () => {
+    expect(dashOf('dashed', 2, [5, 6])).toEqual([10, 12]);
+    expect(dashOf('dotted', 2, [5, 6])).toEqual([2, 3]);
+    expect(dashOf('solid', 2, [5, 6])).toEqual([]);
+  });
 });
 
 describe('formatDuration', () => {
