@@ -6,6 +6,7 @@ import {
   dispatchWheel,
   expect,
   indexAtX,
+  NOW,
   openChart,
   paneOrigin,
   settle,
@@ -187,12 +188,23 @@ test('dragging the chart pans it bar for bar', async ({ page }) => {
 
 test('a quick flick keeps gliding after release', async ({ page }) => {
   const { origin } = await open(page);
+  // Lightweight Charts glides only if the button comes up within 50 ms of the last move, by the
+  // page's clock (measured 2026-12-24: at 50 ms it glides, at 51 it doesn't). On the real clock a
+  // busy machine can hold the release longer, so the clock the fixtures pin at NOW is paused, and
+  // runs only as the test runs it: a frame between moves of 40 px (docs/SPEC.md §11, item 432).
+  await page.clock.pauseAt(NOW);
   await page.mouse.move(origin.x + 700, origin.y + 400);
   await page.mouse.down();
-  for (let i = 1; i <= 6; i++) await page.mouse.move(origin.x + 700 + i * 40, origin.y + 400);
+  for (let i = 1; i <= 6; i++) {
+    await page.clock.runFor(16);
+    await page.mouse.move(origin.x + 700 + i * 40, origin.y + 400);
+  }
+  await page.clock.runFor(16);
   await page.mouse.up();
-  const released = await settled(page);
-  await page.waitForTimeout(400);
+  // Two frames to draw the release, then 400 ms of the glide.
+  await page.clock.runFor(32);
+  const released = await chartState(page);
+  await page.clock.runFor(400);
   const later = await chartState(page);
   // Still moving toward older bars after the button came up.
   expect(range(later).to).toBeLessThan(range(released).to - 1);
