@@ -36,6 +36,13 @@ export function matchingVersions(
   );
 }
 
+/** A diff's view model, then its documents: disposing it first cancels a diff still computing. */
+function disposeView(view: Monaco.editor.IDiffEditorViewModel | null) {
+  view?.dispose();
+  view?.model.original.dispose();
+  view?.model.modified.dispose();
+}
+
 /**
  * Version history… (the script name's menu): every save of one of My scripts, newest first,
  * found by its date and time; the one picked beside the one before it, the differences marked,
@@ -65,6 +72,7 @@ export function VersionHistoryDialog({
   const [codes, setCodes] = useState<{ before: string; after: string } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const diff = useRef<Monaco.editor.IStandaloneDiffEditor | null>(null);
+  const view = useRef<Monaco.editor.IDiffEditorViewModel | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
 
   useEffect(() => {
@@ -113,7 +121,11 @@ export function VersionHistoryDialog({
     return () => abort.abort();
   }, [picked, script, scriptId]);
 
-  // Monaco's diff editor, made once, its models changed with the picked version.
+  // Monaco's diff editor, made once; its view model and documents changed with the picked version.
+  // The view model is ours to dispose, before its documents: one that setModel({ original,
+  // modified }) makes is never disposed (Monaco 0.57.0), so a diff still waiting on the worker
+  // isn't cancelled, and once its documents are gone Monaco throws "no diff result available"
+  // (docs/SPEC.md §11, item 429).
   useEffect(() => {
     let disposed = false;
     void loadMonaco().then((monaco) => {
@@ -134,11 +146,10 @@ export function VersionHistoryDialog({
     });
     return () => {
       disposed = true;
-      const models = diff.current?.getModel();
       diff.current?.dispose();
-      models?.original.dispose();
-      models?.modified.dispose();
+      disposeView(view.current);
       diff.current = null;
+      view.current = null;
     };
   }, []);
 
@@ -146,13 +157,13 @@ export function VersionHistoryDialog({
     const monaco = monacoRef.current;
     const editor = diff.current;
     if (!monaco || !editor || !codes) return;
-    const old = editor.getModel();
-    editor.setModel({
+    const old = view.current;
+    view.current = editor.createViewModel({
       original: monaco.editor.createModel(codes.before, PINE),
       modified: monaco.editor.createModel(codes.after, PINE),
     });
-    old?.original.dispose();
-    old?.modified.dispose();
+    editor.setModel(view.current);
+    disposeView(old);
   }, [codes]);
 
   useEffect(() => {

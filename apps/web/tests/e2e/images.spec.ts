@@ -781,7 +781,10 @@ test('draws its picture under the candles, its edges on device pixels, at its Tr
   await hideDrawings(page, true);
   const without = PNG.sync.read(await page.screenshot({ clip }));
   await hideDrawings(page, false);
+  // Each pixel's finding gathered, then checked once: an expect per device px, over 20,000 of
+  // them, took a minute on the Mac (docs/SPEC.md §9; §11, item 430).
   let checked = 0;
+  const notHalf: string[] = [];
   for (let y = top + 4; y < bottom - 4; y += 7) {
     for (let x = left + 4; x < right - 4; x += 9) {
       const under = colorAt(without, x, y);
@@ -790,13 +793,20 @@ test('draws its picture under the candles, its edges on device pixels, at its Tr
       // A candle's pixel: over the picture either way.
       if (!isBlue(solid)) continue;
       const expected = { r: under.r / 2, g: under.g / 2, b: (under.b + 255) / 2 };
-      expect(Math.abs(mixed.r - expected.r), `r at ${x},${y}`).toBeLessThanOrEqual(3);
-      expect(Math.abs(mixed.g - expected.g), `g at ${x},${y}`).toBeLessThanOrEqual(3);
-      expect(Math.abs(mixed.b - expected.b), `b at ${x},${y}`).toBeLessThanOrEqual(3);
+      const off = Math.max(
+        Math.abs(mixed.r - expected.r),
+        Math.abs(mixed.g - expected.g),
+        Math.abs(mixed.b - expected.b),
+      );
+      if (off > 3) notHalf.push(`${x},${y} off by ${off}`);
       checked++;
     }
   }
   expect(checked).toBeGreaterThan(40);
+  expect(
+    notHalf.slice(0, 10),
+    `${notHalf.length} of ${checked} device px not half blue, the first ten`,
+  ).toEqual([]);
   // Nothing over the picture but the candles: the grid lines crossing it are under it, as
   // TradingView's picture hides them (its blog, Adding images to the chart, June 2022).
   const near = (c: { r: number; g: number; b: number }, to: { r: number; g: number; b: number }) =>
@@ -804,18 +814,23 @@ test('draws its picture under the candles, its edges on device pixels, at its Tr
   const grid = { r: 28, g: 28, b: 28 };
   let gridUnder = 0;
   let covered = 0;
+  const notBlue: string[] = [];
   for (let y = top; y < bottom; y++) {
     for (let x = left; x < right; x++) {
       const under = colorAt(without, x, y);
       if (near(under, candle) || near(under, { r: 8, g: 153, b: 129 })) continue;
       if (near(under, { r: 242, g: 54, b: 69 })) continue;
       if (Math.max(Math.abs(under.r - grid.r), Math.abs(under.g - grid.g)) <= 2) gridUnder++;
-      expect(isBlue(colorAt(shown, x, y)), `blue at ${x},${y}`).toBe(true);
+      if (!isBlue(colorAt(shown, x, y))) notBlue.push(`${x},${y}`);
       covered++;
     }
   }
   expect(gridUnder).toBeGreaterThan(100);
   expect(covered).toBeGreaterThan(20_000);
+  expect(
+    notBlue.slice(0, 10),
+    `${notBlue.length} of ${covered} device px not blue, the first ten`,
+  ).toEqual([]);
 });
 
 test('draws a picture whose box falls between device pixels as one whose box doesn’t, put on whole ones', async ({
