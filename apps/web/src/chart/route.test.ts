@@ -52,7 +52,7 @@ describe('toChartTheme', () => {
   it('takes every chart color from the design tokens', () => {
     expect(toChartTheme(darkTheme)).toEqual({
       background: '#0F0F0F',
-      grid: '#1C1C1C',
+      grid: 'rgba(242, 242, 242, 0.06)',
       axisText: '#B8B8B8',
       crosshair: '#9C9C9C',
       crosshairLabel: '#3D3D3D',

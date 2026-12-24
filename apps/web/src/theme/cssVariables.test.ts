@@ -7,7 +7,7 @@ describe('darkTheme', () => {
     expect(darkTheme.color).toEqual({
       bg: '#0F0F0F',
       gutter: '#2E2E2E',
-      grid: '#1C1C1C',
+      grid: 'rgba(242, 242, 242, 0.06)',
       chip: '#3D3D3D',
       separator: '#4A4A4A',
       popup: '#1F1F1F',

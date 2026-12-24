@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { PNG } from 'pngjs';
-import { chartState, expect, hideDrawingToolbar, openChart, test } from './fixtures';
+import { chartState, expect, hideDrawingToolbar, openChart, paneOrigin, test } from './fixtures';
 
 /**
  * Pixel checks against the TradingView reference screenshot (docs/reference/01-chart-layout.png).
@@ -91,6 +91,48 @@ function boundingBox(
   return box;
 }
 
+/**
+ * The grid in `area`: its lines, the rows and columns at the grid's gray along a third of the
+ * area or more, and the grays of their crossings, with how many device px were seen (`clean`).
+ * A crossing's px is seen where it's a neutral gray, its lines run on 3 device px out on all
+ * four sides, and the background shows diagonally next to it: nothing else is drawn over it.
+ */
+function gridCrossings(img: Image, area: Box) {
+  const rows: number[] = [];
+  const cols: number[] = [];
+  for (let y = area.top; y < area.bottom; y++) {
+    let hits = 0;
+    for (let x = area.left; x < area.right; x++) if (isGray(img, x, y, GRID)) hits++;
+    if (hits > (area.right - area.left) / 3) rows.push(y);
+  }
+  for (let x = area.left; x < area.right; x++) {
+    let hits = 0;
+    for (let y = area.top; y < area.bottom; y++) if (isGray(img, x, y, GRID)) hits++;
+    if (hits > (area.bottom - area.top) / 3) cols.push(x);
+  }
+  const grays = new Set<number>();
+  let clean = 0;
+  for (const y of rows) {
+    for (const x of cols) {
+      const [r, g, b] = pixel(img, x, y);
+      const alone =
+        r === g &&
+        g === b &&
+        [-3, 3].every(
+          (d) =>
+            isGray(img, x + d, y, GRID) &&
+            isGray(img, x, y + d, GRID) &&
+            isGray(img, x + d, y + d, SURFACE) &&
+            isGray(img, x + d, y - d, SURFACE),
+        );
+      if (!alone) continue;
+      grays.add(r);
+      clean++;
+    }
+  }
+  return { rows: rows.length, cols: cols.length, clean, grays: [...grays].sort((a, b) => a - b) };
+}
+
 const near = (rgb: [number, number, number], target: [number, number, number], tolerance: number) =>
   rgb.every((channel, i) => Math.abs(channel - (target[i] ?? 0)) <= tolerance);
 
@@ -161,6 +203,35 @@ test.describe('matches the TradingView reference pixels', () => {
         expect(r === g && g === b && (r === SURFACE || r === GRID)).toBe(true);
       }
     }
+  });
+
+  test('the grid is see-through as the reference’s: its lines 28, brighter where they cross', async ({
+    page,
+  }) => {
+    // TradingView's grid (docs/SPEC.md §11, item 387): 2 device px lines at 28 on the
+    // background's 15, and every crossing 41, where its see-through lines are drawn twice. Its
+    // pane is device x 8 to 2477 and y 76 to 1863 (measured 2026-12-24): 8 px in from its edges.
+    const theirs = gridCrossings(reference, { left: 16, top: 84, right: 2470, bottom: 1856 });
+    // Ours over our pane, 8 px in from its edges too.
+    const origin = await paneOrigin(page);
+    const { paneWidth, paneHeight } = await chartState(page);
+    const mine = gridCrossings(ours, {
+      left: origin.x * 2 + 8,
+      top: origin.y * 2 + 8,
+      right: (origin.x + paneWidth) * 2 - 8,
+      bottom: (origin.y + paneHeight) * 2 - 8,
+    });
+    // Each: lines at 28, over ten each way, and over a hundred crossings of 2 × 2 device px.
+    for (const grid of [theirs, mine]) {
+      expect(grid.rows).toBeGreaterThan(20);
+      expect(grid.cols).toBeGreaterThan(20);
+      expect(grid.clean).toBeGreaterThan(400);
+    }
+    expect(theirs.grays).toEqual([41]);
+    // Ours 41 where the canvas is drawn on the GPU, as Chrome draws it, and 40 where it's drawn
+    // in software, as the browser tests draw it (both measured 2026-12-24).
+    expect(mine.grays).toHaveLength(1);
+    expect([40, 41]).toContain(mine.grays[0]);
   });
 
   test('panel corners are rounded like the reference', () => {

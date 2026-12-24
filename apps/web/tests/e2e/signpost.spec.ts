@@ -528,7 +528,9 @@ test('draws the Signpost at TradingView’s sizes, in device px at 2×', async (
   await hide(page, { drawings: false });
   const { width, height } = shown;
   // Its border (#2E2E2E), text and pole stand out from the chart and its grid's lines by more
-  // than 15 a channel; its background, the chart's, over the grid's lines doesn't.
+  // than 15 a channel; its background, the chart's, over the grid's lines doesn't. Where two
+  // lines cross (40 or 41), its border doesn't and its background does: 2 device px, too few to
+  // change the counts below.
   const changed = (x: number, y: number) => {
     const a = colorAt(shown, x, y);
     const b = colorAt(without, x, y);
