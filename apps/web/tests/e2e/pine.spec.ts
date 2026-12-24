@@ -742,6 +742,146 @@ test('the script menu as TradingView’s: Open script, Version history, Rename, 
   await expect(editor(page).getByTestId('pine-name')).toHaveText(/Faster RSI/);
 });
 
+type EditorWorkerWindow = {
+  __editorWorker: { hold(): void; release(): void; diffsAnswered: number; rejections: string[] };
+};
+
+/**
+ * Monaco's editor worker with its replies held while a test holds them, and the page's unhandled
+ * rejections recorded. A request `{ type: 0, req, method }` goes to the worker, and its reply
+ * `{ type: 1, seq }`, `seq` being the request's `req`, comes back to the `onmessage` Monaco sets
+ * (Monaco 0.57.0's webWorker.js and webWorkerServiceImpl.js).
+ */
+function holdableEditorWorker() {
+  let held = false;
+  const waiting: (() => void)[] = [];
+  const control: EditorWorkerWindow['__editorWorker'] = {
+    hold: () => {
+      held = true;
+    },
+    release: () => {
+      held = false;
+      for (const deliver of waiting.splice(0)) deliver();
+    },
+    diffsAnswered: 0,
+    rejections: [],
+  };
+  (window as unknown as EditorWorkerWindow).__editorWorker = control;
+  // Recorded, not handled: the console guard still sees each one as a page error.
+  window.addEventListener('unhandledrejection', (event) => {
+    control.rejections.push(String(event.reason?.message ?? event.reason));
+  });
+  const Original = window.Worker;
+  window.Worker = class extends Original {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options);
+      if (!/editor\.worker/.test(String(url))) return;
+      const diffs = new Set<unknown>();
+      const post = this.postMessage.bind(this) as (message: unknown, transfer?: unknown) => void;
+      this.postMessage = (
+        message: { type?: number; method?: string; req?: unknown },
+        transfer?: unknown,
+      ) => {
+        if (message?.type === 0 && message.method === '$computeDiff') diffs.add(message.req);
+        post(message, transfer);
+      };
+      let handler: ((event: MessageEvent) => void) | null = null;
+      Object.defineProperty(this, 'onmessage', {
+        get: () => handler,
+        set: (value: ((event: MessageEvent) => void) | null) => {
+          handler = value;
+        },
+      });
+      this.addEventListener('message', (event) => {
+        const deliver = () => {
+          handler?.call(this, event);
+          if (event.data?.type === 1 && diffs.has(event.data.seq)) control.diffsAnswered++;
+        };
+        if (held) waiting.push(deliver);
+        else deliver();
+      });
+    }
+  };
+}
+
+// The Mac's `pnpm verify` of 23 December, after pull request #45, failed the script menu's test on
+// "no diff result available": Version history was closed while its diff still waited on Monaco's
+// worker, and the diff's view model, never disposed, wasn't cancelled (docs/SPEC.md §11, item
+// 429). Here the worker's replies are held, so the diff waits on them every time, on any machine.
+for (const ending of ['closed', 'moved to another version'] as const) {
+  test(`a diff still waiting on Monaco’s worker is let go quietly when Version history is ${ending}`, async ({
+    page,
+    market,
+  }) => {
+    market.scripts = [
+      {
+        id: 's-100',
+        name: 'My RSI',
+        from: 'rsi',
+        versions: [
+          { version: 1, savedAt: NOW - 86_400_000, source: RSI_14 },
+          { version: 2, savedAt: NOW, source: RSI_21 },
+        ],
+      },
+    ];
+    await page.addInitScript(holdableEditorWorker);
+    await openChart(page);
+    await page
+      .getByRole('navigation', { name: 'Panels' })
+      .getByRole('button', { name: 'Pine Editor' })
+      .click();
+    await expect(editor(page).locator('.monaco-editor')).toBeVisible();
+    const menu = async (name: string) => {
+      await editor(page).getByTestId('pine-name').click();
+      await page.getByRole('menuitem', { name }).click();
+    };
+    await menu('Open script…');
+    const open = page.getByRole('dialog', { name: 'Open script' });
+    await open.getByRole('textbox', { name: 'Search' }).fill('my r');
+    await open.getByRole('button', { name: /^My RSI/ }).click();
+    await expect(editor(page).getByTestId('pine-name')).toHaveText(/My RSI/);
+
+    await page.evaluate(() => (window as unknown as EditorWorkerWindow).__editorWorker.hold());
+    await menu('Version history…');
+    const history = page.getByRole('dialog', { name: /^Version history/ });
+    const diff = history.getByTestId('version-diff');
+    await expect(diff).toContainText('ta.rsi(close, 21)');
+    if (ending === 'closed') {
+      await history.getByRole('button', { name: 'Close' }).click();
+      await expect(history).toBeHidden();
+    } else {
+      await history.getByRole('button', { name: /Version 1/ }).click();
+      // Version 1 beside nothing: version 2's code gone, the first pair's documents are too.
+      await expect(diff).not.toContainText('ta.rsi(close, 21)');
+      await expect(diff).toContainText('ta.rsi(close, 14)');
+    }
+    const answered = () =>
+      page.evaluate(() => (window as unknown as EditorWorkerWindow).__editorWorker.diffsAnswered);
+    expect(await answered()).toBe(0);
+    await page.evaluate(() => (window as unknown as EditorWorkerWindow).__editorWorker.release());
+    // The worker now answers the diff of documents that are gone. A rejection that answer causes
+    // is reported by a task queued on the DOM manipulation task source when the answer's
+    // microtasks end, as a <details> element's toggle event is (HTML: "notify about rejected
+    // promises", "queue a details toggle event task"), and one task source's tasks run in the
+    // order they were queued: once a toggle queued after the answer has fired, so has any
+    // rejection.
+    await expect.poll(answered).toBe(1);
+    const rejections = await page.evaluate(
+      () =>
+        new Promise<string[]>((resolve) => {
+          const marker = document.createElement('details');
+          marker.addEventListener('toggle', () => {
+            marker.remove();
+            resolve([...(window as unknown as EditorWorkerWindow).__editorWorker.rejections]);
+          });
+          document.body.append(marker);
+          marker.open = true;
+        }),
+    );
+    expect(rejections).toEqual([]);
+  });
+}
+
 test('Convert code to v6 rewrites v5 code with the guide’s fixes, and Undo brings it back', async ({
   page,
 }) => {
