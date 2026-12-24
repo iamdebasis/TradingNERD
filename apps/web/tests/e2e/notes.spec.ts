@@ -725,9 +725,13 @@ test('draws a Note’s and a Price note’s line and dot under the candles, thei
     const under = colorAt(print.without, dot.x, dot.y);
     expect(under.candle, `${id}: its point is on a candle`).toBe(true);
     expect(colorAt(print.shown, dot.x, dot.y)).toEqual(under);
-    // The line: the candles drawn over it where they are, itself where they aren't.
+    // The line: the candles drawn over it where they are, itself where they aren't. Each pixel's
+    // finding gathered, then checked once: an expect per device px, 7,033 in this test, had it
+    // take 6.0 s in the cloud, 3.5 s gathered (docs/SPEC.md §9; §11, item 430).
     let covered = 0;
     let visible = 0;
+    let candlePx = 0;
+    const notOver: string[] = [];
     const row = Math.round(print.device(p1.x, p1.y).y);
     for (let x = Math.ceil(p1.x + 4); x < Math.floor(p2.x - 4); x += 0.5) {
       const column = Math.round(print.device(x, p1.y).x);
@@ -735,9 +739,12 @@ test('draws a Note’s and a Price note’s line and dot under the candles, thei
       const candles = rows.filter((y) => colorAt(print.without, column, y).candle);
       if (candles.length > 0) {
         for (const y of candles) {
-          expect(colorAt(print.shown, column, y), `${id}: a candle over its line`).toEqual(
-            colorAt(print.without, column, y),
-          );
+          const shown = colorAt(print.shown, column, y);
+          const under = colorAt(print.without, column, y);
+          if (shown.r !== under.r || shown.g !== under.g || shown.b !== under.b) {
+            notOver.push(`${column},${y}`);
+          }
+          candlePx++;
         }
         covered++;
       } else if (rows.some((y) => print.at(column, y))) {
@@ -746,17 +753,28 @@ test('draws a Note’s and a Price note’s line and dot under the candles, thei
     }
     expect(covered, `${id}: its line crosses candles`).toBeGreaterThan(3);
     expect(visible, `${id}: its line shows between them`).toBeGreaterThan(10);
+    expect(
+      notOver.slice(0, 10),
+      `${id}: ${notOver.length} of ${candlePx} device px of candles on its line not over it, the first ten`,
+    ).toEqual([]);
     // The box or label: no candle shows through it, though candles are under it.
     const inner = print.device(box.left + 3, box.top + 3);
     const end = print.device(box.right - 3, box.bottom - 3);
     let hidden = 0;
+    let inBox = 0;
+    const showing: string[] = [];
     for (let y = Math.round(inner.y); y < Math.round(end.y); y++) {
       for (let x = Math.round(inner.x); x < Math.round(end.x); x++) {
         if (colorAt(print.without, x, y).candle) hidden++;
-        expect(colorAt(print.shown, x, y).candle, `${id}: a candle over its box`).toBe(false);
+        if (colorAt(print.shown, x, y).candle) showing.push(`${x},${y}`);
+        inBox++;
       }
     }
     expect(hidden, `${id}: candles under its box`).toBeGreaterThan(20);
+    expect(
+      showing.slice(0, 10),
+      `${id}: ${showing.length} of ${inBox} device px of its box showing a candle, the first ten`,
+    ).toEqual([]);
   }
 });
 
