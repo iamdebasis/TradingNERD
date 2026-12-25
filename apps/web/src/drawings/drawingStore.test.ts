@@ -1,4 +1,5 @@
 import {
+  BARS,
   DEFAULT_EMOJI,
   DEFAULT_ICON,
   type Drawing,
@@ -6,13 +7,18 @@ import {
   type DrawingTool,
   defaultDrawingStyle,
   FIB_TOOLS,
+  type GroupItem,
   type LayoutDrawings,
   layoutDrawingOf,
   MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
   newImageDrawing,
+  OLDER,
   recolorDrawing,
+  type StackItem,
+  type StackSeries,
   type SymbolDrawings,
+  stackOf,
   TOOL_POINTS,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,6 +66,10 @@ const line = (id: string, pane: string | null = null): Drawing =>
     ],
     pane,
   );
+
+/** Drawings but for their places in the paint order, which the store gives them. */
+const unplaced = (drawings: readonly Drawing[]) =>
+  drawings.map((d) => ({ ...d, z: OLDER.drawing(0, d.pane) }));
 
 /** A gateway in memory: what it holds per symbol, each save, and loads that answer when told. */
 class FakeGateway {
@@ -393,10 +403,13 @@ describe('several drawings at once (D3a)', () => {
     store.edit([line('a'), line('b'), line('c')]);
     store.reorder(['b'], 'send-to-back');
     expect(ids(store)).toEqual(['b', 'a', 'c']);
-    expect(store.get().drawings[0]?.below).toBe(true);
     store.undo();
     expect(ids(store)).toEqual(['a', 'b', 'c']);
     store.redo();
+    // Behind the candles, as every drawing starts: the front is over them.
+    expect(store.get().drawings.every((d) => d.z < 0)).toBe(true);
+    store.reorder(['c'], 'bring-to-front');
+    expect(store.get().drawings.map((d) => d.z > 0)).toEqual([false, false, true]);
     const steps = store.get();
     store.reorder(['c'], 'bring-to-front');
     expect(store.get()).toBe(steps);
@@ -433,13 +446,17 @@ describe('several drawings at once (D3a)', () => {
   it('clones drawings where they are, over every other, unlocked, with ids of their own', async () => {
     const store = storeOf(new FakeGateway());
     await ready(store);
-    store.edit([line('a'), { ...line('b'), locked: true, below: true }, line('c')]);
+    store.edit([line('a'), { ...line('b'), locked: true }, line('c')]);
     const copies = store.clone(['b', 'a']);
     expect(copies).toHaveLength(2);
     expect(ids(store)).toEqual(['a', 'b', 'c', ...copies]);
     const [copyA, copyB] = store.get().drawings.slice(3);
-    expect(copyA).toEqual({ ...line('a'), id: copies[0] });
-    expect(copyB).toEqual({ ...line('b'), id: copies[1], locked: false, below: true });
+    expect(copyA).toEqual({ ...line('a'), id: copies[0], z: copyA?.z });
+    expect(copyB).toEqual({ ...line('b'), id: copies[1], locked: false, z: copyB?.z });
+    // Each at a place of its own, rising, all behind the candles.
+    const places = store.get().drawings.map((d) => d.z);
+    expect(places).toEqual([...new Set(places)].sort((a, b) => a - b));
+    expect(Math.max(...places)).toBeLessThan(0);
     store.undo();
     expect(ids(store)).toEqual(['a', 'b', 'c']);
   });
@@ -454,7 +471,7 @@ describe('several drawings at once (D3a)', () => {
     await ready(store, 'BINANCE:ETHUSDT');
     const pasted = store.paste();
     expect(pasted).toHaveLength(1);
-    expect(store.get().drawings).toEqual([{ ...line('b'), id: pasted[0] }]);
+    expect(unplaced(store.get().drawings)).toEqual([{ ...line('b'), id: pasted[0] }]);
     await store.whenSaved();
     expect(gateway.held.get('BINANCE:ETHUSDT')?.map((d) => d.id)).toEqual(pasted);
     // And again: each paste its own drawings.
@@ -484,8 +501,9 @@ describe('several drawings at once (D3a)', () => {
       store
         .get()
         .drawings.filter((d) => pasted.includes(d.id))
-        .map((d) => d.pane),
-    ).toEqual([null, 'rsi-1']);
+        .map((d) => d.pane)
+        .toSorted(),
+    ).toEqual([null, 'rsi-1'].toSorted());
   });
 
   it('pastes from this page when this browser can’t keep the copy, and nothing when none was made', async () => {
@@ -526,7 +544,7 @@ describe('several drawings at once (D3a)', () => {
     // Nothing copied: as it was.
     expect(store.copy(['gone'])).toEqual([]);
     expect(store.copiedFirst()).toBe(false);
-    expect(store.copy(['a'])).toEqual([line('a')]);
+    expect(unplaced(store.copy(['a']))).toEqual([line('a')]);
     expect(store.copiedFirst()).toBe(true);
     store.clipboardChanged();
     expect(store.copiedFirst()).toBe(false);
@@ -540,10 +558,12 @@ describe('several drawings at once (D3a)', () => {
     const given = [{ ...line('a'), locked: true }, line('r', 'rsi-1'), line('m', 'macd-1')];
     const pasted = store.paste(given);
     expect(pasted).toHaveLength(2);
-    expect(store.get().drawings).toEqual([
+    const byId = new Map(unplaced(store.get().drawings).map((d) => [d.id, d]));
+    expect(pasted.map((id) => byId.get(id))).toEqual([
       { ...line('a'), id: pasted[0] },
       { ...line('r', 'rsi-1'), id: pasted[1] },
     ]);
+    expect(byId.size).toBe(2);
     // What Copy kept is left as it was.
     expect(store.copied()).toEqual([]);
   });
@@ -557,11 +577,11 @@ describe('a drawing made whole (D5d2)', () => {
       { file: `${'a'.repeat(64)}.png`, fileWidth: 4, fileHeight: 3, width: 4, height: 3 },
     );
 
-  it('goes over the others of its layer, saved, as one undo step', async () => {
+  it('goes over the others, saved, as one undo step', async () => {
     const gateway = new FakeGateway();
     const store = storeOf(gateway);
     await ready(store);
-    store.edit([line('a'), { ...line('u'), below: true }]);
+    store.edit([line('a'), line('u')]);
     expect(store.addDrawing(image('i'))).toBe('i');
     expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'u', 'i']);
     await store.whenSaved();
@@ -805,47 +825,54 @@ describe('the Object tree (D3c)', () => {
     return { store, gateway, later };
   }
   const order = (store: DrawingStore) =>
-    store.get().drawings.map((d) => `${d.id}${d.below ? '↓' : ''}${d.hidden ? '·' : ''}`);
+    store.get().drawings.map((d) => `${d.id}${d.z > 0 ? '↑' : ''}${d.hidden ? '·' : ''}`);
 
   it('hides and shows drawings, each as one undo step', async () => {
     const { store } = await three();
     store.setHidden(['a', 'b'], true);
-    expect(order(store)).toEqual(['a·', 'b·', 'r']);
+    // The first drawing of another pane goes to the back of all.
+    expect(order(store)).toEqual(['r', 'a·', 'b·']);
     store.setHidden(['a'], false);
-    expect(order(store)).toEqual(['a', 'b·', 'r']);
+    expect(order(store)).toEqual(['r', 'a', 'b·']);
     store.undo();
-    expect(order(store)).toEqual(['a·', 'b·', 'r']);
+    expect(order(store)).toEqual(['r', 'a·', 'b·']);
   });
 
   it('renames a drawing, trimmed, as one undo step, and makes none for the same name', async () => {
     const { store } = await three();
+    const name = () => store.get().drawings.find((d) => d.id === 'a')?.name;
     store.rename('a', '  Weekly   low ');
-    expect(store.get().drawings[0]?.name).toBe('Weekly low');
+    expect(name()).toBe('Weekly low');
     const before = store.get().drawings;
     store.rename('a', 'Weekly low');
     expect(store.get().drawings).toBe(before);
     store.undo();
-    expect(store.get().drawings[0]?.name).toBe('');
+    expect(name()).toBe('');
   });
 
-  it('moves drawings dragged in the tree, under the bars too, as one undo step', async () => {
+  it('moves drawings dragged in the tree, over the candles too, as one undo step', async () => {
     const { store } = await three();
-    store.place(['b'], { pane: null, below: false, before: 'a' });
-    expect(order(store)).toEqual(['b', 'a', 'r']);
-    store.place(['a'], { pane: null, below: true, before: null });
-    expect(order(store)).toEqual(['b', 'r', 'a↓']);
+    const drag = (id: string, behind: StackItem | null) =>
+      store.moveItems([{ kind: 'drawing', id }], { pane: null, parent: null, behind });
+    const price = () => order(store).filter((id) => id !== 'r');
+    drag('b', { kind: 'drawing', id: 'a' });
+    expect(price()).toEqual(['b', 'a']);
+    drag('b', null);
+    expect(price()).toEqual(['a', 'b↑']);
+    drag('b', { kind: 'series', id: 'bars' });
+    expect(price()).toEqual(['a', 'b']);
     store.undo();
-    expect(order(store)).toEqual(['b', 'a', 'r']);
+    expect(price()).toEqual(['a', 'b↑']);
   });
 
   it('removes all but locked drawings, every one with the switch, none with Lock all', async () => {
     const { store } = await three();
     store.updateMany(['a'], (d) => ({ ...d, locked: true }));
-    expect(store.removable().map((d) => d.id)).toEqual(['b', 'r']);
+    expect(store.removable().map((d) => d.id)).toEqual(['r', 'b']);
     store.setPrefs({ lockAll: true });
     expect(store.removable()).toEqual([]);
     store.setPrefs({ removeLocked: true });
-    expect(store.removable().map((d) => d.id)).toEqual(['a', 'b', 'r']);
+    expect(store.removable().map((d) => d.id)).toEqual(['r', 'a', 'b']);
     store.setPrefs({ removeLocked: false, lockAll: false });
     store.removeAll();
     expect(order(store)).toEqual(['a']);
@@ -1014,18 +1041,110 @@ describe('groups of drawings (D3c2)', () => {
   it('moves items dragged into a group, and a group as one in the visual order', async () => {
     const { store } = await four();
     const id = store.group(drawing('a', 'b')) ?? '';
-    store.moveItems(drawing('c'), { pane: null, below: false, parent: id, before: null });
+    store.moveItems(drawing('c'), { pane: null, parent: id, behind: null });
     expect(shape(store)).toEqual(['x', 'a(Group 1)', 'b(Group 1)', 'c(Group 1)']);
     store.reorderItems([{ kind: 'group', id }], 'send-to-back');
-    expect(store.get().drawings.map((d) => `${d.id}${d.below ? '↓' : ''}`)).toEqual([
-      'a↓',
-      'b↓',
-      'c↓',
-      'x',
-    ]);
+    expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'b', 'c', 'x']);
     store.undo();
     store.undo();
     expect(shape(store)).toEqual(['x', 'a(Group 1)', 'b(Group 1)', 'c']);
+  });
+});
+
+describe('the paint order the drawings share with the indicators (§4.46)', () => {
+  /** Two indicators over the price pane, the first over the second, and one on its own. */
+  let series: StackSeries[];
+  async function chart() {
+    series = [
+      BARS,
+      { id: 'volume-1', pane: null, z: -2e12 },
+      { id: 'sma-1', pane: null, z: -3e12 },
+      { id: 'rsi-1', pane: 'rsi-1', z: -2.5e12 },
+    ];
+    const store = new DrawingStore(
+      new FakeGateway(),
+      () => new Set(['volume-1', 'sma-1', 'rsi-1']),
+      new FakeLater().later,
+      null,
+      () => series,
+    );
+    await ready(store);
+    store.edit([line('a'), line('b')]);
+    return store;
+  }
+  /** The price pane's things, bottom first. */
+  const stack = (store: DrawingStore) =>
+    stackOf(store.get().drawings, series)
+      .filter((thing) => thing.pane === null)
+      .map((thing) => thing.id);
+
+  it('steps a drawing past the indicators, one at a time, and drops one between two', async () => {
+    const store = await chart();
+    // The first drawings on a chart with indicators: behind them all.
+    expect(stack(store)).toEqual(['a', 'b', 'sma-1', 'volume-1', 'bars']);
+    store.reorder(['b'], 'bring-forward');
+    expect(stack(store)).toEqual(['a', 'sma-1', 'b', 'volume-1', 'bars']);
+    store.moveItems([{ kind: 'drawing', id: 'a' }], {
+      pane: null,
+      parent: null,
+      behind: { kind: 'series', id: 'bars' },
+    });
+    expect(stack(store)).toEqual(['sma-1', 'b', 'volume-1', 'a', 'bars']);
+    store.reorderItems([{ kind: 'drawing', id: 'a' }], 'send-backward');
+    expect(stack(store)).toEqual(['sma-1', 'b', 'a', 'volume-1', 'bars']);
+    store.undo();
+    expect(stack(store)).toEqual(['sma-1', 'b', 'volume-1', 'a', 'bars']);
+  });
+
+  it('puts a new drawing just in front of the frontmost one, whatever way it’s made', async () => {
+    const store = await chart();
+    store.reorder(['b'], 'bring-forward');
+    store.edit([...store.get().drawings, line('drawn')]);
+    const [cloned] = store.clone(['a']);
+    store.copy(['a']);
+    const [pasted] = store.paste();
+    store.addDrawing(line('whole'));
+    store.beginTyping('typed', line('typed'));
+    store.typed('typed', 'Text');
+    store.endTyping();
+    expect(stack(store)).toEqual([
+      'a',
+      'sma-1',
+      'b',
+      'drawn',
+      cloned,
+      pasted,
+      'whole',
+      'typed',
+      'volume-1',
+      'bars',
+    ]);
+  });
+
+  it('keeps a group’s drawings together, no indicator between them', async () => {
+    const store = await chart();
+    store.reorder(['b'], 'bring-forward');
+    const items: GroupItem[] = [
+      { kind: 'drawing', id: 'a' },
+      { kind: 'drawing', id: 'b' },
+    ];
+    store.group(items);
+    expect(stack(store)).toEqual(['sma-1', 'a', 'b', 'volume-1', 'bars']);
+  });
+
+  it('brings a group an indicator splits back together as it loads', async () => {
+    // Another browser's chart, whose own indicators stand elsewhere, kept them apart.
+    const gateway = new FakeGateway();
+    const groups = [{ id: 'g', name: 'Group 1' }];
+    gateway.held.set('BINANCE:XRPUSDT', [
+      { ...line('a'), groups, z: -9 },
+      { ...line('b'), groups, z: -3 },
+    ]);
+    series = [BARS, { id: 'volume-1', pane: null, z: -6 }];
+    const panes = () => new Set(['volume-1']);
+    const store = new DrawingStore(gateway, panes, new FakeLater().later, null, () => series);
+    await ready(store);
+    expect(stack(store)).toEqual(['volume-1', 'a', 'b', 'bars']);
   });
 });
 

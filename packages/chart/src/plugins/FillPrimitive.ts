@@ -45,40 +45,33 @@ export type FillShape =
     };
 
 /**
- * An indicator's fills, drawn behind its lines (Pine's z-order puts fills under plots and levels):
+ * An indicator's fills, drawn behind its lines (Pine's z-order puts fills under plots and levels),
+ * on a clear series of its own under them, at the indicator's place in the paint order (§6.26):
  * RSI's background between its upper and lower bands, its gradients beyond 70 and 30 between the
  * RSI and 50, and its Bollinger Bands' background between the two bands (the library's own bands
  * example draws the same way). Bars where either side has no value leave a gap, as in Pine.
  */
 export class FillPrimitive implements ISeriesPrimitive<Time> {
-  private readonly views: readonly IPrimitivePaneView[];
+  private readonly views: readonly IPrimitivePaneView[] = [
+    { zOrder: () => 'normal', renderer: () => ({ draw: (t) => this.draw(t) }) },
+  ];
+  private readonly scale: ISeriesApi<SeriesType>;
   private chart: IChartApi | null = null;
-  private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
   private shapes: readonly FillShape[] = [];
 
-  constructor() {
-    // In the 'normal' layer's background pass, as the drawings under the bars are: over the
-    // grid and under every plot, and in the order the two had before (D5d2): after them on the
-    // price pane, whose candles come before any indicator; before them on an indicator's pane,
-    // where the fills are attached to the plot first.
-    this.views = [
-      {
-        zOrder: () => 'normal',
-        renderer: () => ({ drawBackground: (t) => this.draw(t), draw: () => {} }),
-      },
-    ];
+  /** `scale`: the plot whose prices the fills are at (the clear series they hang on has none). */
+  constructor(scale: ISeriesApi<SeriesType>) {
+    this.scale = scale;
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void {
+  attached({ chart, requestUpdate }: SeriesAttachedParameter<Time>): void {
     this.chart = chart;
-    this.series = series;
     this.requestUpdate = requestUpdate;
   }
 
   detached(): void {
     this.chart = null;
-    this.series = null;
     this.requestUpdate = null;
   }
 
@@ -96,8 +89,8 @@ export class FillPrimitive implements ISeriesPrimitive<Time> {
   }
 
   private draw(target: DrawTarget): void {
-    const { chart, series } = this;
-    if (!chart || !series || this.shapes.length === 0) return;
+    const { chart, scale: series } = this;
+    if (!chart || this.shapes.length === 0) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       for (const shape of this.shapes) {
         if (shape.kind === 'levels') {

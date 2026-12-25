@@ -19,7 +19,7 @@ import {
  * TradingView places it, the Note and Callout typed in at once, a Comment typed in where its text
  * is clicked, a Pin's text set in its settings and shown in its box while it's hovered or
  * selected; a Callout's box moved alone; each one's settings tabs and floating toolbar; a Note's
- * and a Price note's line and dot under the candles and their box and label over them; each drawn
+ * and a Price note's line, dot, box and label behind the candles, as every drawing; each drawn
  * at TradingView's sizes (docs/SPEC.md §7.8); many notes while one is typed in.
  */
 
@@ -668,7 +668,7 @@ test('gives each note its floating toolbar and its settings, as TradingView’s'
   }
 });
 
-test('draws a Note’s and a Price note’s line and dot under the candles, their box and label over them', async ({
+test('draws a Note and a Price note behind the candles: line, dot, box and label', async ({
   page,
   market,
 }) => {
@@ -758,23 +758,29 @@ test('draws a Note’s and a Price note’s line and dot under the candles, thei
       notOver.slice(0, 10),
       `${id}: ${notOver.length} of ${candlePx} device px of candles on its line not over it, the first ten`,
     ).toEqual([]);
-    // The box or label: no candle shows through it, though candles are under it.
+    // The box or label: every candle over it, as without it, and its own color between them.
     const inner = print.device(box.left + 3, box.top + 3);
     const end = print.device(box.right - 3, box.bottom - 3);
-    let hidden = 0;
-    let inBox = 0;
-    const showing: string[] = [];
+    let over = 0;
+    let between = 0;
+    const lost: string[] = [];
     for (let y = Math.round(inner.y); y < Math.round(end.y); y++) {
       for (let x = Math.round(inner.x); x < Math.round(end.x); x++) {
-        if (colorAt(print.without, x, y).candle) hidden++;
-        if (colorAt(print.shown, x, y).candle) showing.push(`${x},${y}`);
-        inBox++;
+        const bare = colorAt(print.without, x, y);
+        const drawn = colorAt(print.shown, x, y);
+        if (!bare.candle) {
+          if (print.at(x, y)) between++;
+          continue;
+        }
+        over++;
+        if (drawn.r !== bare.r || drawn.g !== bare.g || drawn.b !== bare.b) lost.push(`${x},${y}`);
       }
     }
-    expect(hidden, `${id}: candles under its box`).toBeGreaterThan(20);
+    expect(over, `${id}: candles over its box`).toBeGreaterThan(20);
+    expect(between, `${id}: its box between them`).toBeGreaterThan(100);
     expect(
-      showing.slice(0, 10),
-      `${id}: ${showing.length} of ${inBox} device px of its box showing a candle, the first ten`,
+      lost.slice(0, 10),
+      `${id}: ${lost.length} of ${over} device px of candles on its box not over it, the first ten`,
     ).toEqual([]);
   }
 });

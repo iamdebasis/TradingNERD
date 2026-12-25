@@ -70,7 +70,11 @@ interface FibDebug {
 
 type DebugWindow = {
   __tradingNerd?: {
-    chart: { debugDrawings(): FibDebug; selectDrawings(ids: string[]): void } | null;
+    chart: {
+      debugDrawings(): FibDebug;
+      selectDrawings(ids: string[]): void;
+      setSeriesHidden(hidden: boolean): void;
+    } | null;
   };
 };
 
@@ -938,8 +942,16 @@ test('starts the next retracement in the last one’s style, its levels’ texts
   expect(second?.style.levels.every((level) => level.text === '')).toBe(true);
 });
 
-/** The pane's pixels as [r, g, b], by device px from the pane's top left. */
+/**
+ * The pane's pixels as [r, g, b], by device px from the pane's top left, the candles hidden: they
+ * stand in front of every drawing (docs/SPEC.md §4.46), and these are the drawing's own.
+ */
 async function pixelsOf(page: Page) {
+  await page.evaluate(() => {
+    const chart = (window as unknown as DebugWindow).__tradingNerd?.chart;
+    if (!chart) throw new Error('The chart is not mounted');
+    chart.setSeriesHidden(true);
+  });
   await page.mouse.move(2, 2);
   await settle(page);
   const origin = await paneOrigin(page);
@@ -996,7 +1008,7 @@ test('paints each level in its color over bands a fifth as strong, and dashes it
     for (let x = Math.ceil(a.x * scale) + 4; x < b.x * scale - 4; x++) {
       inked++;
       if (near(at(x, Math.floor(a.y * scale)), colorOf(index))) own++;
-      // The band over it, back to the level before it, where no candle or grid line is under it.
+      // The band over it, back to the level before it, where no grid line is under it.
       if (bandY !== null && near(at(x, Math.floor(bandY * scale)), background)) band++;
     }
     if (own / inked < 0.95) wrong.push(`level ${index}: ${own} of ${inked} px in its color`);

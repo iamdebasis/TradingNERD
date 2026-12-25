@@ -9,6 +9,7 @@ import {
   type AnnotationTool,
   addedTo,
   applyDrawingStyle,
+  BARS,
   createGroup,
   DEFAULT_EMOJI,
   DEFAULT_ICON,
@@ -44,19 +45,17 @@ import {
   newDrawingId,
   newGroupId,
   nextGroupName,
-  normalizeGroups,
-  placeDrawings,
   placeNewDrawings,
   type Resolution,
   removedFrom,
   renameGroup,
   reorderDrawings,
   reorderItems,
+  type StackSeries,
   type TableCell,
   type TableLine,
   TOOL_OPTIONS,
   TREND_LINE_TOOLS,
-  type TreePlace,
   type TreeTarget,
   topItems,
   type VisualOrderMove,
@@ -64,7 +63,7 @@ import {
 } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
 import { type DrawingsApi, drawingsApi } from '../data/api';
-import { indicatorStore } from '../indicators/indicatorStore';
+import { chartSeries, indicatorStore } from '../indicators/indicatorStore';
 import { readJson, writeJson } from '../lib/storage';
 import { heldDrawings } from './clipboard';
 import { type ToolStyles, toolStyles } from './toolStyles';
@@ -393,6 +392,8 @@ export class DrawingStore {
   private cancelDropRetry: (() => void) | null = null;
   /** The indicators on the chart: drawings on a pane of one that's gone aren't kept. */
   private readonly panes: () => ReadonlySet<string>;
+  /** The candles and the indicators, which share the drawings' paint order (§4.46). */
+  readonly series: () => readonly StackSeries[];
   private past: (readonly Drawing[])[] = [];
   private future: (readonly Drawing[])[] = [];
   private loading: AbortController | null = null;
@@ -428,11 +429,13 @@ export class DrawingStore {
     panes: () => ReadonlySet<string> = () => new Set(),
     schedule: Later = later,
     styles: Pick<ToolStyles, 'remember' | 'set'> | null = null,
+    series: () => readonly StackSeries[] = () => [BARS],
   ) {
     this.api = api;
     this.panes = panes;
     this.later = schedule;
     this.styles = styles;
+    this.series = series;
     this.value = {
       symbol: null,
       drawings: [],
@@ -518,12 +521,12 @@ export class DrawingStore {
       // again) is newer than the gateway's: it's the one shown.
       const base = this.unsavedOf(key) ?? loaded.drawings;
       // A drawing on the pane of an indicator no longer on the chart has nowhere to show; the
-      // group rules hold in what's kept.
-      const kept = normalizeGroups(base.filter((d) => d.pane === null || panes.has(d.pane)));
+      // group rules hold in what's kept, as in any list `placed` gives.
+      const kept = base.filter((d) => d.pane === null || panes.has(d.pane));
       const early = this.early ?? [];
       this.early = null;
       const known = new Set(kept.map((d) => d.id));
-      const drawings = placeNewDrawings(kept, [...kept, ...early.filter((d) => !known.has(d.id))]);
+      const drawings = this.placed(kept, [...kept, ...early.filter((d) => !known.has(d.id))]);
       // Undo steps taken before the drawings came would undo them too: they start afresh. Text
       // typed meanwhile is one step on the drawings as they came (D5a).
       this.past = [];
@@ -568,7 +571,7 @@ export class DrawingStore {
               ? drawing
               : { ...drawing, groups: join },
           );
-    this.apply(placeNewDrawings(before, joined), true);
+    this.apply(this.placed(before, joined), true);
     if (drawings.some((drawing) => !known.has(drawing.id))) this.showDrawings();
   }
 
@@ -630,7 +633,7 @@ export class DrawingStore {
 
   /** Visual order (docs/SPEC.md §5.27): one undo step when anything moves. */
   reorder(ids: readonly string[], move: VisualOrderMove): void {
-    const drawings = reorderDrawings(this.value.drawings, ids, move);
+    const drawings = reorderDrawings(this.value.drawings, ids, move, this.series());
     if (drawings !== this.value.drawings) this.apply(drawings, true);
   }
 
@@ -715,15 +718,15 @@ export class DrawingStore {
 
   /**
    * A drawing the app made whole rather than one drawn on the chart (D5d2): an Image placed by
-   * its dialog, a paste or a drop, or a Text made of pasted text. It goes over every other in its
-   * layer and joins the group of what's picked, as a paste does; one undo step. Its id, or null
-   * with no symbol or no room left on it.
+   * its dialog, a paste or a drop, or a Text made of pasted text. It goes over every other and
+   * joins the group of what's picked, as a paste does; one undo step. Its id, or null with no
+   * symbol or no room left on it.
    */
   addDrawing(drawing: Drawing): string | null {
     const before = this.value.drawings;
     if (!this.value.symbol || before.length >= MAX_DRAWINGS_PER_SYMBOL) return null;
     const added = { ...drawing, groups: joinPath(before, this.pickedItems()) };
-    this.apply(placeNewDrawings(before, [...before, added]), true);
+    this.apply(this.placed(before, [...before, added]), true);
     this.showDrawings();
     return added.id;
   }
@@ -741,7 +744,7 @@ export class DrawingStore {
       groups: groups ?? drawing.groups,
     }));
     if (copies.length === 0) return [];
-    this.apply(placeNewDrawings(this.value.drawings, [...this.value.drawings, ...copies]), true);
+    this.apply(this.placed(this.value.drawings, [...this.value.drawings, ...copies]), true);
     this.showDrawings();
     return copies.map((drawing) => drawing.id);
   }
@@ -790,12 +793,6 @@ export class DrawingStore {
     this.update(id, (drawing) => (drawing.name === kept ? drawing : { ...drawing, name: kept }));
   }
 
-  /** A drag in the Object tree (docs/SPEC.md §5.27): one undo step when anything moves. */
-  place(ids: readonly string[], place: TreePlace): void {
-    const drawings = placeDrawings(this.value.drawings, ids, place);
-    if (drawings !== this.value.drawings) this.apply(drawings, true);
-  }
-
   // ---- groups (D3c2) ----
 
   /** What's picked: the groups picked in the tree, and the drawings selected outside them. */
@@ -826,7 +823,7 @@ export class DrawingStore {
    */
   group(items: readonly GroupItem[]): string | null {
     const group = { id: newGroupId(), name: nextGroupName(this.value.drawings) };
-    const drawings = createGroup(this.value.drawings, items, group);
+    const drawings = createGroup(this.value.drawings, items, group, this.series());
     if (!drawings) return null;
     this.apply(drawings, true);
     return group.id;
@@ -877,13 +874,13 @@ export class DrawingStore {
 
   /** Visual order for items of the tree, groups moving as one: one undo step when anything moves. */
   reorderItems(items: readonly GroupItem[], move: VisualOrderMove): void {
-    const drawings = reorderItems(this.value.drawings, items, move);
+    const drawings = reorderItems(this.value.drawings, items, move, this.series());
     if (drawings !== this.value.drawings) this.apply(drawings, true);
   }
 
   /** A drag of items in the Object tree, into a group or out of one: one undo step. */
   moveItems(items: readonly GroupItem[], target: TreeTarget): void {
-    const drawings = moveItems(this.value.drawings, items, target);
+    const drawings = moveItems(this.value.drawings, items, target, this.series());
     if (drawings !== this.value.drawings) this.apply(drawings, true);
   }
 
@@ -906,7 +903,7 @@ export class DrawingStore {
       const join = this.joining;
       const joined =
         join.length === 0 || added.groups.length > 0 ? added : { ...added, groups: join };
-      drawings = placeNewDrawings(before, [...before, joined]);
+      drawings = this.placed(before, [...before, joined]);
     } else if (!before.some((drawing) => drawing.id === id)) return;
     this.session = { id, added: added !== null, before };
     const typed = drawings.find((drawing) => drawing.id === id);
@@ -1327,6 +1324,11 @@ export class DrawingStore {
     if (key === this.value.symbol) void this.load(key);
   }
 
+  /** The drawings with those new since `before` given their places in the paint order. */
+  private placed(before: readonly Drawing[], next: readonly Drawing[]): readonly Drawing[] {
+    return placeNewDrawings(before, next, this.series());
+  }
+
   private apply(drawings: readonly Drawing[], history: boolean): void {
     // A change to Texts with no text alone (moved, recolored, removed) is no undo step and
     // nothing to save, as they're never saved (D5a).
@@ -1505,7 +1507,13 @@ const indicatorIds = (): ReadonlySet<string> =>
   new Set(indicatorStore.get().list.map((indicator) => indicator.id));
 
 /** The drawings the app uses. */
-export const drawingStore = new DrawingStore(drawingsApi, indicatorIds, later, toolStyles);
+export const drawingStore = new DrawingStore(
+  drawingsApi,
+  indicatorIds,
+  later,
+  toolStyles,
+  chartSeries,
+);
 
 // An indicator removed from the chart takes the drawings on its pane with it. A new one brings
 // the indicators back while the Hide button hides them, as a new drawing brings the drawings

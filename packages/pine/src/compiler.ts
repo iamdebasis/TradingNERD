@@ -208,6 +208,11 @@ export interface IndicatorDecl {
   title: string;
   shorttitle: string;
   overlay: boolean;
+  /**
+   * `behind_chart`: an overlay's drawings go behind the chart's bars, or with false in front of
+   * them, when it's first added (Pine docs, Z-index; true unless said).
+   */
+  behindChart: boolean;
   /** format.*: "inherit", "price", "volume", "percent" or "mintick". */
   format: string;
   /** Decimals for the values; null for the format's own. */

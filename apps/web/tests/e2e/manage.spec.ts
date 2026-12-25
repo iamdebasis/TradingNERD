@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { type Bar, type Drawing, type DrawingTool, newDrawing } from '@tradingnerd/core';
+import { type Bar, type Drawing, type DrawingTool, newDrawing, OLDER } from '@tradingnerd/core';
 import { PNG } from 'pngjs';
 import {
   chartBars,
@@ -15,7 +15,7 @@ import {
 /**
  * Managing drawings, milestone D3a (docs/SPEC.md §5.27): several selected at once (Ctrl/⌘ +
  * click, a Ctrl/⌘ box), moved, cloned, recolored, locked and removed together; a drawing's menu
- * (right-click, or the floating toolbar's ⋯) with Visual order, under the bars too, and
+ * (right-click, or the floating toolbar's ⋯) with Visual order, over the candles too, and
  * Visibility on intervals (D3c's words); Clone, Copy and Paste; the arrow keys; Shift's straight
  * moves; Settings for several.
  * Ctrl/⌘ is ControlOrMeta: ⌘ on the user's Mac, Ctrl elsewhere (AGENTS.md).
@@ -401,7 +401,8 @@ test.describe('a drawing’s menu (D3a)', () => {
       /^Remove(⌫|Del)$/,
       'Settings…',
     ]);
-    // TradingView's order (D3c2), a move that changes nothing greyed out.
+    // TradingView's order (D3c2), a move that changes nothing greyed out: `a` is the pane's
+    // rearmost already, with the other drawing and the candles over it.
     await menu.getByRole('menuitem', { name: 'Visual order' }).hover();
     const order = menu.getByRole('menu', { name: 'Visual order' }).getByRole('menuitem');
     await expect(order).toHaveText([
@@ -410,7 +411,8 @@ test.describe('a drawing’s menu (D3a)', () => {
       'Bring forward',
       'Send backward',
     ]);
-    for (let i = 0; i < 4; i++) await expect(order.nth(i)).toBeEnabled();
+    for (const i of [0, 2]) await expect(order.nth(i)).toBeEnabled();
+    for (const i of [1, 3]) await expect(order.nth(i)).toBeDisabled();
     await menu.getByRole('menuitem', { name: 'Visibility on intervals' }).hover();
     await expect(menu.getByRole('menu', { name: 'Visual order' })).toBeHidden();
     await expect(
@@ -459,7 +461,10 @@ test.describe('a drawing’s menu (D3a)', () => {
     expect(await find(page, 'a')).toEqual(a);
   });
 
-  test('sends a drawing under the bars and brings it back over them', async ({ page, market }) => {
+  test('brings a drawing over the candles and sends it back behind them', async ({
+    page,
+    market,
+  }) => {
     const { left, right, low, high } = await openWith(page, market, async (at) => [
       // A flat channel across the middle of the chart, filled.
       await stored(page, 'c', 'parallel-channel', [
@@ -484,7 +489,10 @@ test.describe('a drawing’s menu (D3a)', () => {
     }
     if (!sample) throw new Error('no candle to sample');
     const at = sample;
+    // Neither selected nor under the pointer, which would lift it over the candles (§4.46).
     const pixel = async () => {
+      await page.keyboard.press('Escape');
+      await expect.poll(() => selectionOf(page)).toEqual([]);
       await page.mouse.move(5, 5);
       await settle(page);
       const shot = PNG.sync.read(
@@ -492,28 +500,25 @@ test.describe('a drawing’s menu (D3a)', () => {
       );
       return [shot.data[0] ?? 0, shot.data[1] ?? 0, shot.data[2] ?? 0];
     };
-    // Over the bars, the channel's blue tints the candle; under them, the candle is its own color.
-    const over = await pixel();
+    // Behind the candles at first, the candle in its own color; over them, the channel's blue
+    // tints it.
+    const candle = { up: [8, 153, 129], down: [242, 54, 69] };
+    const offBy = (color: number[], from: number[]) =>
+      Math.max(...color.map((value, i) => Math.abs(value - (from[i] ?? 0))));
+    const own = (color: number[]) => Math.min(offBy(color, candle.up), offBy(color, candle.down));
+    const behind = await pixel();
+    expect(own(behind)).toBeLessThanOrEqual(2);
     const edge = await pointOf(page, left, low);
-    const menu = await menuOf(page, { x: edge.x + 40, y: edge.y });
-    await choose(menu, 'Visual order', 'Send to back');
-    await expect.poll(async () => (await find(page, 'c'))?.below).toBe(true);
-    const under = await pixel();
-    expect(Math.max(...under.map((value, i) => Math.abs(value - (over[i] ?? 0))))).toBeGreaterThan(
-      8,
-    );
-    // Brought to the front: the tint again.
-    await choose(
-      await menuOf(page, { x: edge.x + 40, y: edge.y }),
-      'Visual order',
-      'Bring to front',
-    );
-    await expect.poll(async () => (await find(page, 'c'))?.below).toBe(false);
-    const again = await pixel();
-    expect(
-      Math.max(...again.map((value, i) => Math.abs(value - (over[i] ?? 0)))),
-    ).toBeLessThanOrEqual(2);
-    expect(market.drawingSaves.at(-1)?.drawings[0]?.below).toBe(false);
+    const spot = { x: edge.x + 40, y: edge.y };
+    await choose(await menuOf(page, spot), 'Visual order', 'Bring to front');
+    await expect.poll(async () => ((await find(page, 'c'))?.z ?? 0) > 0).toBe(true);
+    expect(offBy(await pixel(), behind)).toBeGreaterThan(8);
+    await expect.poll(() => (market.drawingSaves.at(-1)?.drawings[0]?.z ?? 0) > 0).toBe(true);
+    // Sent to the back: the candle's own color again.
+    await choose(await menuOf(page, spot), 'Visual order', 'Send to back');
+    await expect.poll(async () => ((await find(page, 'c'))?.z ?? 0) < 0).toBe(true);
+    expect(offBy(await pixel(), behind)).toBeLessThanOrEqual(2);
+    await expect.poll(() => (market.drawingSaves.at(-1)?.drawings[0]?.z ?? 0) < 0).toBe(true);
   });
 
   test('shows a drawing on the current interval only, from Visibility on intervals', async ({
@@ -648,11 +653,11 @@ test('dragging ten selected among a hundred drawings, ten of them filled, keeps 
   // selected, spread through the pile, moved together.
   await openChart(page);
   const { left, right, low, high } = await spots(page);
-  const many: Drawing[] = [];
+  const made: Drawing[] = [];
   for (let i = 0; i < 100; i++) {
     const shift = (high - low) * (i / 400);
     const kind = i % 20 === 7 ? 'parallel-channel' : i % 20 === 17 ? 'pitchfork' : 'trend-line';
-    many.push(
+    made.push(
       kind === 'parallel-channel'
         ? await stored(page, `d${i}`, kind, [
             [left, low + shift],
@@ -671,6 +676,8 @@ test('dragging ten selected among a hundred drawings, ten of them filled, keeps 
             ]),
     );
   }
+  // Each at a place of its own, as the app keeps them: equal ones it gives an order as they load.
+  const many = made.map((drawing, i) => ({ ...drawing, z: OLDER.drawing(i, null) }));
   market.drawings.set(SYMBOL, many);
   await page.reload();
   await openChart(page);

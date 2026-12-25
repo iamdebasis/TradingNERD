@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { arrowOutline, arrowWidth, autoSize, type DrawnMark, textSize } from './MarksPrimitive';
+import {
+  arrowOutline,
+  arrowWidth,
+  autoSize,
+  type DrawnMark,
+  MarksPrimitive,
+  textSize,
+} from './MarksPrimitive';
 
 /**
  * The marks' provisional sizes (docs/SPEC.md §11), measured from the Pine manual's figures:
@@ -22,6 +29,13 @@ const arrow = (length: number, direction: -1 | 1, size = 20): DrawnMark => ({
   textSide: 1,
   length,
   direction,
+});
+
+describe('a script’s marks among the chart’s layers', () => {
+  it('are at the script’s place in the paint order, as its plots are (§6.26)', () => {
+    const views = new MarksPrimitive('12px Trebuchet MS').paneViews();
+    expect(views.map((view) => view.zOrder?.())).toEqual(['normal']);
+  });
 });
 
 describe('Mark sizes', () => {

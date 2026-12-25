@@ -1697,6 +1697,24 @@ export class DrawingEngine {
     return id === this.hover;
   }
 
+  /**
+   * The pointer is the drawings' now: on one, or drawing, moving or choosing something, a tool
+   * in hand. Nothing of the chart's under it is lifted then (docs/SPEC.md §4.46). Where it's on
+   * a candle and on a drawing behind it, it's the drawing's (ours: no source shows which
+   * TradingView picks; provisional, §11).
+   */
+  takesPointer(): boolean {
+    const { tool, mode } = this.settings;
+    return (
+      this.hover !== null ||
+      tool !== null ||
+      mode !== null ||
+      this.drag !== null ||
+      this.box !== null ||
+      this.makingSpan() !== null
+    );
+  }
+
   /** The logical index of a time, for the stats' bar counts. */
   logicalOf(time: number): number {
     return this.timeMap().logicalOf(time);

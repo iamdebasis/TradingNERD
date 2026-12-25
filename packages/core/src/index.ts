@@ -16,6 +16,7 @@ export * from './logos.ts';
 export * from './market.ts';
 export * from './marketStatus.ts';
 export * from './olderCaps.ts';
+export * from './paintOrder.ts';
 export * from './protocol.ts';
 export * from './resample.ts';
 export * from './resolution.ts';

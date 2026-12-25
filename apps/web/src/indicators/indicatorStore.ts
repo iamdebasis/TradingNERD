@@ -1,5 +1,19 @@
-import { type ChartIndicator, type ChartScript, scriptDefaultInputs } from '@tradingnerd/chart';
-import { isScriptId, MAX_SCRIPT_SOURCE, parseScriptOrigin } from '@tradingnerd/core';
+import {
+  type ChartIndicator,
+  type ChartScript,
+  placeOf,
+  scriptDefaultInputs,
+} from '@tradingnerd/chart';
+import {
+  BARS,
+  isPlace,
+  isScriptId,
+  MAX_SCRIPT_SOURCE,
+  parseScriptOrigin,
+  type StackSeries,
+  veryBack,
+  veryFront,
+} from '@tradingnerd/core';
 import {
   DEFAULT_DISPLAY,
   defaultSettings,
@@ -84,7 +98,7 @@ function scriptSettings(script: ChartScript, value: unknown): IndicatorSettings 
 
 function sanitizeIndicator(value: unknown, taken: Set<string>): ChartIndicator | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { id, kind, settings, hidden, paneStretch, script } = value as Record<string, unknown>;
+  const { id, kind, settings, hidden, paneStretch, script, z } = value as Record<string, unknown>;
   if (typeof id !== 'string' || id === '' || taken.has(id)) return null;
   let indicator: ChartIndicator;
   if (kind === 'script') {
@@ -108,10 +122,25 @@ function sanitizeIndicator(value: unknown, taken: Set<string>): ChartIndicator |
     return null;
   }
   taken.add(id);
+  if (isPlace(z)) indicator.z = z;
   if (typeof paneStretch === 'number' && Number.isFinite(paneStretch)) {
     indicator.paneStretch = Math.min(STRETCH_RANGE.max, Math.max(STRETCH_RANGE.min, paneStretch));
   }
   return indicator;
+}
+
+/**
+ * Every indicator with a place of its own in the paint order (docs/SPEC.md §4.46): those stored
+ * before it was kept get theirs by their rows, the first on top.
+ */
+function withPlaces(list: readonly ChartIndicator[]): ChartIndicator[] {
+  const taken = new Set<number>();
+  return list.map((indicator, index) => {
+    let z = placeOf(indicator, index);
+    if (taken.has(z)) z = veryBack(Math.min(...taken));
+    taken.add(z);
+    return indicator.z === z ? indicator : { ...indicator, z };
+  });
 }
 
 /** The stored indicators, or none: unknown kinds, duplicates and damaged entries are left out. */
@@ -127,7 +156,22 @@ export function sanitizeIndicators(value: unknown): ChartIndicators {
     const indicator = sanitizeIndicator(item, taken);
     if (indicator) list.push(indicator);
   }
-  return { list, folded: raw.folded === true };
+  return { list: withPlaces(list), folded: raw.folded === true };
+}
+
+/**
+ * A new indicator's place: behind everything on the chart, every drawing and indicator before it
+ * (every image of TradingView's charts measured: §4.46), or, for an overlay script declared with
+ * `behind_chart = false`, in front of it all; its later updates leave it where it is, as Pine
+ * applies that once (Pine docs, Z-index).
+ */
+function newPlace(list: readonly ChartIndicator[], script?: ChartScript): number {
+  const places = list.map(placeOf);
+  const program = script ? compiled(script.source).program : null;
+  const declared = program?.describe(program.defaults());
+  return declared?.overlay && !declared.behindChart
+    ? veryFront(Math.max(0, ...places))
+    : veryBack(Math.min(0, ...places));
 }
 
 /** A new instance's id: its kind and the next number free ("rsi-2", "script-1"). */
@@ -165,6 +209,7 @@ export class IndicatorStore {
       kind,
       settings: defaultSettings(indicatorDefinition(kind)),
       hidden: false,
+      z: newPlace(this.value.list),
     };
     this.commit({ ...this.value, list: [...this.value.list, indicator] });
     return id;
@@ -182,6 +227,7 @@ export class IndicatorStore {
       script,
       settings: scriptSettings(script, null),
       hidden: false,
+      z: newPlace(this.value.list, script),
     };
     this.commit({ ...this.value, list: [...this.value.list, indicator] });
     return id;
@@ -271,6 +317,19 @@ export class IndicatorStore {
 
 /** The indicators the app uses. */
 export const indicatorStore = new IndicatorStore();
+
+/**
+ * What the chart's drawings share its paint order with (docs/SPEC.md §4.46): the candles, and the
+ * indicators where they're painted, the price pane or one of their own.
+ */
+export const chartSeries = (): readonly StackSeries[] => [
+  BARS,
+  ...indicatorStore.get().list.map((indicator, index) => ({
+    id: indicator.id,
+    pane: definitionOf(indicator).placement === 'pane' ? indicator.id : null,
+    z: placeOf(indicator, index),
+  })),
+];
 
 /** The chart's indicators; re-renders when they change. */
 export function useIndicators(): ChartIndicators {

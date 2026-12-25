@@ -1,3 +1,4 @@
+import { placeOf } from '@tradingnerd/chart';
 import {
   type Drawing,
   type GroupItem,
@@ -101,15 +102,14 @@ const groupsAround = (row: ItemRow) => (row.kind === 'group' ? row.path.slice(0,
  * TradingView's Object tree (docs/SPEC.md §5.27, D3c, D3c2), in the right panel: its "Object
  * tree" and "Data window" switch (the Data window comes later), a toolbar with Create a group of
  * drawings, Clone and, at its right end, Manage layout drawings (D3c3; Move to comes with I3),
- * then the chart's objects in paint order with the top row at the back (TradingView's own GIF,
- * measured: §4.27): the symbol's row in bold, its indicators and drawings, and the groups of
- * drawings, each folding
- * at its ⌄. Selecting rows selects the drawings on the chart, and the chart's selection shows
+ * then the chart's objects in paint order with the top row in front (TradingView's own images,
+ * measured: §4.46): the symbol's row in bold, its indicators and drawings, and the groups of
+ * drawings, each folding at its ⌄. Selecting rows selects the drawings on the chart, and the chart's selection shows
  * here; a group picked selects every drawing in it, its row in the selected blue and the rows
  * inside it lighter (TradingView's blog images, 2021 and 2026). Under the pointer a row offers
  * its padlock, eye (Hide or Show) and trash (Remove); a drawing hidden on the chart's interval by
  * its Visibility tab shows an orange crossed eye. Dragging rows changes their visual order, across
- * the bars too, into groups and out of them; the selected row clicked again is renamed; a double
+ * the bars and the indicators too, into groups and out of them; the selected row clicked again is renamed; a double
  * click opens the settings; a right-click opens the tree's menu.
  */
 export function ObjectTree({
@@ -132,13 +132,14 @@ export function ObjectTree({
   const templates = useTemplates();
   const indicators = useMemo(
     (): TreeIndicator[] =>
-      indicatorList.map((indicator) => {
+      indicatorList.map((indicator, index) => {
         const definition = definitionOf(indicator);
         return {
           id: indicator.id,
           label: indicatorTitle(definition, indicator.settings.inputs, symbol),
           hidden: indicator.hidden,
           overlay: definition.placement !== 'pane',
+          z: placeOf(indicator, index),
         };
       }),
     [indicatorList, symbol],

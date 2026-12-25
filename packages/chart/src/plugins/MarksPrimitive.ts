@@ -102,8 +102,9 @@ export interface DrawnMark {
 }
 
 /**
- * Draws a script's marks over its pane, from a clear series that carries them on the pane's
- * scale: the prices they stand at are that series' points, so they count in its autoscale.
+ * Draws a script's marks over its plots, at its place in the paint order (§6.26), from a clear
+ * series that carries them on the pane's scale: the prices they stand at are that series' points,
+ * so they count in its autoscale.
  */
 export class MarksPrimitive implements ISeriesPrimitive<Time> {
   private readonly views: readonly IPrimitivePaneView[];
@@ -118,7 +119,7 @@ export class MarksPrimitive implements ISeriesPrimitive<Time> {
   /** `font`: the chart's, e.g. "12px -apple-system, …"; its family writes the text. */
   constructor(font: string) {
     this.family = font.replace(/^\s*\d+(\.\d+)?px\s*/, '');
-    this.views = [{ zOrder: () => 'top', renderer: () => ({ draw: (t) => this.draw(t) }) }];
+    this.views = [{ zOrder: () => 'normal', renderer: () => ({ draw: (t) => this.draw(t) }) }];
   }
 
   attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void {

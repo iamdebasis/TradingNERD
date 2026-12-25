@@ -11,19 +11,24 @@ import {
   parentOf,
   placeNewDrawings,
   renameGroup,
+  sameArrangement,
   sameParent,
   topItems,
 } from './drawingGroups.ts';
 import { type Drawing, type DrawingGroup, newDrawing, parseDrawing } from './drawings.ts';
+import { BARS } from './paintOrder.ts';
 
 const g = (id: string, name = id.toUpperCase()): DrawingGroup => ({ id, name });
 
-/** A drawing in some groups (outermost first), on a pane, under the bars or not. */
+/** Each drawing made goes over the one before it, behind the candles. */
+let next = -1_000;
+
+/** A drawing in some groups (outermost first), on a pane. */
 const make = (
   id: string,
   groups: DrawingGroup[] = [],
   pane: string | null = null,
-  below = false,
+  z = next++,
 ): Drawing => ({
   ...newDrawing(
     id,
@@ -35,7 +40,7 @@ const make = (
     pane,
   ),
   groups,
-  below,
+  z,
 });
 
 /** Each drawing as "id" or "id(A/B)" with its groups' ids, in list order. */
@@ -101,15 +106,42 @@ describe('the group rules (normalizeGroups)', () => {
     expect(normal[1]?.groups.map((x) => x.name)).toEqual(['Outer', 'Inner']);
   });
 
-  it('takes a group’s layer from its frontmost drawing and leaves out one on another pane', () => {
+  it('leaves out one on another pane than its frontmost drawing', () => {
+    const list = [make('a', [g('a1')]), make('r', [g('a1')], 'rsi-1'), make('b', [g('a1')], null)];
+    expect(shape(normalizeGroups(list))).toEqual(['r', 'a(a1)', 'b(a1)']);
+  });
+
+  it('puts them together where the frontmost is among the candles and the indicators too', () => {
+    const ema = { id: 'ema-1', pane: null, z: -50 };
     const list = [
-      make('a', [g('a1')], null, true),
-      make('r', [g('a1')], 'rsi-1'),
-      make('b', [g('a1')], null, false),
+      make('a', [g('a1')], null, -90),
+      make('x', [], null, -40),
+      make('b', [g('a1')], null, 3),
     ];
-    const normal = normalizeGroups(list);
-    expect(shape(normal)).toEqual(['r', 'a(a1)', 'b(a1)']);
-    expect(normal.map((d) => d.below)).toEqual([false, false, false]);
+    const normal = normalizeGroups(list, [ema, BARS]);
+    expect(shape(normal)).toEqual(['x', 'a(a1)', 'b(a1)']);
+    expect(normal.at(-1)).toBe(list[2]);
+    // Over the candles, as its frontmost drawing is.
+    expect(normal[1]?.z).toBeGreaterThan(BARS.z);
+    expect(normal[1]?.z).toBeLessThan(3);
+    // Side by side with an indicator between them: together over it.
+    const split = [make('a', [g('a1')], null, -90), make('b', [g('a1')], null, -40)];
+    expect(normalizeGroups(split)).toBe(split);
+    expect(normalizeGroups(split, [ema, BARS])[0]?.z).toBeGreaterThan(ema.z);
+  });
+});
+
+describe('two lists that look the same (sameArrangement)', () => {
+  const series = [
+    BARS,
+    { id: 'sma-1', pane: null, z: -20 },
+    { id: 'rsi-1', pane: 'rsi-1', z: -10 },
+  ];
+  it('tells a drawing past an indicator of its own pane, not one past another pane’s', () => {
+    const at = (z: number) => [make('a', [], null, z)];
+    expect(sameArrangement(at(-5), at(-15), series)).toBe(true);
+    expect(sameArrangement(at(-5), at(-25), series)).toBe(false);
+    expect(sameArrangement(at(-5), at(5), series)).toBe(false);
   });
 });
 
@@ -231,16 +263,51 @@ describe('new drawings and groups', () => {
     expect(shape(placeNewDrawings(list, cloned))).toEqual(['a(a1)', 'b(a1)', 'c(a1)', 'x']);
   });
 
-  it('leaves a new drawing without a group at the front, and one of another pane out of it', () => {
-    const drawn = [...list, make('n')];
-    expect(placeNewDrawings(list, drawn)).toBe(drawn);
-    const other = [...list, make('r', [g('a1')], 'rsi-1')];
-    expect(shape(placeNewDrawings(list, other))).toEqual(['a(a1)', 'b(a1)', 'x', 'r']);
+  it('puts a new drawing in front of the others and still behind the candles', () => {
+    const placed = placeNewDrawings(list, [...list, make('n', [], null, 0)], [BARS]);
+    expect(shape(placed)).toEqual(['a(a1)', 'b(a1)', 'x', 'n']);
+    expect(placed.slice(0, 3)).toEqual(list);
+    expect(placed[3]?.z).toBeGreaterThan(list[2]?.z ?? 0);
+    expect(placed[3]?.z).toBeLessThan(BARS.z);
+    // The nearest one to the candles a hair behind them: there's room still.
+    const close = [make('a', [], null, -Number.EPSILON)];
+    const next = placeNewDrawings(close, [...close, make('n', [], null, 0)], [BARS]);
+    expect(next.map((d) => d.id)).toEqual(['a', 'n']);
+    expect(next[1]?.z).toBeLessThan(BARS.z);
   });
 
-  it('takes the group’s layer and names', () => {
-    const under = [make('a', [g('a1', 'Levels')], null, true), make('x')];
-    const placed = placeNewDrawings(under, [...under, make('c', [g('a1', 'old')])]);
-    expect(placed[1]).toMatchObject({ id: 'c', below: true, groups: [g('a1', 'Levels')] });
+  it('puts it over the candles too once a drawing is (TradingView, May 2015)', () => {
+    const over = [make('a', [], null, -5), make('b', [], null, 1)];
+    const placed = placeNewDrawings(over, [...over, make('n', [], null, 0)], [BARS]);
+    expect(placed.map((d) => [d.id, d.z])).toEqual([
+      ['a', -5],
+      ['b', 1],
+      ['n', 2],
+    ]);
+  });
+
+  it('puts a pane’s first drawing at its very back, under its indicators', () => {
+    const ema = { id: 'ema-1', pane: null, z: -1.8e12 };
+    const first = placeNewDrawings([], [make('n', [], null, 0)], [ema, BARS]);
+    expect(first[0]?.z).toBeLessThan(ema.z);
+    // The RSI's pane has none, whatever the price pane has.
+    const rsi = { id: 'rsi-1', pane: 'rsi-1', z: -1.8e12 };
+    const other = [...list, make('r', [g('a1')], 'rsi-1', 0)];
+    const placed = placeNewDrawings(list, other, [rsi, BARS]);
+    expect(shape(placed)).toEqual(['r', 'a(a1)', 'b(a1)', 'x']);
+    expect(placed[0]?.z).toBeLessThan(rsi.z);
+  });
+
+  it('takes the group’s place and names', () => {
+    const under = [make('a', [g('a1', 'Levels')], null, -90), make('x', [], null, -40)];
+    const placed = placeNewDrawings(under, [...under, make('c', [g('a1', 'old')], null, 0)]);
+    expect(placed[1]).toMatchObject({ id: 'c', z: -89, groups: [g('a1', 'Levels')] });
+  });
+
+  it('places several new ones in turn, each over the last', () => {
+    const added = [make('n1', [], null, 0), make('n2', [], null, 0), make('n3', [], null, 0)];
+    const placed = placeNewDrawings([], added, [BARS]);
+    expect(placed.map((d) => d.id)).toEqual(['n1', 'n2', 'n3']);
+    expect(placed.every((d, i) => i === 0 || (placed[i - 1]?.z ?? 0) < d.z)).toBe(true);
   });
 });

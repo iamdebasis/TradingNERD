@@ -2,8 +2,10 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  BARS_PLACE,
   type Drawing,
   newDrawing,
+  OLDER,
   parseLayoutDrawings,
   parseSymbolDrawings,
 } from '@tradingnerd/core';
@@ -105,7 +107,7 @@ describe('drawings, kept in data/drawings.json', () => {
     expect(d.points[2]?.time).toBeCloseTo(t(1), 6);
     expect(d.points[2]?.price).toBeCloseTo((8 + 12 * 4 + 6 * -2 + 1) / 27, 9);
     expect(d.points[3]?.price).toBeCloseTo((1 + 6 * 4 + 12 * -2 + 8) / 27, 9);
-    expect(a).toEqual(line('a'));
+    expect(a).toEqual({ ...line('a'), z: a.z });
     // Not a change of the user's: no time set. Saved, the file says its curves bend through
     // their points, and a fresh gateway reads them as they are.
     expect(c.modified).toBeNull();
@@ -117,6 +119,37 @@ describe('drawings, kept in data/drawings.json', () => {
     const again = (await at(dataDir).get('A:B')).drawings;
     expect(again[0]?.points[2]).toEqual({ time: t(2), price: 2 });
     expect(again[1]?.points).toEqual(d.points);
+  });
+
+  it('moves an older file’s drawings behind the candles, once, and saves their places (§4.46)', async () => {
+    const dataDir = freshDir();
+    await at(dataDir).put({ symbol: 'A:B', drawings: [line('x')] });
+    // Written by protocol 32: no places, a flag for those under the bars.
+    const older = (id: string, below: boolean, pane: string | null = null) => {
+      const { z: _, ...rest } = line(id);
+      return { ...rest, pane, below };
+    };
+    const symbols = {
+      'A:B': [older('a', false), older('u', true), older('b', false), older('r', false, 'rsi-1')],
+    };
+    const file = { version: 1, curvesThrough: true, symbols };
+    writeFileSync(join(dataDir, 'drawings.json'), JSON.stringify(file));
+    const store = at(dataDir);
+    const { drawings } = await store.get('A:B');
+    const price = drawings.filter((d) => d.pane === null);
+    expect(price.map((d) => d.id)).toEqual(['u', 'a', 'b']);
+    expect(price.every((d) => d.z < BARS_PLACE && d.z > OLDER.indicator(0))).toBe(true);
+    // An indicator pane's go behind its lines.
+    expect(drawings.find((d) => d.id === 'r')?.z).toBeLessThan(OLDER.indicator(1_000));
+    // Not a change of the user's: no time set. The next save keeps the places, one of them
+    // brought over the candles since, and a fresh gateway reads them as they are.
+    expect(drawings.every((d) => d.modified === null)).toBe(true);
+    const raised = drawings.map((d) => (d.id === 'u' ? { ...d, z: 1 } : d));
+    await store.put({ symbol: 'A:B', drawings: raised });
+    const again = (await at(dataDir).get('A:B')).drawings;
+    expect(again.filter((d) => d.pane === null).map((d) => d.id)).toEqual(['a', 'b', 'u']);
+    expect(again.at(-1)?.z).toBe(1);
+    expect(fileOf(dataDir).symbols['A:B']?.every((d) => !('below' in d))).toBe(true);
   });
 
   it('drops a symbol from the file when its last drawing goes', async () => {
@@ -258,9 +291,10 @@ describe('dropping a removed indicator’s drawings from every symbol (item 159,
     await store.put({ symbol: 'C:D', drawings: [onPane('r2', 'rsi-1'), onPane('m', 'macd-1')] });
     await store.put({ symbol: 'E:F', drawings: [onPane('r3', 'rsi-1')] });
     expect(await store.dropPanes({ panes: ['rsi-1'] })).toEqual({ removed: 3 });
-    expect(fileOf(dataDir).symbols).toEqual({
-      'A:B': [saved(line('a'))],
-      'C:D': [saved(onPane('m', 'macd-1'))],
+    const kept = fileOf(dataDir).symbols;
+    expect(kept).toEqual({
+      'A:B': [{ ...saved(line('a')), z: kept['A:B']?.[0]?.z }],
+      'C:D': [{ ...saved(onPane('m', 'macd-1')), z: kept['C:D']?.[0]?.z }],
     });
   });
 

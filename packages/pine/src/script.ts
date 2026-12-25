@@ -269,6 +269,8 @@ export interface ScriptDescription {
   shorttitle: string;
   /** On the price pane rather than a pane of its own. */
   overlay: boolean;
+  /** An overlay added behind the chart's bars; with `behind_chart = false`, in front of them. */
+  behindChart: boolean;
   format: ScriptFormat;
   /** Decimals; null for the format's own. */
   precision: number | null;
@@ -347,6 +349,7 @@ export class ScriptProgram {
       title: p.indicator.title,
       shorttitle: p.indicator.shorttitle,
       overlay: p.indicator.overlay,
+      behindChart: p.indicator.behindChart,
       format: formatOf(p.indicator.format) ?? 'inherit',
       precision: p.indicator.precision,
       inputs: p.inputs.map(({ active, span: _span, ...input }) => ({

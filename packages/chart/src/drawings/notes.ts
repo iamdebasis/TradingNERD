@@ -97,12 +97,12 @@ export interface NoteLeader {
 /** What a note shows on its pane. */
 export interface NoteParts {
   /**
-   * The line and dot drawn under the bars, as TradingView's images of a Note and a Price note show
+   * The line and dot drawn first, as TradingView's images of a Note and a Price note show
    * them (a candle over the dot and line: its Note image of 2024, its Price note images of 2026,
    * its blog's of 2024), unless the whole drawing is under them. Null for the others.
    */
   leader: NoteLeader | null;
-  /** Its solid parts, painted in order, over the bars. */
+  /** Its solid parts, painted in order, over its line. */
   bodies: NoteBody[];
   /** A Price label's dot at its point, over its tail (its image of 2025: its ring cuts a wick). */
   dot: NoteDot | null;

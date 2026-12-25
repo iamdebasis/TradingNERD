@@ -17,7 +17,7 @@ import {
   templateName,
 } from './drawingTemplates.ts';
 
-/** A trend line with some text, locked, under the bars, shown on hours only. */
+/** A trend line with some text, locked, at a place of its own, shown on hours only. */
 const line = () => {
   const drawing = newDrawing('a', 'trend-line', [
     { time: 1, price: 1 },
@@ -25,7 +25,7 @@ const line = () => {
   ]);
   drawing.style.text.value = 'Breakout';
   drawing.locked = true;
-  drawing.below = true;
+  drawing.z = -7;
   drawing.visibility.minutes.on = false;
   return drawing;
 };

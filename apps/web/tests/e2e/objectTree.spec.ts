@@ -11,7 +11,7 @@ import { chartBars, chartCall, chartState, expect, openChart, paneOrigin, test }
 /**
  * The Object tree, milestone D3c1 (docs/SPEC.md §5.27): the right toolbar's "Object tree and data
  * window" button and its panel in the watchlist's place; the chart's objects in paint order, the
- * top row at the back; selection shared with the chart; a row's padlock, eye and trash; dragging
+ * top row in front; selection shared with the chart; a row's padlock, eye and trash; dragging
  * drawings to change their visual order; renaming; the tree's menus; "Hide" and "Object Tree…"
  * in the chart's drawing menu; the left toolbar's Remove objects as TradingView's; and a removed
  * indicator's drawings dropped for every symbol (§11, item 159). Ctrl/⌘ is ControlOrMeta.
@@ -225,7 +225,7 @@ test.describe('the Object tree’s panel (D3c)', () => {
     await expect(page.getByRole('complementary', { name: 'Watchlist' })).toBeVisible();
   });
 
-  test('lists the chart’s objects in paint order, the top row at the back, each pane in turn', async ({
+  test('lists the chart’s objects in paint order, the top row in front, each pane in turn', async ({
     page,
     market,
   }) => {
@@ -236,7 +236,9 @@ test.describe('the Object tree’s panel (D3c)', () => {
     const lines = await twoLines(page, at, { name: 'Neckline' });
     market.drawings.set(SYMBOL, [
       ...lines,
-      await stored(page, 'u', 'horizontal-line', [[at.left, at.mid]], { below: true }),
+      // Brought over the candles before; the others just behind them, over the indicators, which
+      // went to the very back as they were added.
+      await stored(page, 'u', 'horizontal-line', [[at.left, at.mid]], { z: 5 }),
       await stored(page, 'r', 'horizontal-line', [[at.left, 50]], { pane: 'rsi-1' }),
     ]);
     await page.reload();
@@ -244,23 +246,23 @@ test.describe('the Object tree’s panel (D3c)', () => {
     await expect.poll(async () => (await drawingsOf(page)).length).toBe(4);
     await openTree(page);
     await expect(rowsOf(page)).toHaveText([
-      // The price pane: the drawing sent under the bars, the bars, Volume over them, then the
-      // drawings over everything, the last drawn at the bottom.
+      // The price pane: the drawing brought to the front, the candles, the drawings behind them,
+      // the last drawn first, then Volume.
       'Horizontal line',
       SYMBOL_ROW,
-      'Vol · XRP',
-      'Trendline',
       'Neckline',
+      'Trendline',
+      'Vol · XRP',
       // RSI's pane after it.
-      'RSI 14 close',
       'Horizontal line',
+      'RSI 14 close',
     ]);
     await expect(treeOf(page).getByRole('treeitem')).toHaveCount(7);
     expect(
       await treeOf(page)
         .locator('[data-row]')
         .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.row)),
-    ).toEqual(['d:u', 'symbol', 'i:volume-1', 'd:a', 'd:b', 'i:rsi-1', 'd:r']);
+    ).toEqual(['d:u', 'symbol', 'd:b', 'd:a', 'i:volume-1', 'd:r', 'i:rsi-1']);
   });
 });
 
@@ -270,8 +272,9 @@ test.describe('selecting in the Object tree (D3c)', () => {
     market,
   }) => {
     await openWith(page, market, async (at) => [
-      await stored(page, 'u', 'horizontal-line', [[at.left, at.mid]], { below: true }),
-      ...(await twoLines(page, at)),
+      // Front first: u, the candles, a, b.
+      await stored(page, 'u', 'horizontal-line', [[at.left, at.mid]], { z: 5 }),
+      ...(await twoLines(page, at, { z: -2e6 })),
     ]);
     await openTree(page);
     await rowOf(page, 'd:a').click();
@@ -280,7 +283,8 @@ test.describe('selecting in the Object tree (D3c)', () => {
     // The chart shows it selected: its floating toolbar, as TradingView's does.
     await expect(page.getByRole('toolbar', { name: 'Drawing toolbar' })).toBeVisible();
     await rowOf(page, 'd:b').click({ modifiers: ['ControlOrMeta'] });
-    await expect.poll(() => selectionOf(page)).toEqual(['a', 'b']);
+    // Both, in paint order: b is behind a.
+    await expect.poll(() => selectionOf(page)).toEqual(['b', 'a']);
     await rowOf(page, 'd:a').click({ modifiers: ['ControlOrMeta'] });
     await expect.poll(() => selectionOf(page)).toEqual(['b']);
     // Shift: every drawing from the row last clicked (a, by its Ctrl/⌘ + click), across the
@@ -385,30 +389,32 @@ test.describe('a row’s buttons (D3c)', () => {
 });
 
 test.describe('dragging and renaming in the Object tree (D3c)', () => {
-  test('drags a drawing to change its visual order, across the bars too, as one undo step', async ({
+  test('drags a drawing to change its visual order, over the candles too, as one undo step', async ({
     page,
     market,
   }) => {
     await openWith(page, market, (at) => twoLines(page, at, { name: 'Neckline' }));
     await openTree(page);
-    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Trendline', 'Neckline']);
-    // Below Neckline: in front of it.
-    await dragRow(page, 'd:a', 'd:b', 'after');
-    await expect.poll(() => idsOf(page)).toEqual(['b', 'a']);
     await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Neckline', 'Trendline']);
-    // Above the symbol's row: under the bars.
+    // Above Neckline: in front of it, still behind the candles.
+    await dragRow(page, 'd:a', 'd:b', 'before');
+    await expect.poll(() => idsOf(page)).toEqual(['b', 'a']);
+    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Trendline', 'Neckline']);
+    const inFront = async () => ((await find(page, 'a'))?.z ?? 0) > 0;
+    expect(await inFront()).toBe(false);
+    // Above the symbol's row: over the candles.
     await dragRow(page, 'd:a', 'symbol', 'before');
-    await expect.poll(async () => (await find(page, 'a'))?.below).toBe(true);
+    await expect.poll(inFront).toBe(true);
     await expect(rowsOf(page)).toHaveText(['Trendline', SYMBOL_ROW, 'Neckline']);
     await expect
-      .poll(() => market.drawings.get(SYMBOL)?.find((d) => d.id === 'a')?.below)
+      .poll(() => (market.drawings.get(SYMBOL)?.find((d) => d.id === 'a')?.z ?? 0) > 0)
       .toBe(true);
     // The row dragged is selected, as TradingView's is.
     await expect.poll(() => selectionOf(page)).toEqual(['a']);
     // Each drop is one undo step.
     await page.keyboard.press('ControlOrMeta+KeyZ');
-    await expect.poll(async () => (await find(page, 'a'))?.below).toBe(false);
-    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Neckline', 'Trendline']);
+    await expect.poll(inFront).toBe(false);
+    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Trendline', 'Neckline']);
   });
 
   test('renames a drawing: its row clicked again once selected, Rename, and its settings’ title', async ({
@@ -706,10 +712,10 @@ test.describe('groups of drawings (D3c2)', () => {
     const head = rowOf(page, `g:${id}`);
     await expect(rowsOf(page)).toHaveText([
       SYMBOL_ROW,
-      'Trendline',
       'Group 1',
-      'Trendline',
       'Horizontal line',
+      'Trendline',
+      'Trendline',
     ]);
     await expect(rowOf(page, 'd:a')).toHaveAttribute('aria-level', '2');
     // Picked: its row in the selected blue, its drawings' lighter, both selected on the chart.
@@ -720,10 +726,10 @@ test.describe('groups of drawings (D3c2)', () => {
     await expect(treePanel(page).getByRole('button', { name: 'Clone' })).toBeDisabled();
     // Folded, its drawings' rows go, and stay folded after a reload.
     await head.getByRole('button', { name: 'Collapse group' }).click();
-    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Trendline', 'Group 1']);
+    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Group 1', 'Trendline']);
     await page.reload();
     await openChart(page);
-    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Trendline', 'Group 1']);
+    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Group 1', 'Trendline']);
     await head.getByRole('button', { name: 'Expand group' }).click();
     await expect(rowsOf(page)).toHaveCount(5);
     // F2 renames it on each of its drawings; undo gives the name back.
@@ -787,20 +793,21 @@ test.describe('groups of drawings (D3c2)', () => {
       return [{ ...a, groups: [GROUP_1] }, b];
     });
     await openTree(page);
-    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Group 1', 'Trendline', 'Trendline']);
-    // Folded, it stays folded as b goes in, first (TradingView's Help Center, nested groups).
+    await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Trendline', 'Group 1', 'Trendline']);
+    // Folded, it stays folded as b goes in, first, so in front (TradingView's Help Center, nested
+    // groups).
     await rowOf(page, 'g:g1').getByRole('button', { name: 'Collapse group' }).click();
     await dragTo(page, 'd:b', 'g:g1', 'onto');
-    await expect.poll(() => shapeOf(page)).toEqual(['b(Group 1)', 'a(Group 1)']);
+    await expect.poll(() => shapeOf(page)).toEqual(['a(Group 1)', 'b(Group 1)']);
     await expect(rowsOf(page)).toHaveText([SYMBOL_ROW, 'Group 1']);
     await rowOf(page, 'g:g1').getByRole('button', { name: 'Expand group' }).click();
     // Out again: after the last row, the pointer at the top level's indent.
     const list = await treeOf(page).boundingBox();
     if (!list) throw new Error('no tree');
     await dragTo(page, 'd:a', 'd:a', 'after', list.x + 10);
-    await expect.poll(() => shapeOf(page)).toEqual(['b(Group 1)', 'a']);
+    await expect.poll(() => shapeOf(page)).toEqual(['a', 'b(Group 1)']);
     await page.keyboard.press('ControlOrMeta+KeyZ');
-    await expect.poll(() => shapeOf(page)).toEqual(['b(Group 1)', 'a(Group 1)']);
+    await expect.poll(() => shapeOf(page)).toEqual(['a(Group 1)', 'b(Group 1)']);
   });
 
   test('a paste joins the group picked, and a clone its own group’s front', async ({

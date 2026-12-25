@@ -255,6 +255,17 @@ describe('What a script draws (ScriptProgram.describe)', () => {
     expect(d.inputs[2]?.options).toEqual(['SMA', 'EMA']);
   });
 
+  it('goes behind the chart’s bars unless behind_chart is false (Pine docs, Z-index)', () => {
+    const behind = (declaration: string) => {
+      const p = program(`//@version=6\n${declaration}\nplot(close)`);
+      return p.describe(p.defaults()).behindChart;
+    };
+    expect(behind('indicator("A", overlay = true)')).toBe(true);
+    expect(behind('indicator("A", overlay = true, behind_chart = true)')).toBe(true);
+    expect(behind('indicator("A", overlay = true, behind_chart = false)')).toBe(false);
+    expect(behind('strategy("A", overlay = true, behind_chart = false)')).toBe(false);
+  });
+
   it('keeps bool and color inputs out of the status line unless asked (Pine docs, Inputs)', () => {
     const p = program(SCRIPT);
     const display = p.describe(p.defaults()).inputs.map((input) => input.display);

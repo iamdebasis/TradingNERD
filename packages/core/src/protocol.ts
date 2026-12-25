@@ -61,8 +61,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     fib time and the Pitchfan; the fan's Time levels (`timeLevels`), its labels' sides
  *     (`labelSides`) and its Grid (`grid`) in every drawing's style; a level's coefficient up to
  *     1,000 either way (it was 100).
+ * 33: one paint order for the drawings, the indicators and the candles: a drawing's place in it
+ *     (`z`) in place of `below`; an older file's drawings go behind the candles, once.
  */
-export const PROTOCOL_VERSION = 32;
+export const PROTOCOL_VERSION = 33;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

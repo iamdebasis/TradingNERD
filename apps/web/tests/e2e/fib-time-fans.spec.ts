@@ -67,7 +67,11 @@ interface FanDebug {
 
 type DebugWindow = {
   __tradingNerd?: {
-    chart: { debugDrawings(): FanDebug; selectDrawings(ids: string[]): void } | null;
+    chart: {
+      debugDrawings(): FanDebug;
+      selectDrawings(ids: string[]): void;
+      setSeriesHidden(hidden: boolean): void;
+    } | null;
   };
 };
 
@@ -857,8 +861,16 @@ test('copies, hides, locks and removes one as any drawing', async ({ page, marke
   expect((await drawingsOf(page))[0]?.points).toEqual(points);
 });
 
-/** The pane's pixels as [r, g, b], by device px from the pane's top left. */
+/**
+ * The pane's pixels as [r, g, b], by device px from the pane's top left, the candles hidden: they
+ * stand in front of every drawing (docs/SPEC.md §4.46), and these are the drawing's own.
+ */
 async function pixelsOf(page: Page) {
+  await page.evaluate(() => {
+    const chart = (window as unknown as DebugWindow).__tradingNerd?.chart;
+    if (!chart) throw new Error('The chart is not mounted');
+    chart.setSeriesHidden(true);
+  });
   await page.mouse.move(2, 2);
   await settle(page);
   const origin = await paneOrigin(page);
@@ -945,8 +957,8 @@ test('paints a fan’s bands over its grid and over half of the ray before each'
   const [p1, p2] = handles as [Pt, Pt];
   const right = (await at.x(at.bar(0.97))) * scale;
   const wrong: string[] = [];
-  // Between two rays, past the box: the later one's color, a fifth of it, but where a candle or
-  // the chart's grid is.
+  // Between two rays, past the box: the later one's color, a fifth of it, but where the chart's
+  // grid is.
   for (let i = 1; i < 7; i++) {
     const [before, ray, band] = [rays[13 + i]?.line, rays[14 + i]?.line, bands[i - 1]];
     if (!before || !ray || !band) throw new Error(`No band ${i}`);

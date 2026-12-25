@@ -10,6 +10,7 @@ import {
   MIN_GLYPH_SIZE,
   PIN_EMOJI,
 } from './drawingGlyphs.ts';
+import { BARS_PLACE, isPlace, OLDER, settlePlaces } from './paintOrder.ts';
 import type { Resolution } from './resolution.ts';
 
 /**
@@ -2372,12 +2373,13 @@ export interface Drawing {
   locked: boolean;
   hidden: boolean;
   /**
-   * Drawn under the chart's bars (and an indicator pane's plots), where Visual order's "Send to
-   * back" leaves it: TradingView's visual order takes in its candles (Help Center, How can I
-   * change the visual order/layer of indicators, drawings & candles?); how exactly is
-   * provisional (docs/SPEC.md §11). Protocol 15; false for a new drawing and an older file's.
+   * Its place in its pane's paint order, which the pane's indicators and the candles share: the
+   * higher over the lower, the candles at 0 (paintOrder.ts; docs/SPEC.md §4.46). A symbol's list
+   * is kept in this order. Protocol 33: before it a drawing was over every indicator and the
+   * candles, or under them all (`below`, protocol 15); those of an older file are put where
+   * TradingView's are (`OLDER`).
    */
-  below: boolean;
+  z: number;
   /**
    * Its own name, given in the Object tree ("Rename") or its settings' title; empty for its
    * tool's name (TradingView's blog, Name your drawings; docs/SPEC.md §5.27, D3c). Protocol 17.
@@ -2560,9 +2562,8 @@ export interface DrawingGroup {
 export const MAX_GROUP_DEPTH = 32;
 
 /**
- * A new drawing with its tool's defaults. A Date range starts under the candles, its label too,
- * as TradingView's image of August 2026 shows it (two candles' wicks cross its label); the other
- * measurers tint the candles, over them (D6a; §11, item 400). Visual order moves any of them.
+ * A new drawing with its tool's defaults, behind the candles whatever its tool (§4.46): its own
+ * place is given as it joins the symbol's others (`placeNewDrawings`).
  */
 export function newDrawing(
   id: string,
@@ -2581,7 +2582,7 @@ export function newDrawing(
     visibility: defaultVisibility(),
     locked: false,
     hidden: false,
-    below: tool === 'date-range',
+    z: OLDER.drawing(0, pane),
     name: '',
     groups: [],
     modified: null,
@@ -2595,10 +2596,9 @@ export function newDrawing(
 }
 
 /**
- * A new image (D5d2): its picture's box round `centre`, under the chart's bars, as TradingView
- * draws a picture put on its chart (its blog, Adding images to the chart, June 2022: its image
- * of one behind the candles; a third-party idea of 2021 fades one into a background, with no
- * "Send to back"), in the Image's defaults otherwise.
+ * A new image (D5d2): its picture's box round `centre`, in the Image's defaults otherwise. It
+ * goes behind the candles as every drawing does (TradingView's blog, Adding images to the chart,
+ * June 2022: its image of one behind them).
  */
 export function newImageDrawing(
   id: string,
@@ -2606,7 +2606,7 @@ export function newImageDrawing(
   image: DrawingImage,
   pane: string | null = null,
 ): Drawing {
-  return { ...newDrawing(id, 'image', [centre], pane), below: true, image: { ...image } };
+  return { ...newDrawing(id, 'image', [centre], pane), image: { ...image } };
 }
 
 let idCount = 0;
@@ -2908,7 +2908,7 @@ export function parseDrawing(value: unknown): Drawing | null {
     visibility: parseVisibility(value.visibility),
     locked: bool(value.locked, false),
     hidden: bool(value.hidden, false),
-    below: bool(value.below, false),
+    z: isPlace(value.z) ? value.z : OLDER.drawing(0, pane),
     name: typeof value.name === 'string' ? drawingName(value.name) : '',
     groups: parseGroups(value.groups),
     modified: parseModified(value.modified),
@@ -2996,10 +2996,11 @@ function parseModified(value: unknown): number | null {
   return ms > 0 && ms <= MAX_TIME ? ms : null;
 }
 
-/** The same drawing in every way but its last-change time. */
+/** The same drawing in every way but its last-change time and its place in the paint order. */
 export function sameDrawing(a: Drawing, b: Drawing): boolean {
   if (a === b) return true;
-  return JSON.stringify({ ...a, modified: null }) === JSON.stringify({ ...b, modified: null });
+  const plain = (drawing: Drawing) => JSON.stringify({ ...drawing, modified: null, z: 0 });
+  return plain(a) === plain(b);
 }
 
 /**
@@ -3058,7 +3059,43 @@ export function parseSymbolDrawings(value: unknown): SymbolDrawings | null {
     ids.add(drawing.id);
     drawings.push(drawing);
   }
-  return { symbol, drawings };
+  return { symbol, drawings: inOrder(drawings, value.drawings) };
+}
+
+/**
+ * A symbol's drawings in their paint order, bottom first, as `Drawing.z` keeps it. A list with a
+ * place missing is an older app's (before protocol 33): each drawing is put where TradingView's
+ * are (`OLDER`), those it had under the bars (`below`) behind the others.
+ */
+function inOrder(drawings: Drawing[], stored: readonly unknown[]): Drawing[] {
+  if (stored.some((item) => !isRecord(item) || !isPlace(item.z))) {
+    const below = stored.map((item) => isRecord(item) && item.below === true);
+    return [...drawings.filter((_, i) => below[i]), ...drawings.filter((_, i) => !below[i])]
+      .map((drawing, i) => ({ ...drawing, z: OLDER.drawing(i, drawing.pane) }))
+      .sort((a, b) => a.z - b.z);
+  }
+  // The candles' own place is no drawing's: one there is just behind them.
+  const atBars = (drawing: Drawing) => drawing.pane === null && drawing.z === BARS_PLACE;
+  if (
+    drawings.every(
+      (drawing, i) => !atBars(drawing) && (i === 0 || (drawings[i - 1] as Drawing).z < drawing.z),
+    )
+  ) {
+    return drawings;
+  }
+  // Written by hand: in order, two at one place set apart, each on its side of the candles.
+  const sorted = drawings.slice().sort((a, b) => a.z - b.z);
+  const behind = sorted.filter((drawing) => drawing.z < BARS_PLACE || atBars(drawing));
+  // The candles, as null, between them.
+  const items = [...behind, null, ...sorted.filter((drawing) => !behind.includes(drawing))];
+  const places = settlePlaces(
+    items.map((item, i) => ({
+      z: item?.z ?? BARS_PLACE,
+      series: !item,
+      loose: item !== null && (atBars(item) || item.z === items[i - 1]?.z),
+    })),
+  );
+  return items.flatMap((item, i) => (item ? [{ ...item, z: places[i] as number }] : []));
 }
 
 /** `data/drawings.json`: every symbol's drawings, in drawing order (the last on top). */
