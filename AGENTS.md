@@ -63,6 +63,11 @@ Copied word for word from [CLAUDE.md](CLAUDE.md), which is the original. Change 
 > - Cover the whole feature area, not only the part asked about (deleting sections also means moving and folding them).
 > - Search everything that helps: TradingView's help center, blog, release notes, Charting Library docs, forums and communities, videos, and guides in other languages. Re-check the screenshots the user has already sent. Cite sources, and keep TradingView's own apart from third-party ones.
 > - Read our own requirements: `docs/SPEC.md` (decisions, requirements, open items) and the code the feature touches.
+> - **Then research the unknown parts again, always, before the research is called complete** (the user's word of 25 December 2026: an extremely crucial part of the research phase). When the deep dive is done:
+>   - List every part that is still unknown or was missed, and research each one on its own.
+>   - On each, read every forum, document and guide that can be found, in any language, and watch every video, frame by frame where it shows the feature.
+>   - Research whatever is still unknown again, until it has an answer or there is nothing left to search. Only then is the research complete, and only then is the plan shown.
+>   - In the plan, say for each one what was found and where, or that no source shows it.
 > - Ask the user only for what is still unknown after that. Say what was searched, and don't block on the answer.
 > - If TradingView doesn't document a behavior, say so plainly. Ship it marked provisional, then calibrate it by measuring the user's own screenshots.
 > - Read TradingView's public pages, but never script or automate tradingview.com.
@@ -73,7 +78,7 @@ Copied word for word from [CLAUDE.md](CLAUDE.md), which is the original. Change 
 >
 > - **YES:** the YES in hand, or the question being asked.
 > - **Roles:** each lead's plan: product, architecture, UI/art, tests and delivery.
-> - **Research:** the deep dive (TradingView's sources and our SPEC), with sources, and what is still unknown.
+> - **Research:** the deep dive (TradingView's sources and our SPEC) and the second research of its unknown parts, with sources, and what is still unknown.
 > - **Data:** for chart integrations, the providers compared (history depth and accuracy; free, free key or paid) and the one chosen (value 5).
 >
 > If any value isn't met yet, stop and meet it first.
