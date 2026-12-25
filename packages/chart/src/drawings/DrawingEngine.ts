@@ -8,11 +8,15 @@ import {
   type DrawingStyle,
   type DrawingTool,
   defaultDrawingStyle,
+  type FibPriceTool,
+  type FibTimeTool,
   type FibTool,
   hasAnyPoints,
   isBrushTool,
   isClickTool,
   isEmoji,
+  isFibPriceTool,
+  isFibTimeTool,
   isFibTool,
   isGeometricTool,
   isIcon,
@@ -55,6 +59,7 @@ import {
   parallelChannel,
   placedPoints,
 } from './channels';
+import { fibFan } from './fibFan';
 import {
   type FibLevel,
   fibParts,
@@ -64,6 +69,7 @@ import {
   levelTexts,
   type PriceScale,
 } from './fibs';
+import { fibTimeParts, timeLevelTexts } from './fibTime';
 import {
   distanceToSegment,
   HANDLE_HIT,
@@ -85,12 +91,14 @@ import { type NoteBody, type NoteParts, noteParts, noteTouches, onBody, onNote }
 import type {
   FillArea,
   LookLine,
+  PaintStep,
   PartLabel,
   ShapeBody,
   ShapeParts,
   ShapePath,
   TextFrame,
 } from './parts';
+import { pitchfan } from './pitchfan';
 import { pitchfork } from './pitchforks';
 import { cutAround, type Measures, rangeParts, volumeBetween } from './ranges';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
@@ -374,7 +382,10 @@ export interface AxisPoint {
   time: number;
 }
 
-/** A shown level of a Fib tool, with its label as written and what it writes laid out (D7a). */
+/**
+ * A shown level of a Fib tool, with its label as written and what it writes laid out (D7a): a
+ * price tool's, or a time tool's down its pane (D7c). The fan's and the Pitchfan's rays are none.
+ */
 export interface PlacedLevel extends FibLevel {
   label: string;
   /** Its text as it stands: the level typed in keeps its place, its text the app's to show. */
@@ -438,8 +449,15 @@ export interface PlacedShape {
    * off (a box carried to the pane's edges by its Extend aside); null for any other drawing.
    */
   range: { measures: Measures; box: Rect } | null;
-  /** A Fib tool's shown levels, in the dialog's order (D7a); null for any other drawing. */
+  /** A Fib tool's shown levels, in the dialog's order (D7a, D7c); null for any other drawing. */
   levels: PlacedLevel[] | null;
+  /**
+   * What to paint, in its order, in place of its lines and fills: a fan's bands and rays by turns
+   * (D7c); null for the drawings painted fills first, then lines.
+   */
+  steps: PaintStep[] | null;
+  /** The texts among its steps, which a click takes it by: a fan's labels (D7c). */
+  labels: TextField[];
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -1624,21 +1642,24 @@ export class DrawingEngine {
    * the level goes, hidden as its box in the settings hides it, the drawing's others staying
    * ("Select the Eraser, hold Ctrl or ⌘, and then press on a Fib level you want to remove. You can
    * also remove levels by holding Ctrl / ⌘ and mouse wheel click": TradingView's Help Center, How
-   * to remove specific Fibonacci Retracement levels?; D7b). True when one went: a locked drawing's
-   * never does.
+   * to remove specific Fibonacci Retracement levels?; D7b). On D7c's tools too, a Pitchfan's level
+   * by either of its rays, a fan's from the list of the side pressed (ours: that page has the
+   * retracement alone, provisional §11). True when one went: a locked drawing's never does.
    */
   removeLevel(input: PointerInput): boolean {
     if (this.settings.tool || this.settings.mode !== null || this.placing) return false;
     const hit = this.hitTest(input.pane, input.x, input.y);
     const drawing = hit ? this.find(hit.id) : undefined;
     const shape = drawing && this.shapeOn(input.pane, drawing.id);
-    if (!drawing || !shape?.levels || drawing.locked || this.settings.lockAll) return false;
-    const level = this.levelAt(shape, { x: input.x, y: input.y });
+    if (!drawing || !shape || drawing.locked || this.settings.lockAll) return false;
+    const at = { x: input.x, y: input.y };
+    const level = shape.levels ? this.levelAt(shape, at) : rayAt(shape, at);
     if (!level) return false;
-    const levels = drawing.style.levels.map((item, row) =>
+    const list = 'time' in level && level.time ? 'timeLevels' : 'levels';
+    const levels = drawing.style[list].map((item, row) =>
       row === level.index ? { ...item, visible: false } : item,
     );
-    const next = { ...drawing, style: { ...drawing.style, levels } };
+    const next = { ...drawing, style: { ...drawing.style, [list]: levels } };
     this.hoverLevel = null;
     this.edit(this.drawings.map((item) => (item.id === drawing.id ? next : item)));
     return true;
@@ -1741,8 +1762,8 @@ export class DrawingEngine {
     // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b),
     // a Table's grid, its background shown or not, and a Signpost's pole and label (D5c), and
     // its Emoji pin; an emoji's or an icon's box, the whole of it (D5d1); a Fib tool's levels'
-    // labels and texts (D7a; ours, provisional §11), its bands never (TradingView's GIF: a click
-    // on one goes through to the chart).
+    // labels and texts (D7a; ours, provisional §11), a fan's labels too (D7c), its bands never
+    // (TradingView's GIF: a click on one goes through to the chart).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1753,7 +1774,8 @@ export class DrawingEngine {
         (shape.signpost !== null && onSignpost(shape.signpost, at)) ||
         (shape.glyph !== null && onGlyph(shape.glyph, at)) ||
         (shape.levels?.some(({ texts }) => texts.label !== null && onField(texts.label, at)) ??
-          false)
+          false) ||
+        shape.labels.some((label) => onField(label, at))
       ) {
         return { id: shape.drawing.id, handle: null };
       }
@@ -2241,7 +2263,7 @@ export class DrawingEngine {
       );
     }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
-    // A Fib tool's first line in its own look (D7a, fibs.ts).
+    // A Fib tool's first line in its own look (D7a, fibs.ts; D7c, fibTime.ts and pitchfan.ts).
     if (isFibTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, 2), key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
@@ -2280,6 +2302,8 @@ export class DrawingEngine {
       image: null,
       range: null,
       levels: null,
+      steps: null,
+      labels: [],
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2446,27 +2470,80 @@ export class DrawingEngine {
   }
 
   /**
-   * A Fib tool on its own pane (D7a, fibs.ts): its levels, their bands and the trend line, each
-   * level's label with its price as the pane's scale writes it, and its text ("Add text" while an
-   * empty one is typed in, TradingView's GIF). It marks its points on the axes while selected.
-   * With its points still in one place as it's placed, only its handles.
+   * A Fib tool on its own pane (D7a, D7c). It marks its points on the axes while selected. With
+   * its points still in one place as it's placed, only its handles.
    */
   private fibShape(shape: PlacedShape, tool: FibTool): PlacedShape | null {
-    const { drawing, pane, size } = shape;
-    if (shape.points.some((point) => point === null)) return null;
-    const scale: PriceScale = {
+    const { drawing } = shape;
+    const points = shape.points.filter((point) => point !== null);
+    if (points.length < 2 || points.length < shape.points.length) return null;
+    if (drawing.id === PREVIEW_ID && degenerate(tool, drawing.points)) {
+      shape.handles = points.map((at, point) => ({ ...at, point, square: false }));
+      return shape;
+    }
+    if (isFibPriceTool(tool)) return this.fibPriceShape(shape, tool, points);
+    if (isFibTimeTool(tool)) return this.fibTimeShape(shape, tool, points);
+    const { style, points: anchors } = drawing;
+    const parts =
+      tool === 'pitchfan'
+        ? pitchfan(points, style, shape.size)
+        : fibFan(
+            points,
+            anchors.map((point) => point.price),
+            anchors.map((point) => this.logicalOf(point.time)),
+            style,
+            shape.size,
+            this.priceScale(shape.pane),
+            (bar) => this.host.logicalToX(bar),
+            this.family(),
+            this.measure,
+          );
+    if (!parts) return null;
+    this.takeParts(shape, parts);
+    return shape;
+  }
+
+  /** A pane's own scale, as the Fib tools place their prices by it (fibs.ts). */
+  private priceScale(pane: number): PriceScale {
+    return {
       y: (price) => this.host.priceToY(pane, price),
       price: (y) => this.host.yToPrice(pane, y),
     };
+  }
+
+  /**
+   * A Fib time zone or a Trend-based fib time (D7c, fibTime.ts): its levels down the pane, each on
+   * a whole bar, their bands, its trend line and each level's label.
+   */
+  private fibTimeShape(shape: PlacedShape, tool: FibTimeTool, points: Pt[]): PlacedShape | null {
+    const { drawing, size } = shape;
+    const { style } = drawing;
+    const bars = drawing.points.map((point) => this.logicalOf(point.time));
+    const xOf = (bar: number) => this.host.logicalToX(bar);
+    const parts = fibTimeParts(tool, points, bars, style, size, xOf);
+    if (!parts) return null;
+    this.takeParts(shape, parts);
+    const family = this.family();
+    shape.levels = parts.levels.map((level) => {
+      const width = style.levels[level.index]?.width ?? 1;
+      const texts = timeLevelTexts(level, width, style.fib, size, family, this.measure);
+      return { ...level, label: texts.label?.lines[0] ?? '', texts };
+    });
+    return shape;
+  }
+
+  /**
+   * A Fib tool with price levels (D7a, fibs.ts): its levels, their bands and the trend line, each
+   * level's label with its price as the pane's scale writes it, and its text ("Add text" while an
+   * empty one is typed in, TradingView's GIF).
+   */
+  private fibPriceShape(shape: PlacedShape, tool: FibPriceTool, at: Pt[]): PlacedShape | null {
+    const { drawing, pane, size } = shape;
     const { style, points } = drawing;
     const { fib } = style;
     const prices = points.map((point) => point.price);
-    const parts = fibParts(tool, shape.points as Pt[], prices, style, size, scale);
+    const parts = fibParts(tool, at, prices, style, size, this.priceScale(pane));
     if (!parts) return null;
-    if (drawing.id === PREVIEW_ID && degenerate(tool, points)) {
-      shape.handles = parts.handles;
-      return shape;
-    }
     this.takeParts(shape, parts);
     // A channel's coefficients have 3 decimals (the third-party capture's, provisional §11).
     const decimals = tool === 'fib-channel' ? 3 : 4;
@@ -2509,6 +2586,8 @@ export class DrawingEngine {
     shape.label = parts.label ?? null;
     shape.paths = parts.paths ?? [];
     shape.bodies = parts.bodies ?? [];
+    shape.steps = parts.steps ?? null;
+    shape.labels = parts.labels ?? [];
     if (parts.arrows) shape.arrows = parts.arrows;
   }
 
@@ -3842,7 +3921,9 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
   if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
   if (points.length < 2) return false;
   if (tool === 'regression-trend') return a?.time === b?.time;
-  if (isPitchforkTool(tool) || tool === 'triangle') return samePoint(a, b) && samePoint(b, c);
+  if (isPitchforkTool(tool) || tool === 'pitchfan' || tool === 'triangle') {
+    return samePoint(a, b) && samePoint(b, c);
+  }
   return samePoint(a, b);
 }
 
@@ -3859,7 +3940,8 @@ function typedAtOnce(tool: DrawingTool): boolean {
  * (D1, D2), a circle's radius, a rotated rectangle's first edge and an ellipse's first axis
  * (TradingView's blog, Alignment of drawings at 45 degrees on mobile devices, 8 August 2024, lists
  * Circle, Rectangle, Rotated Rectangle and Ellipse), and an Arrow marker's tip (the same list's
- * Arrow Marker, D4c). A rectangle's Shift makes a square instead; a triangle, an arc and the
+ * Arrow Marker, D4c), and a Fib speed resistance fan's second point (the list's too, D7c). A
+ * rectangle's Shift makes a square instead; a triangle, an arc and the
  * curves have none ("Removed Shift rules TV does not have: … triangle", the capture's changelog),
  * nor the Path, Polyline, Brush and Highlighter, which that list leaves out too (D4b), nor the
  * notes, which TradingView's sources give none (ours, provisional §11; D5b), nor a Table or a
@@ -3867,13 +3949,13 @@ function typedAtOnce(tool: DrawingTool): boolean {
  */
 function shift45(tool: DrawingTool): boolean {
   // Nor the measurers, whose box takes each point's price and time as they are (D6a; ours,
-  // provisional §11: TradingView's sources give them no Shift rule), nor the Fib retracement,
-  // extension and channel (D7a: its shortcuts page has "Trendline or Channel + Shift", its Help
-  // Center the Fib circles; provisional §11).
+  // provisional §11: TradingView's sources give them no Shift rule), nor the other Fib tools
+  // (D7a: its shortcuts page has "Trendline or Channel + Shift", its Help Center the Fib circles,
+  // provisional §11; D7c: the blog's list has the fan, but not the time tools or the Pitchfan).
   if (
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
-    isFibTool(tool) ||
+    (isFibTool(tool) && tool !== 'fib-speed-resistance-fan') ||
     tool === 'table' ||
     tool === 'signpost'
   ) {
@@ -3886,6 +3968,21 @@ function shift45(tool: DrawingTool): boolean {
     tool === 'ellipse' ||
     tool === 'arrow-marker'
   );
+}
+
+/**
+ * The level whose ray is nearest a point within reach of it, on a fan or a Pitchfan (D7c), and
+ * whether it's one of the fan's time levels; null on none.
+ */
+function rayAt(shape: PlacedShape, at: Pt): { index: number; time: boolean } | null {
+  let best: { index: number; time: boolean; distance: number } | null = null;
+  for (const look of shape.looks) {
+    if (look.level === undefined) continue;
+    const distance = distanceToSegment(at, look.a, look.b);
+    if (distance > LINE_HIT + look.width / 2 || (best && distance >= best.distance)) continue;
+    best = { index: look.level, time: look.time === true, distance };
+  }
+  return best;
 }
 
 /** A path's segments, its last back to its first when it's closed. */

@@ -1,5 +1,6 @@
 import {
   type Drawing,
+  type DrawingLevel,
   type DrawingTool,
   GEOMETRIC_TOOLS,
   newDrawing,
@@ -154,6 +155,52 @@ describe('a Fib tool’s lines on the floating toolbar (D7a)', () => {
     const [wide] = withLine([pitchfork], { width: 4 });
     expect(wide?.style.width).toBe(4);
     expect(wide?.style.levels).toEqual(pitchfork.style.levels);
+  });
+});
+
+describe('the time tools’, the fan’s and the Pitchfan’s lines on the toolbar (D7c)', () => {
+  const zone = make('z', 'fib-time-zone');
+  const fan = make('s', 'fib-speed-resistance-fan');
+  const time = make('t', 'trend-based-fib-time');
+  const pitchfan = make('p', 'pitchfan');
+  const each = <T>(drawing: Drawing | undefined, read: (level: DrawingLevel) => T) => [
+    ...new Set(drawing?.style.levels.map(read)),
+  ];
+
+  it('are its levels and, where its dialog has one, its trend line or median', () => {
+    const counts = [zone, fan, time, pitchfan].map((drawing) => lineColors(drawing).length);
+    // The fan's two lists; the trend-based time's and the Pitchfan's line of their own.
+    expect(counts).toEqual([11, 14, 12, 10]);
+    for (const drawing of [zone, fan, time, pitchfan]) {
+      expect(severalStyle([drawing]).line?.color.mixed, drawing.tool).toBe(true);
+      const [one] = withLineColor([drawing], '#2962FF');
+      expect([...new Set(one ? lineColors(one) : [])], drawing.tool).toEqual(['#2962FF']);
+    }
+  });
+
+  it('show and set a time zone’s levels’ own thickness and style, its thin dashes left', () => {
+    // "2px" and a solid line, though the line between its points is 1 px and dashed.
+    expect(severalStyle([zone]).line).toMatchObject({
+      width: { value: 2, mixed: false },
+      lineStyle: { value: 'solid', mixed: false },
+    });
+    const [set] = withLine([zone], { width: 4, lineStyle: 'dotted' });
+    expect(each(set, ({ width, lineStyle }) => `${width} ${lineStyle}`)).toEqual(['4 dotted']);
+    expect(set?.style).toMatchObject({ width: 1, lineStyle: 'dashed' });
+    // Levels of its own that differ say so.
+    const mixed = structuredClone(zone);
+    (mixed.style.levels[3] as DrawingLevel).width = 1;
+    expect(severalStyle([mixed]).line?.width?.mixed).toBe(true);
+  });
+
+  it('take the fan’s one thickness and style, the other two’s thickness alone', () => {
+    const set = withLine([fan, time, pitchfan], { width: 3, lineStyle: 'dotted' });
+    expect(set.map(({ style }) => [style.width, style.lineStyle])).toEqual([
+      [3, 'dotted'],
+      [3, 'dashed'],
+      [3, 'solid'],
+    ]);
+    expect(set.map((drawing) => each(drawing, (level) => level.width))[1]).toEqual([3]);
   });
 });
 

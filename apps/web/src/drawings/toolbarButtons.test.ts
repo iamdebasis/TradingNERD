@@ -1,6 +1,7 @@
 import {
   type Drawing,
   type DrawingTool,
+  FIB_TOOLS,
   MAX_TABLE_ROWS,
   newDrawing,
   newImageDrawing,
@@ -154,6 +155,23 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(
       toolbarButtons([{ ...bare, style: { ...bare.style, levels: hidden } }], null).alert,
     ).toBe(false);
+  });
+
+  it('gives a Fib time zone and fan a line style too, a Trend-based time and a Pitchfan none', () => {
+    // TradingView's toolbars on them: the time zone's in a video of May 2025, the fan's in its Help
+    // Center's GIF, the Pitchfan's in a video of late 2025, the trend-based time's in one of 2022
+    // (D7c). None has an alert.
+    for (const tool of ['fib-time-zone', 'fib-speed-resistance-fan'] as const) {
+      const look = ['Templates', 'Line color', 'Line thickness', 'Line style'];
+      expect(shown([make('a', tool)]), tool).toEqual(look);
+    }
+    for (const tool of ['trend-based-fib-time', 'pitchfan'] as const) {
+      expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
+    }
+    for (const tool of FIB_TOOLS.slice(3)) {
+      const { alert, lineColor } = toolbarButtons([make('a', tool)], null);
+      expect([alert, lineColor?.mixed], tool).toEqual([false, true]);
+    }
   });
 
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {

@@ -51,8 +51,22 @@ describe('a Fib tool’s painting (D7a)', () => {
     measureText: (text: string) => text.length * 6,
   } as unknown as DrawingHost;
 
-  /** What painting a retracement from bar 10 at 100 to bar 30 at 300 calls, in order. */
-  function painted(change: (style: DrawingStyle) => void, act = (_engine: DrawingEngine) => {}) {
+  /** A retracement from bar 10 at 100 to bar 30 at 300, its levels 0 and 0.5 on. */
+  const retracement = () => {
+    const drawing = newDrawing('f', 'fib-retracement', [
+      { time: 600, price: 100 },
+      { time: 1800, price: 300 },
+    ]);
+    for (const level of drawing.style.levels) level.visible = [0, 0.5].includes(level.coeff);
+    return drawing;
+  };
+
+  /** What painting a drawing (that retracement unless another) calls, in order. */
+  function painted(
+    change: (style: DrawingStyle) => void,
+    act = (_engine: DrawingEngine) => {},
+    drawing: Drawing = retracement(),
+  ) {
     const calls: string[] = [];
     const ctx = {
       strokeStyle: '',
@@ -79,11 +93,6 @@ describe('a Fib tool’s painting (D7a)', () => {
       measureText: () => ({ fontBoundingBoxAscent: 9, fontBoundingBoxDescent: 3 }),
       getTransform: () => ({ a: 1, d: 1 }),
     };
-    const drawing: Drawing = newDrawing('f', 'fib-retracement', [
-      { time: 600, price: 100 },
-      { time: 1800, price: 300 },
-    ]);
-    for (const level of drawing.style.levels) level.visible = [0, 0.5].includes(level.coeff);
     change(drawing.style);
     const engine = new DrawingEngine(host);
     engine.setDrawings([drawing]);
@@ -142,6 +151,77 @@ describe('a Fib tool’s painting (D7a)', () => {
     );
     expect(calls).toContain('text + Add text #4CAF50');
     expect(calls.filter((call) => call.startsWith('text'))).toHaveLength(3);
+  });
+
+  /** Only these levels on, in both of the style's lists. */
+  const only =
+    (...shown: number[]) =>
+    (style: DrawingStyle) => {
+      for (const level of [...style.levels, ...style.timeLevels]) {
+        level.visible = shown.includes(level.coeff);
+      }
+    };
+
+  it('paints a time tool’s bands, its levels, its trend line over them, then its labels (D7c)', () => {
+    const time = newDrawing('t', 'trend-based-fib-time', [
+      { time: 600, price: 100 },
+      { time: 1200, price: 300 },
+      { time: 1800, price: 200 },
+    ]);
+    // TradingView's images: the levels' lines pure over the bands, the grey dashes over them.
+    expect(painted(only(0, 1), undefined, time)).toEqual([
+      'band rgba(8, 153, 129, 0.2)',
+      'line #808080 300 -4 []',
+      'line #089981 400 -4 []',
+      'line #808080 200 200 [10 12]',
+      'text 0 #808080',
+      'text 1 #089981',
+    ]);
+  });
+
+  it('paints a fan’s grid and labels, then each side’s bands and rays by turns (D7c)', () => {
+    const fan = newDrawing('s', 'fib-speed-resistance-fan', [
+      { time: 600, price: 100 },
+      { time: 1200, price: 300 },
+    ]);
+    const change = (style: DrawingStyle) => {
+      only(0, 0.5)(style);
+      style.lineStyle = 'dashed';
+      style.labelSides.right = false;
+      style.labelSides.bottom = false;
+    };
+    expect(painted(change, undefined, fan)).toEqual([
+      'line #153899CC 100 200.5 []',
+      'line #153899CC 100 300.5 []',
+      'line #153899CC 200.5 200 []',
+      'line #153899CC 150.5 200 []',
+      'text 0 #808080',
+      'text 0.5 #4CAF50',
+      'text 0 #808080',
+      'text 0.5 #4CAF50',
+      // The price side, then the time side: its rays in TradingView's dash.
+      'line #808080 100 400 [10 12]',
+      'band rgba(76, 175, 80, 0.2)',
+      'line #4CAF50 100 400 [10 12]',
+      'line #808080 100 400 [10 12]',
+      'band rgba(76, 175, 80, 0.2)',
+      'line #4CAF50 100 400 [10 12]',
+    ]);
+  });
+
+  it('paints a Pitchfan’s median and side, then a band before its own ray, each side (D7c)', () => {
+    const pitchfan = newDrawing('p', 'pitchfan', [
+      { time: 600, price: 250 },
+      { time: 1800, price: 350 },
+      { time: 1800, price: 150 },
+    ]);
+    const side = ['band rgba(41, 98, 255, 0.2)', 'line #2962FF 100 250 []'];
+    expect(painted(only(1), undefined, pitchfan)).toEqual([
+      'line #F23645 100 250 []',
+      'line #F23645 300 150 []',
+      ...side,
+      ...side,
+    ]);
   });
 
   it('is painted afresh among the still drawings when the level under the pointer changes', () => {

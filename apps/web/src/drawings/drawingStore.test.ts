@@ -5,6 +5,7 @@ import {
   type DrawingsRemoved,
   type DrawingTool,
   defaultDrawingStyle,
+  FIB_TOOLS,
   type LayoutDrawings,
   layoutDrawingOf,
   MAX_DRAWINGS_PER_SYMBOL,
@@ -1074,6 +1075,12 @@ describe('the left toolbar’s state', () => {
     expect(again.fibTool).toBe('fib-channel');
     expect(again.lineTool).toBe('ray');
     expect(sanitizeToolbar({ fibTool: 'ray' }).fibTool).toBe('fib-retracement');
+    // D7c's four are in the group too.
+    for (const tool of FIB_TOOLS) {
+      store.setTool(tool);
+      expect(store.get().prefs.fibTool).toBe(tool);
+      expect(sanitizeToolbar({ fibTool: tool }).fibTool).toBe(tool);
+    }
     expect(sanitizeToolbar({ lineTool: 'fib-channel' }).lineTool).toBe('trend-line');
   });
 

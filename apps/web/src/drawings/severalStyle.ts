@@ -4,6 +4,7 @@ import {
   type DisplacementAxis,
   type Drawing,
   type DrawingFill,
+  type DrawingLevel,
   type DrawingLineStyle,
   type DrawingTool,
   displace,
@@ -12,6 +13,7 @@ import {
   isNoteTool,
   recolorDrawing,
   TOOL_OPTIONS,
+  withLineStyle,
   withLineWidth,
 } from '@tradingnerd/core';
 
@@ -41,13 +43,14 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * line tool, and every geometric shape, its outline (TradingView's floating toolbar for a
  * rectangle, a circle and an ellipse, its GIFs of November 2024: the line's color and thickness;
  * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
- * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b).
- * Which have a line style too: `hasLineStyle`.
+ * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b);
+ * every Fib tool, its levels (D7a, D7c). Which have a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
   return (
     isGeometricTool(tool) ||
+    isFibTool(tool) ||
     options.extend ||
     options.extendMenu ||
     options.extendLines ||
@@ -74,21 +77,35 @@ export const hasWidth = (tool: DrawingTool) =>
 /**
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
- * item 292), and a Fib tool's, whose toolbar has the thickness without the style (D7a).
+ * item 292), and most Fib tools', whose toolbars have the thickness without the style (D7a, D7c:
+ * a time zone's and a speed resistance fan's have both).
  */
 export const hasLineStyle = (tool: DrawingTool) =>
   hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;
 
 /**
- * The colors a drawing's lines are in: a Fib tool's trend line, where it has one, and its levels,
- * which TradingView's toolbar shows as a rainbow under the pencil while they differ (its Help
- * Center's images; D7a); any other's main line alone.
+ * The colors a drawing's lines are in: a Fib tool's trend line, or a Pitchfan's median, where it
+ * has one, and its levels, a fan's time levels too, which TradingView's toolbar shows as a rainbow
+ * under the pencil while they differ (its Help Center's images; D7a, D7c); any other's main line
+ * alone. A time zone's line between its points has no row of its own and isn't one of them,
+ * though Use one color reaches it too (core's recolorDrawing).
  */
 export function lineColors({ tool, style }: Drawing): string[] {
   if (!isFibTool(tool)) return [style.color];
-  const levels = style.levels.map((level) => level.color);
+  const levels = [...style.levels, ...style.timeLevels].map((level) => level.color);
   return TOOL_OPTIONS[tool].hideLine ? [style.color, ...levels] : levels;
 }
+
+/**
+ * The lines whose thickness and style the toolbar shows and sets: a time zone's levels, each its
+ * own (its toolbar says "2px" over levels 2 px thick and a line between its points 1 px thin; its
+ * Help Center's video, May 2025; D7c); any other's main line.
+ */
+const styledLines = ({
+  tool,
+  style,
+}: Drawing): readonly Pick<DrawingLevel, 'width' | 'lineStyle'>[] =>
+  tool === 'fib-time-zone' ? style.levels : [style];
 
 /**
  * Its background is its text box's (`style.text.background`): a note's whose toolbar has
@@ -140,9 +157,12 @@ export function severalStyle(drawings: readonly Drawing[]): SeveralStyle {
   const filled = drawings.filter((drawing) => hasFill(drawing.tool));
   const texted = drawings.filter((drawing) => hasTextColor(drawing.tool));
   const color = shared(lined.flatMap(lineColors));
-  const width = shared(sized.map((drawing) => drawing.style.width));
+  const width = shared(sized.flatMap(styledLines).map((line) => line.width));
   const lineStyle = shared(
-    sized.filter((drawing) => hasLineStyle(drawing.tool)).map((drawing) => drawing.style.lineStyle),
+    sized
+      .filter((drawing) => hasLineStyle(drawing.tool))
+      .flatMap(styledLines)
+      .map((line) => line.lineStyle),
   );
   const on = shared(filled.map((drawing) => fillOf(drawing).on));
   const fillColor = shared(filled.map((drawing) => fillOf(drawing).color));
@@ -172,7 +192,7 @@ export interface LineChange {
 /**
  * The line's thickness on a drawing whose line has one (not a highlighter's; a Fib tool's trend
  * line and levels together: core's withLineWidth), its style on one whose line has a style (not a
- * circle's, for one).
+ * circle's, for one; a time zone's levels: core's withLineStyle).
  */
 export function lined(drawing: Drawing, { width, lineStyle }: LineChange): Drawing {
   let next = drawing;
@@ -180,7 +200,7 @@ export function lined(drawing: Drawing, { width, lineStyle }: LineChange): Drawi
     next = { ...next, style: withLineWidth(next.style, drawing.tool, width) };
   }
   if (lineStyle !== undefined && hasLineStyle(drawing.tool)) {
-    next = { ...next, style: { ...next.style, lineStyle } };
+    next = { ...next, style: withLineStyle(next.style, drawing.tool, lineStyle) };
   }
   return next;
 }

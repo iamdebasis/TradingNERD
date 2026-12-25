@@ -553,7 +553,8 @@
  * A Fib tool's levels (D7a), in two columns read row by row, as TradingView's dialogs of a fib
  * extension's and a speed fan's show them (its Help Center's images, 2025): each a checkbox, its
  * coefficient and its color's swatch, 42 px from one row to the next; one that's off greyed, its
- * coefficient and color not to change until it's on.
+ * coefficient and color not to change until it's on. The time tools' and the Pitchfan's are one
+ * in each row, each with its own line, greyed the same way (D7c).
  */
 .fibLevels {
   display: grid;
@@ -573,20 +574,24 @@
   margin-left: 2px;
 }
 
-.fibLevel[data-off] input[type="number"] {
+.fibLevel[data-off] input[type="number"],
+.levelCoeff input[type="number"]:disabled {
   background: var(--color-gutter);
 }
 
-.swatch:disabled {
+.swatch:disabled,
+.lineSwatch:disabled {
   background: var(--color-gutter);
   cursor: default;
 }
 
-.swatch:disabled:hover {
+.swatch:disabled:hover,
+.lineSwatch:disabled:hover {
   border-color: var(--color-separator);
 }
 
-.swatch:disabled > * {
+.swatch:disabled > *,
+.lineSwatch:disabled > * {
   opacity: 0.5;
 }
 

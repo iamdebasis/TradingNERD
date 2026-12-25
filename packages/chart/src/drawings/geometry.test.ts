@@ -9,6 +9,7 @@ import {
   rectOf,
   segmentTouchesRect,
   snap45,
+  wedge,
 } from './geometry';
 
 const pane = { width: 800, height: 400 };
@@ -132,5 +133,57 @@ describe('a selecting box (D3a)', () => {
     // Cutting across the box's corner, and passing it by just outside.
     expect(segmentTouchesRect({ x: 0, y: 220 }, { x: 220, y: 0 }, box)).toBe(true);
     expect(segmentTouchesRect({ x: 0, y: 150 }, { x: 150, y: 0 }, box)).toBe(false);
+  });
+});
+
+describe('the area between two rays (D7c’s fans)', () => {
+  const from = { x: 100, y: 200 };
+  /** Twice its area, by its corners in order: the same whichever corner they start at. */
+  const doubled = (points: readonly { x: number; y: number }[] | null) =>
+    Math.abs(
+      (points ?? []).reduce((sum, a, i, all) => {
+        const b = all[(i + 1) % all.length] as { x: number; y: number };
+        return sum + a.x * b.y - b.x * a.y;
+      }, 0),
+    );
+
+  it('runs from their start to the pane’s edges, cut there', () => {
+    // Between level and 45° down, on an 800 × 400 pane: to its right edge and its foot.
+    const area = wedge(from, { x: 110, y: 200 }, { x: 110, y: 210 }, pane, 0);
+    expect(area?.every((p) => p.x >= 0 && p.x <= 800.001 && p.y >= 0 && p.y <= 400.001)).toBe(true);
+    // 700 × 200 less the triangle under the 45° ray, 200 × 200 / 2.
+    expect(doubled(area)).toBeCloseTo(2 * (700 * 200 - 20_000), 3);
+    // The same whichever ray comes first.
+    expect(doubled(wedge(from, { x: 110, y: 210 }, { x: 110, y: 200 }, pane, 0))).toBeCloseTo(
+      doubled(area),
+      3,
+    );
+  });
+
+  it('goes on past the pane by its margin on every side, so no edge of it shows', () => {
+    // The whole pane and 4 px round it, between two rays from far to its left.
+    const area = wedge({ x: -50, y: 200 }, { x: -49, y: 100 }, { x: -49, y: 300 }, pane) ?? [];
+    const across = (by: 'x' | 'y') => {
+      const values = area.map((p) => p[by]);
+      return [Math.min(...values), Math.max(...values)].map((value) => Math.round(value));
+    };
+    expect([across('x'), across('y')]).toEqual([
+      [-4, 804],
+      [-4, 404],
+    ]);
+  });
+
+  it('fills to the pixel from a point years off the pane', () => {
+    const far = { x: -6_000_000, y: 200 };
+    const area = wedge(far, { x: 0, y: 100 }, { x: 0, y: 300 }, pane, 0);
+    // Its rays cross the pane's left edge at 100 and 300 and part by next to nothing over it.
+    expect(area).toHaveLength(4);
+    expect(doubled(area) / 2).toBeCloseTo(800 * 200, -2);
+  });
+
+  it('is nothing where none of it shows, between rays opposite each other, or without one', () => {
+    expect(wedge({ x: 900, y: 200 }, { x: 910, y: 200 }, { x: 910, y: 210 }, pane)).toBeNull();
+    expect(wedge(from, { x: 90, y: 200 }, { x: 110, y: 200 }, pane)).toBeNull();
+    expect(wedge(from, from, { x: 110, y: 200 }, pane)).toBeNull();
   });
 });

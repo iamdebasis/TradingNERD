@@ -145,8 +145,9 @@ const TREND_SECTIONS: readonly ToolSection[] = [
 
 /**
  * The Gann and Fibonacci tools' menu: its Fibonacci section, in TradingView's order (the user's
- * screenshot of 24 December 2026): the retracement, the extension and the channel (D7a). The
- * others of that section and the Gann one aren't here yet (docs/SPEC.md §8, D7c to D7e).
+ * screenshot of 24 December 2026): the retracement, the extension and the channel (D7a), the time
+ * zone, the speed resistance fan, the Trend-based time and the Pitchfan (D7c). The section's
+ * others and the Gann one aren't here yet (docs/SPEC.md §8, D7d and D7e).
  */
 const FIB_SECTIONS: readonly ToolSection[] = [{ name: 'Fibonacci', tools: FIB_TOOLS }];
 
@@ -182,8 +183,8 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
 
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
- * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (the retracement,
- * extension and channel, D7a), the forecasting and measurement tools (the Measurers, D6a), the
+ * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (seven of its Fibonacci
+ * section's, D7a and D7c), the forecasting and measurement tools (the Measurers, D6a), the
  * geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the Text,
  * D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last choice
  * and a tab opening its menu; the Icons group (D5d1), its button

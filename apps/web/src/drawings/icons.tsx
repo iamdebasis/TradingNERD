@@ -191,6 +191,57 @@ export function FibChannelIcon() {
   );
 }
 
+// D7c's four, fitted to the same screenshot's pixels (docs/SPEC.md §7.8).
+
+export function FibTimeZoneIcon() {
+  return (
+    <Icon>
+      <path
+        d="M5.5 3.5V8M5.5 12v12.5M14.5 3.5V17M14.5 21v3.5M19.5 3.5v21M24.5 3.5v21"
+        strokeLinecap="butt"
+      />
+      <path d="m7.1 11.2.9 1.1M9.7 13.9l.8.9M12.2 16.4l.6.6" />
+      <Point x={5.5} y={10} />
+      <Point x={14.5} y={19} />
+    </Icon>
+  );
+}
+
+export function FibFanIcon() {
+  return (
+    <Icon>
+      <path d="M4.5 1.5V21M6.5 23H26M4.5 10h11M17.5 12v11" strokeLinecap="butt" />
+      <path d="m5.2 20.8 5.6-18.2M6 21.5l10-10M19 8.5l6-6M6.5 22.4l18.6-5.8" />
+      <Point x={4.5} y={23} />
+      <Point x={17.5} y={10} />
+    </Icon>
+  );
+}
+
+export function TrendFibTimeIcon() {
+  return (
+    <Icon>
+      <path d="M11.5 23h3M16.5 1.5V21M20.5 1.5v22M24.5 1.5v22" strokeLinecap="butt" />
+      <path d="m5.2 10.9 3.6 10.2" />
+      <Point x={4.5} y={9} />
+      <Point x={9.5} y={23} />
+      <Point x={16.5} y={23} />
+    </Icon>
+  );
+}
+
+export function PitchfanIcon() {
+  return (
+    <Icon>
+      <path d="M5.8 19.8 7.3 11M7.9 7l.6-3.8M6.3 20.4l8.2-15.3M7 20.4 23.8 3.7" />
+      <path d="M7.3 21.1l15.2-8.2M7.7 21.6l8.2-1.2M21 19.5l3.5-.5M8.9 10.3l8.2 8.4" />
+      <Point x={5.5} y={22} />
+      <Point x={7.5} y={9} />
+      <Point x={18.5} y={20} />
+    </Icon>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -873,6 +924,10 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'fib-retracement': FibRetracementIcon,
   'trend-based-fib-extension': FibExtensionIcon,
   'fib-channel': FibChannelIcon,
+  'fib-time-zone': FibTimeZoneIcon,
+  'fib-speed-resistance-fan': FibFanIcon,
+  'trend-based-fib-time': TrendFibTimeIcon,
+  pitchfan: PitchfanIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,
   'flat-top-bottom': FlatTopBottomIcon,

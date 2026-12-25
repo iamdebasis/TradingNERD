@@ -4337,3 +4337,261 @@ describe('the Fib retracement, extension and channel (D7a)', () => {
     });
   });
 });
+
+describe('the Fib time zone, speed resistance fan, Trend-based fib time and Pitchfan (D7c)', () => {
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const styled = (drawing: Drawing, change: (style: DrawingStyle) => void): Drawing => {
+    const style = structuredClone(drawing.style);
+    change(style);
+    return { ...drawing, style };
+  };
+  /** Where a tool's shown levels stand, by their coefficient: each a line down its pane. */
+  const levelsAt = (id: string) =>
+    Object.fromEntries(
+      (shapeOn(id).levels ?? []).map((level) => [level.coeff, level.ends[0]?.x ?? null]),
+    );
+  /** The levels still shown in the last save's drawing, from one of its two lists. */
+  const shownIn = (list: 'levels' | 'timeLevels') =>
+    lastEdit()[0]?.style[list].flatMap((level) => (level.visible ? [level.coeff] : []));
+
+  const zone = given('z', 'fib-time-zone', [
+    [10, 100],
+    [15, 300],
+  ]);
+  const time = given('t', 'trend-based-fib-time', [
+    [10, 100],
+    [20, 300],
+    [30, 200],
+  ]);
+  const fan = given('s', 'fib-speed-resistance-fan', [
+    [10, 100],
+    [18, 300],
+  ]);
+  const pitch = given('p', 'pitchfan', [
+    [10, 250],
+    [30, 350],
+    [30, 150],
+  ]);
+
+  describe('placing', () => {
+    it('places a time zone with two clicks, its levels following the pointer from the first', () => {
+      engine.setSettings({ tool: 'fib-time-zone' });
+      click(105, 400);
+      // Its two points in one place: its handles alone.
+      expect(shapeOn('preview')).toMatchObject({ looks: [], lines: [], levels: null });
+      expect(shapeOn('preview').handles).toHaveLength(2);
+      engine.pointerMove(input(135, 300), false);
+      expect(levelsAt('preview')).toMatchObject({ 0: 105, 1: 135, 2: 165, 13: 495 });
+      engine.pointerMove(input(145, 300), false);
+      expect(levelsAt('preview')).toMatchObject({ 0: 105, 1: 145, 2: 185, 13: 625 });
+      click(145, 300);
+      expect(lastEdit()[0]).toMatchObject({
+        tool: 'fib-time-zone',
+        points: [
+          { time: at(10), price: 100 },
+          { time: at(14), price: 200 },
+        ],
+      });
+      expect([engine.selection(), engine.typingId(), toolDone]).toEqual([['n1'], null, 1]);
+    });
+
+    it('places a Trend-based fib time with three, its trend line alone until the second', () => {
+      engine.setSettings({ tool: 'trend-based-fib-time' });
+      click(105, 400);
+      engine.pointerMove(input(205, 300), false);
+      expect(shapeOn('preview')).toMatchObject({ looks: [], fills: [], levels: [] });
+      expect(shapeOn('preview').lines).toEqual([
+        [
+          { x: 105, y: 400 },
+          { x: 205, y: 300 },
+        ],
+      ]);
+      click(205, 300);
+      engine.pointerMove(input(305, 350), false);
+      expect(levelsAt('preview')).toMatchObject({ 0: 305, 0.382: 345, 1: 405, 3: 605 });
+      expect(shapeOn('preview').fills).toHaveLength(9);
+      click(355, 350);
+      expect(lastEdit()[0]?.points.map((point) => point.time)).toEqual([at(10), at(20), at(35)]);
+      expect(toolDone).toBe(1);
+    });
+
+    it('places a fan with two, its rays, bands and labels following the pointer', () => {
+      engine.setSettings({ tool: 'fib-speed-resistance-fan' });
+      click(105, 400);
+      expect(shapeOn('preview')).toMatchObject({ looks: [], steps: null, labels: [] });
+      engine.pointerMove(input(185, 200), false);
+      expect(shapeOn('preview').labels).toHaveLength(28);
+      expect(shapeOn('preview').fills).toHaveLength(12);
+      click(185, 200);
+      expect(lastEdit()[0]?.points[1]).toEqual({ time: at(18), price: 300 });
+    });
+
+    it('places a Pitchfan with three, the line from its first point alone until the second', () => {
+      engine.setSettings({ tool: 'pitchfan' });
+      click(105, 250);
+      engine.pointerMove(input(305, 150), false);
+      expect(shapeOn('preview')).toMatchObject({ looks: [], fills: [] });
+      expect(shapeOn('preview').lines).toHaveLength(1);
+      click(305, 150);
+      engine.pointerMove(input(305, 350), false);
+      // 0.5 and 1, on each side, with a band each.
+      expect(shapeOn('preview').looks.map((look) => look.coeff)).toEqual([0.5, 1, 0.5, 1]);
+      expect(shapeOn('preview').fills).toHaveLength(4);
+      click(305, 350);
+      expect(lastEdit()[0]?.points.map((point) => point.price)).toEqual([250, 350, 150]);
+      // Its first two points in one place and the third elsewhere still make one, as a pitchfork's.
+      engine.setSettings({ tool: 'pitchfan' });
+      for (const [x, y] of [
+        [105, 250],
+        [105, 250],
+        [305, 350],
+      ] as const)
+        click(x, y);
+      expect(edits).toHaveLength(2);
+    });
+
+    it('holds a fan to 45° with Shift, as TradingView’s list has it, and none of the others', () => {
+      const second = (tool: DrawingTool) => {
+        engine.setSettings({ tool });
+        click(105, 400);
+        engine.pointerMove(input(205, 310, { shift: true }), false);
+        const point = engine.debug().placing?.points[1];
+        engine.setSettings({ tool: null });
+        return point;
+      };
+      expect(second('fib-speed-resistance-fan')).toEqual({ time: at(20), price: 200 });
+      for (const tool of ['fib-time-zone', 'trend-based-fib-time', 'pitchfan'] as const) {
+        expect(second(tool)).toEqual({ time: at(20), price: 190 });
+      }
+    });
+  });
+
+  describe('on the chart', () => {
+    it('stand on their own pane alone: a time tool’s lines go down no other', () => {
+      const rsi = { ...zone, id: 'r', pane: 'rsi' };
+      engine.setDrawings([zone, time, fan, pitch, rsi]);
+      expect(engine.shapes(0).map((shape) => shape.drawing.id)).toEqual(['z', 't', 's', 'p']);
+      expect(engine.shapes(1).map((shape) => shape.drawing.id)).toEqual(['r']);
+      const heights = (id: string, pane: number) =>
+        shapeOn(id, pane).levels?.[0]?.ends.map((end) => end.y);
+      expect([heights('z', 0), heights('r', 1)]).toEqual([
+        [-4, 504],
+        [-4, 204],
+      ]);
+    });
+
+    it('label a time tool’s levels by their numbers, each in its line’s color', () => {
+      const thick = styled(time, (style) => {
+        for (const level of style.levels) level.width = 4;
+      });
+      engine.setDrawings([time, { ...thick, id: 'w' }]);
+      const [, second] = shapeOn('t').levels ?? [];
+      expect([second?.label, second?.color]).toEqual(['0.382', '#F23645']);
+      // Right of its line at the pane's foot: 4 px and the line's own width.
+      expect(second?.texts.label).toMatchObject({ left: 345 + 6, top: 500 - 16 });
+      expect(shapeOn('w').levels?.[1]?.texts.label?.left).toBe(345 + 8);
+    });
+
+    it('keep a level where the bars will be, past the last one', () => {
+      engine.setDrawings([
+        given('z', 'fib-time-zone', [
+          [95, 100],
+          [98, 100],
+        ]),
+      ]);
+      expect(levelsAt('z')).toMatchObject({ 0: 955, 1: 985, 5: 1105 });
+    });
+  });
+
+  describe('clicks', () => {
+    it('take a time tool by its levels, its trend line and its labels, never by its bands', () => {
+      engine.setDrawings([time]);
+      const hit = (x: number, y: number) => engine.hitTest(0, x, y)?.id ?? null;
+      expect(hit(407, 60)).toBe('t');
+      expect(hit(155, 300)).toBe('t');
+      // 0.382's label, right of its line; and between two levels, a band.
+      expect(hit(360, 490)).toBe('t');
+      expect([hit(430, 60), hit(430, 490)]).toEqual([null, null]);
+    });
+
+    it('take a fan by its rays, grid and labels, never by its bands', () => {
+      engine.setDrawings([fan]);
+      const hit = (x: number, y: number) => engine.hitTest(0, x, y)?.id ?? null;
+      // The diagonal, a grid line (point 2's bar, far from every ray) and a label under the box.
+      expect([hit(145, 300), hit(185, 375), hit(105, 415)]).toEqual(['s', 's', 's']);
+      expect(hit(400, 250)).toBeNull();
+    });
+
+    it('take a Pitchfan by its median, its side and its rays, never by its bands', () => {
+      engine.setDrawings([pitch]);
+      const hit = (x: number, y: number) => engine.hitTest(0, x, y)?.id ?? null;
+      expect([hit(500, 250), hit(305, 280), hit(205, 200)]).toEqual(['p', 'p', 'p']);
+      expect(hit(500, 200)).toBeNull();
+    });
+
+    it('move the whole drawing, or one of its points by its handle', () => {
+      engine.setDrawings([fan]);
+      drag([145, 300], [165, 290]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(12), price: 110 },
+        { time: at(20), price: 310 },
+      ]);
+      engine.select(['s']);
+      drag([205, 190], [225, 150]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(12), price: 110 },
+        { time: at(22), price: 350 },
+      ]);
+    });
+  });
+
+  describe('removing one level', () => {
+    const wipe = (x: number, y: number) => {
+      engine.setSettings({ cursor: 'eraser' });
+      engine.pointerDown(input(x, y, { mod: true }));
+      engine.pointerUp(input(x, y, { mod: true }));
+    };
+
+    it('hides a time tool’s level pressed, and leaves the drawing whole off them', () => {
+      engine.setDrawings([time]);
+      wipe(155, 300);
+      expect(edits).toEqual([]);
+      wipe(405, 60);
+      expect(shownIn('levels')).toEqual([0, 0.382, 0.618, 1.382, 1.618, 2, 2.382, 2.618, 3]);
+    });
+
+    it('hides a fan’s price level by its ray, a time level by its own', () => {
+      engine.setDrawings([fan]);
+      // Its grid isn't a level: the line at point 2's bar, where no ray is near.
+      wipe(185, 375);
+      expect(edits).toEqual([]);
+      // 0.5's price ray, at twice point 2's bar; and 1's time ray, straight up from point 1.
+      wipe(265, 200);
+      expect([shownIn('levels'), shownIn('timeLevels')]).toEqual([
+        [0, 0.25, 0.382, 0.618, 0.75, 1],
+        [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1],
+      ]);
+      wipe(105, 60);
+      expect([shownIn('levels')?.length, shownIn('timeLevels')]).toEqual([
+        6,
+        [0, 0.25, 0.382, 0.5, 0.618, 0.75],
+      ]);
+      // Near point 1, where several are within reach, the nearest: 1's price ray, level with it.
+      wipe(115, 400);
+      expect(shownIn('levels')).toEqual([0, 0.25, 0.382, 0.618, 0.75]);
+    });
+
+    it('hides a Pitchfan’s level on both sides by either ray, never its median', () => {
+      engine.setDrawings([pitch]);
+      wipe(500, 250);
+      expect(edits).toEqual([]);
+      wipe(205, 300);
+      expect(shownIn('levels')).toEqual([0.5]);
+      expect(shapeOn('p').looks.map((look) => look.coeff)).toEqual([0.5, 0.5]);
+    });
+  });
+});
