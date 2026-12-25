@@ -1144,6 +1144,24 @@ export function AddAlertIcon() {
   );
 }
 
+/**
+ * The same button while the drawing has an alert (D7b): the clock whole, without the plus. Fitted
+ * to TradingView's video of a Fib alert (27 May 2026, 1.78×; measured 2026-12-25): a ring of radius
+ * 8.5 round (14, 15.5), its hands' corner half a px right of and below that, two straight bells;
+ * within 11 gray levels of its frame.
+ */
+export function AlertSetIcon() {
+  return (
+    <Icon>
+      <g strokeLinecap="butt" strokeLinejoin="miter">
+        <circle cx="14" cy="15.5" r="8.5" />
+        <path d="M14.5 10.5V16H11" />
+        <path d="M3.25 10.1 8.15 4.7M24.75 10.1 19.85 4.7" />
+      </g>
+    </Icon>
+  );
+}
+
 /** Templates (D3b): three rounded squares and a plus, TradingView's (fitted, §7.8). */
 export function TemplatesIcon() {
   return (

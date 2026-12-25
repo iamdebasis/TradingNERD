@@ -47,7 +47,6 @@ const on = (tool: AlertTool, points: DrawingPoint[]): DrawingCondition => ({
   drawing: 'd1',
   tool,
   operator: 'crossing',
-  name: '',
   points,
 });
 
@@ -119,6 +118,29 @@ describe('a drawing’s place on its alert’s bars', () => {
     const levels = new DrawingLevels(rect, daily(10), '1D');
     expect(levels.at(T0)).toEqual({ lower: 100, upper: 120 });
     expect(levels.at(T0 + 9 * DAY)).toEqual({ lower: 100, upper: 120 });
+  });
+
+  it('a Fib tool’s level is its price at any time, a zone its two, either way round (D7b)', () => {
+    const fib = (coeffs: number[], reverse = false): DrawingCondition => ({
+      ...on('fib-retracement', [pt(T0 + 2 * DAY, 100), pt(T0 + 5 * DAY, 200)]),
+      fib: { levels: coeffs.map((coeff, row) => ({ row, coeff, text: '' })), reverse },
+    });
+    const at = (condition: DrawingCondition, time: number) =>
+      new DrawingLevels(condition, daily(10), '1D').at(time);
+    // 0 is at its second point, 1 at its first; Reverse turns them round.
+    expect(at(fib([0.25]), T0)).toEqual({ lower: 175, upper: 175 });
+    expect(at(fib([0.25]), T0 + 9 * DAY)).toEqual({ lower: 175, upper: 175 });
+    expect(at(fib([0.25], true), T0)).toEqual({ lower: 125, upper: 125 });
+    expect(at(fib([0.25, 0.75]), T0)).toEqual({ lower: 125, upper: 175 });
+    expect(at(fib([0.75, 0.25]), T0)).toEqual({ lower: 125, upper: 175 });
+    expect(at(fib([0.25, 0.75], true), T0)).toEqual({ lower: 125, upper: 175 });
+    // An extension's counts from its third point.
+    const extension: DrawingCondition = {
+      ...fib([0.5]),
+      tool: 'trend-based-fib-extension',
+      points: [pt(T0, 100), pt(T0 + 2 * DAY, 200), pt(T0 + 5 * DAY, 150)],
+    };
+    expect(at(extension, T0)).toEqual({ lower: 200, upper: 200 });
   });
 
   it('a vertical line, a line standing on end and no bars have no price', () => {

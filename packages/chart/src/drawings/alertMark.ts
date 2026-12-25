@@ -1,18 +1,65 @@
-import type { Pt, Size } from './geometry';
+import type { FibLevel } from './fibs';
+import type { Pt, Rect, Size } from './geometry';
 
 /**
- * The clock mark on a drawing that has alerts (D6b): a disc in the drawing's color with a white
- * alarm clock, beside a line, above a channel or a rectangle. TradingView's Help Center image of
- * a vertical line's alert (October 2025, 2×; measured 2026-12-23) shows it about 11.5 px across,
- * its centre 16.5 px left of the line, near the pane's middle. No source shows its place on the
- * other drawings: ours, below, is provisional (docs/SPEC.md §11, items 418 and 419).
+ * The clock mark on a drawing that has alerts (D6b): an alarm clock in the drawing's color, a disc
+ * with its hands cut out and its two bells outside it. Its look and its places on a rectangle and
+ * a Fib tool's level are measured from TradingView's images and videos of 2026 (D7b, 2026-12-25;
+ * docs/SPEC.md §7.8), its place beside a vertical line from its Help Center image of October 2025
+ * (2×: its centre 16.5 px left of the line, near the pane's middle). No source shows its place on
+ * the other lines and a channel: ours, below, is provisional (docs/SPEC.md §11, item 419).
  */
 export type AlertMarkState = 'active' | 'stopped';
 
-/** The disc's radius, CSS px: 12 px across, TradingView's about 11.5. */
+/** A drawing, or one of a Fib tool's levels, that has alerts. */
+export interface AlertMark {
+  drawing: string;
+  /** The Fib tool's level the mark sits on, by its row in the drawing's style; null for others. */
+  level: number | null;
+  /** In its color while one of its alerts is active, grey while they're all stopped. */
+  state: AlertMarkState;
+  /** What hovering the mark shows: its alerts in words, one a line. */
+  title: string;
+}
+
+/** The disc's radius, CSS px: TradingView's is 12 across (its Help Center images, 2×). */
 export const ALERT_MARK_RADIUS = 6;
-/** A press this near the disc's middle takes the mark, CSS px. */
-export const ALERT_MARK_HIT = 8;
+/**
+ * The hands, cut out of the disc so what's behind shows, from its middle: 1 px wide, up 3 and
+ * across to the left 2, meeting at the bottom right (the same images, within a tenth of a px).
+ */
+export const ALERT_MARK_HANDS: readonly Pt[] = [
+  { x: 0, y: -3 },
+  { x: 1, y: -3 },
+  { x: 1, y: 1 },
+  { x: -2, y: 1 },
+  { x: -2, y: 0 },
+  { x: 0, y: 0 },
+];
+/**
+ * The left bell, a line 1 px thick from its foot to its top, from the disc's middle; the right one
+ * mirrors it.
+ */
+export const ALERT_MARK_BELL: readonly [Pt, Pt] = [
+  { x: -7.15, y: -4.35 },
+  { x: -3.925, y: -7.65 },
+];
+/** A press this near the disc's middle takes the mark, its bells too, CSS px. */
+export const ALERT_MARK_HIT = 9;
+/** What the mark covers, from its middle: its bells' tips at its sides and top, its disc below. */
+const MARK_BOX: Rect = { left: -7.5, top: -8, right: 7.5, bottom: 6 };
+/**
+ * On a Fib tool's level: its middle this far past the level's right end (13.5 px on TradingView's
+ * image of a retracement, 14.1 on its extension's), and its level's line left out as far each side
+ * of it where it runs on under it (13.6 on its announcement's video, 27 May 2026).
+ */
+export const LEVEL_MARK_GAP = 14;
+/** Where the level runs on to the pane's edge, its middle is this far inside it (the video: 18.3). */
+export const LEVEL_MARK_INSET = 18;
+/** Off a rectangle's top left corner: 14.1 px left and 13.3 above (its video, 21 August 2026). */
+const RECTANGLE_MARK_OFFSET: Pt = { x: -14, y: -13 };
+/** It keeps this far inside the pane's edges, where a corner is off it or too near them. */
+const EDGE = 9;
 /** How far the disc's middle sits off its line, CSS px: TradingView's 16.5 off a vertical line. */
 export const ALERT_MARK_OFFSET = 17;
 /** A stopped alert's mark: TradingView's grey (its text's secondary color, #787B86). */
@@ -92,11 +139,13 @@ function offLine(a: Pt, b: Pt, size: Size): Pt | null {
   return null;
 }
 
+const between = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
 /**
  * Where a drawing's alert mark goes on its own pane, or null when it's off it: off the middle
  * of the part of its line that shows; a vertical line's left of it, halfway down the pane; a
- * parallel channel's above its higher line; a rectangle's above its top edge, or just inside it
- * where the top is off the pane.
+ * parallel channel's above its higher line; a rectangle's outside its top left corner, or as near
+ * it as the pane has room for (provisional where the corner is off the pane, §11).
  */
 export function alertMarkPlace(shape: MarkShape): Pt | null {
   const { size } = shape;
@@ -107,9 +156,12 @@ export function alertMarkPlace(shape: MarkShape): Pt | null {
     const xs = corners.map((p) => p.x);
     const top = Math.min(...ys);
     const bottom = Math.max(...ys);
-    if (bottom < 0 || top > size.height) return null;
-    const y = Math.max(top, 0);
-    return offLine({ x: Math.min(...xs), y }, { x: Math.max(...xs), y }, size);
+    const left = Math.min(...xs);
+    if (bottom < 0 || top > size.height || Math.max(...xs) < 0 || left > size.width) return null;
+    return {
+      x: between(left + RECTANGLE_MARK_OFFSET.x, EDGE, size.width - EDGE),
+      y: between(top + RECTANGLE_MARK_OFFSET.y, EDGE, size.height - EDGE),
+    };
   }
   if (shape.tool === 'parallel-channel') {
     // Its higher line: the one whose visible middle is nearer the top.
@@ -137,6 +189,51 @@ export function alertMarkPlace(shape: MarkShape): Pt | null {
   }
   return offLine(line[0], line[1], size);
 }
+
+/** The mark's box at a place, a little room round it. */
+const markBox = (at: Pt): Rect => ({
+  left: at.x + MARK_BOX.left - 1,
+  top: at.y + MARK_BOX.top - 1,
+  right: at.x + MARK_BOX.right + 1,
+  bottom: at.y + MARK_BOX.bottom + 1,
+});
+
+const overlap = (a: Rect, b: Rect) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/**
+ * Where the mark goes on a Fib tool's level: on its line, just past its right end, or just inside
+ * the pane's edge where the level runs on to it (or ends too near it). Null while none of the
+ * level shows. A label or a text of the level's in that place (`written`) keeps it: the mark goes
+ * past it, or before it at the pane's edge (ours: TradingView's images have theirs at the left,
+ * provisional §11).
+ */
+export function levelMarkPlace(
+  level: Pick<FibLevel, 'ends' | 'extendLeft' | 'extendRight'>,
+  written: readonly Rect[],
+  size: Size,
+): Pt | null {
+  const [from, to] = level.ends;
+  const { y } = to;
+  if (y < 0 || y > size.height) return null;
+  if ((!level.extendRight && to.x < 0) || (!level.extendLeft && from.x > size.width)) return null;
+  const last = size.width - LEVEL_MARK_INSET;
+  const inside = level.extendRight || to.x + LEVEL_MARK_GAP > last;
+  let x = inside ? last : to.x + LEVEL_MARK_GAP;
+  for (const box of written) {
+    if (!overlap(markBox({ x, y }), box)) continue;
+    x = inside ? box.left + MARK_BOX.left - 1 : Math.min(last, box.right - MARK_BOX.left + 1);
+  }
+  return { x, y };
+}
+
+/** Where a level's line is left out round its mark, LEVEL_MARK_GAP each side of its middle. */
+export const levelMarkGap = (at: Pt): Rect => ({
+  left: at.x - LEVEL_MARK_GAP,
+  top: at.y - LEVEL_MARK_GAP,
+  right: at.x + LEVEL_MARK_GAP,
+  bottom: at.y + LEVEL_MARK_GAP,
+});
 
 /** The drawing's own color for an active mark, opaque ("#RRGGBBAA" loses its alpha). */
 export const markColor = (color: string, state: AlertMarkState): string =>

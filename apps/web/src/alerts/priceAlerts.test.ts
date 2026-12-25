@@ -21,7 +21,7 @@ import { ALERTS_KEY, AlertStore, type NewAlert } from './alertStore';
 /**
  * Price alerts (Help Center: How to use price alerts, Learn how to configure alerts, Differences
  * between alert frequencies): Crossing, Crossing Up, Crossing Down, Greater Than and Less Than a
- * value on a symbol's live price, triggering Only once or Every time.
+ * value on a symbol's live price, triggering Once only or Every time.
  */
 
 const move = (from: number, low: number, high: number, close: number): PriceMove => ({
@@ -197,7 +197,7 @@ describe('price alerts in the store and the manager', () => {
     expect(alertPlace(entry.symbol, entry.interval)).toBe('BTCUSDT');
   });
 
-  it('stop after triggering when Only once, and stay active when Every time', () => {
+  it('stop after triggering when Once only, and stay active when Every time', () => {
     const store = new AlertStore(false);
     const once = store.create(priceAlert());
     const every = store.create(priceAlert({ trigger: 'every' }));
@@ -279,7 +279,7 @@ const def = (overrides: Partial<AlertDef> = {}): AlertDef => ({
 });
 
 describe('the alert runner, on a price alert’s live price', () => {
-  it('watches the symbol’s 1-minute bars and triggers an Only once alert a single time', () => {
+  it('watches the symbol’s 1-minute bars and triggers a Once only alert a single time', () => {
     const { feed, runner, fired } = priceRunner();
     runner.setAlerts([def({ session: 'extended' })]);
     expect(feed.subs.map((s) => [s.symbol, s.resolution, s.session])).toEqual([

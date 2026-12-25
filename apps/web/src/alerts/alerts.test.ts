@@ -73,7 +73,7 @@ const alertOf = (overrides: Partial<NewAlert> = {}): NewAlert => ({
 });
 
 describe('the alerts store', () => {
-  it('logs what triggered, shows a pop-up, and stops an "Only once" alert', () => {
+  it('logs what triggered, shows a pop-up, and stops a "Once only" alert', () => {
     const store = new AlertStore(false);
     const alert = store.create(
       alertOf({ condition: { kind: 'condition', index: 0, title: 'Long' }, trigger: 'once' }),
@@ -393,7 +393,7 @@ describe('the alert runner’s workers (docs/SPEC.md §6.22)', () => {
     expect(stopped).toEqual(runs);
   });
 
-  it('stops an "Only once" alert’s worker as soon as it triggers', async () => {
+  it('stops a "Once only" alert’s worker as soon as it triggers', async () => {
     const feed = fakeFeed(daily([100, 101, 102]));
     const { runner: scripts, runs, stopped, answered } = channelRunner();
     const { r, fired } = runner(feed, scripts);

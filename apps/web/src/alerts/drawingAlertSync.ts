@@ -1,5 +1,12 @@
 import { type Drawing, drawingsKey } from '@tradingnerd/core';
-import { type AlertDef, type DrawingCondition, fitsTool, isAlertTool } from './alertModel';
+import {
+  type AlertDef,
+  type DrawingCondition,
+  drawingMessage,
+  type FibAlert,
+  fitsTool,
+  isAlertTool,
+} from './alertModel';
 
 /** The alert store, as the alerts on drawings are kept in step with it. */
 export interface AlertList {
@@ -17,7 +24,8 @@ const onDrawing = (alert: AlertDef): alert is OnDrawing => alert.condition.kind 
  *
  * - an edited drawing's alerts follow it: "Adjust the box, and the alert follows" (TradingView's
  *   blog, Rectangle alerts now support Greater than and Less than conditions, 21 August 2026),
- *   a renamed one's take its name, and the runner starts each afresh on its new shape;
+ *   and a Fib tool's "move with the tool whenever you reposition it or change its settings" (its
+ *   blog of 27 May 2026; D7b). The runner starts each afresh on its new shape;
  * - a removed drawing's go with it: "Alerts set on the drawings will be removed too" (Help
  *   Center, How can I remove all drawings & indicators from the chart?). Removed on the chart,
  *   they're held while it shows the symbol, so undo brings them back with their drawing;
@@ -108,20 +116,44 @@ export class DrawingAlertSync {
 }
 
 /**
+ * A Fib alert's levels as its drawing has them now, each on its own row: hidden ones too, as an
+ * alert goes on when its level is hidden or removed (no source shows what TradingView does:
+ * provisional, docs/SPEC.md §11). A row the drawing no longer has is kept as it was. The same
+ * object when nothing changed.
+ */
+function followLevels(fib: FibAlert, drawing: Drawing): FibAlert {
+  const { reverse } = drawing.style.fib;
+  let changed = reverse !== fib.reverse;
+  const levels = fib.levels.map((level) => {
+    const now = drawing.style.levels[level.row];
+    if (!now || (now.coeff === level.coeff && now.text === level.text)) return level;
+    changed = true;
+    return { row: level.row, coeff: now.coeff, text: now.text };
+  });
+  return changed ? { levels, reverse } : fib;
+}
+
+/**
  * An alert on its drawing as the drawing is now: the same alert when nothing it runs on changed,
- * null when the drawing can no longer take it (it isn't on the price pane, say).
+ * null when the drawing can no longer take it (it isn't on the price pane, say). A message that
+ * still is the alert's own follows too, so it never names a level the alert is no longer on; one
+ * typed stays as typed.
  */
 function follow(alert: OnDrawing, drawing: Drawing): OnDrawing | null {
   const c = alert.condition;
   if (drawing.pane !== null || !isAlertTool(drawing.tool) || drawing.tool !== c.tool) return null;
   const points = drawing.points.map((p) => ({ time: p.time, price: p.price }));
   if (!fitsTool(c.tool, points)) return null;
+  const fib = c.fib && followLevels(c.fib, drawing);
   const same =
-    c.name === drawing.name &&
+    fib === c.fib &&
     c.points.length === points.length &&
     c.points.every((p, i) => p.time === points[i]?.time && p.price === points[i]?.price);
   if (same) return alert;
-  return { ...alert, condition: { ...c, points, name: drawing.name } };
+  const condition: DrawingCondition = { ...c, points, ...(fib ? { fib } : {}) };
+  const own = alert.message === drawingMessage(alert.symbol, alert.interval, c);
+  const message = own ? drawingMessage(alert.symbol, alert.interval, condition) : alert.message;
+  return { ...alert, condition, message };
 }
 
 /** The list with an alert put back where it was: before the first one made after it. */

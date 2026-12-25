@@ -20,7 +20,7 @@ import type { LiveFeed } from '../data/GatewayConnection';
 import {
   type AlertDef,
   type DrawingCondition,
-  drawingAlertText,
+  drawingMessage,
   ORDER_FILL_MESSAGE,
   type PriceCondition,
   type PriceMove,
@@ -83,7 +83,7 @@ interface PriceWatching {
   def: AlertDef;
   trigger: PriceTrigger;
   unsubscribe: () => void;
-  /** Stopped, or an "Only once" alert that triggered and waits to be stopped. */
+  /** Stopped, or a "Once only" alert that triggered and waits to be stopped. */
   done: boolean;
   error: string | null;
 }
@@ -111,7 +111,7 @@ interface DrawingWatching {
   /** A vertical line's look at its time, when that's still ahead. */
   timer: ReturnType<typeof setTimeout> | null;
   state: TriggerState;
-  /** An "Only once" alert that triggered: it waits to be stopped. */
+  /** A "Once only" alert that triggered: it waits to be stopped. */
   done: boolean;
   error: string | null;
 }
@@ -130,6 +130,8 @@ const drawingRunKey = (def: AlertDef): string => {
     c.tool,
     c.operator,
     c.points,
+    // A Fib tool's levels: their prices are what it runs on, their texts aren't (D7b).
+    c.fib ? [c.fib.reverse, c.fib.levels.map((level) => level.coeff)] : null,
     def.trigger,
   ]);
 };
@@ -160,7 +162,7 @@ interface Running {
   realtimeFrom: number;
   fillsSeen: number;
   state: TriggerState;
-  /** An "Only once" alert that triggered: it waits to be stopped. */
+  /** A "Once only" alert that triggered: it waits to be stopped. */
   done: boolean;
   error: string | null;
   /** The contexts a worker's run waited for that it was last run afresh for, by their texts. */
@@ -218,7 +220,7 @@ export class AlertRunner {
     for (const [id, w] of [...this.drawings]) {
       const def = active.get(id);
       if (def?.condition.kind === 'drawing' && drawingRunKey(def) === w.runKey) {
-        // Its name, message or notifications changed, or its drawing's name: it runs on.
+        // Its name, message or notifications changed, or its level's text: it runs on.
         w.def = def;
         w.condition = def.condition;
         continue;
@@ -499,7 +501,7 @@ export class AlertRunner {
   private fireDrawing(w: DrawingWatching, bar: Bar, now: number): void {
     const { def, condition } = w;
     if (def.trigger === 'once') w.done = true;
-    const own = drawingAlertText(def.symbol, def.interval, condition);
+    const own = drawingMessage(def.symbol, def.interval, condition);
     this.options.onFire(def, this.barMessage(def, own, bar, now), now);
   }
 
@@ -775,7 +777,7 @@ export class AlertRunner {
       }
       r.fillsSeen = fills.length;
     }
-    // "Only once" triggered: its worker stops now; the alert goes when the store stops it.
+    // "Once only" triggered: its worker stops now; the alert goes when the store stops it.
     if (r.done) this.stop(r);
   }
 

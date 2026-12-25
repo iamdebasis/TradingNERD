@@ -160,7 +160,7 @@ describe('the drawings’ menu for a drawing that takes an alert (D6b)', () => {
     expect(add.icon).toBeDefined();
   });
 
-  it('names each tool that takes one in lower case, and a renamed drawing by its name', () => {
+  it('names each tool that takes one in lower case but “Fib”, a renamed drawing too', () => {
     const one = (tool: Parameters<typeof newDrawing>[1], points: number) =>
       newDrawing(
         'x',
@@ -178,8 +178,17 @@ describe('the drawings’ menu for a drawing that takes an alert (D6b)', () => {
       'Add alert on parallel channel…',
     ]);
     expect(alertRows(entriesOf([one('rectangle', 2)]))).toEqual(['Add alert on rectangle…']);
+    // TradingView's images of May 2026.
+    expect(alertRows(entriesOf([one('fib-retracement', 2)]))).toEqual([
+      'Add alert on Fib retracement…',
+    ]);
+    expect(alertRows(entriesOf([one('trend-based-fib-extension', 3)]))).toEqual([
+      'Add alert on trend-based fib extension…',
+    ]);
+    expect(alertRows(entriesOf([one('fib-channel', 3)]))).toEqual([]);
+    // Its video of a rectangle named "resistance zone" shows "Add alert on rectangle…".
     expect(alertRows(entriesOf([{ ...line, name: 'Neckline' }]))).toEqual([
-      'Add alert on Neckline…',
+      'Add alert on trendline…',
     ]);
   });
 

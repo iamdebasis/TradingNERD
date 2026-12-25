@@ -40,7 +40,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
-import type { AlertMarkState } from './drawings/alertMark';
+import type { AlertMark, AlertMarkState } from './drawings/alertMark';
 import { crosshairLinesShow, cursorCss } from './drawings/cursors';
 import {
   DrawingEngine,
@@ -1053,11 +1053,11 @@ export class ChartController {
   }
 
   /**
-   * The chart symbol's drawings that have alerts on them (D6b), by id: each one's clock mark,
-   * in its color while one of its alerts is active, grey while they're all stopped. A click on
-   * a mark tells the app (DrawingEvents' onAlertMark).
+   * The chart symbol's drawings that have alerts on them (D6b), and a Fib tool's levels (D7b):
+   * each one's clock mark, in its color while one of its alerts is active, grey while they're all
+   * stopped. A double-click on a mark tells the app (DrawingEvents' onAlertMark).
    */
-  setDrawingAlerts(marks: ReadonlyMap<string, AlertMarkState>): void {
+  setDrawingAlerts(marks: readonly AlertMark[]): void {
     this.drawings.setAlertMarks(marks);
   }
 
@@ -1190,10 +1190,12 @@ export class ChartController {
   debugDrawings(): ReturnType<DrawingEngine['debug']> & {
     /**
      * The drawings' alert marks as painted now (D6b): each one's middle from the chart's top
-     * left, its pane, its disc's color and its alerts' state.
+     * left, its pane, the Fib level it's on (D7b), its color, its alerts' state and its tooltip.
      */
     alertMarks: {
       id: string;
+      level: number | null;
+      title: string;
       pane: number;
       x: number;
       y: number;
@@ -1633,6 +1635,11 @@ export class ChartController {
         this.drawingCursor = cursor;
         this.applyDrawingCursor();
       },
+      setTooltip: (text) => {
+        const element = this.chart.chartElement();
+        if (text === null) element.removeAttribute('title');
+        else element.title = text;
+      },
       fontFamily: this.theme.fontFamily,
       measureText: (text, font) => this.measureText(text, font),
       formatPrice: (pane, price) => this.drawingPrice(pane, price),
@@ -1720,6 +1727,12 @@ export class ChartController {
   }
 
   private drawingDown(event: PointerEvent): void {
+    if (event.button === 1 && (event.ctrlKey || event.metaKey)) {
+      // Ctrl/⌘ and a click of the wheel removes the Fib level under it (D7b).
+      const at = this.pointerInput(event);
+      if (at) this.drawings.removeLevel(at);
+      return;
+    }
     if (event.button !== 0 || !event.isPrimary) return;
     // A pane separator's handle resizes panes.
     if (event.target instanceof HTMLElement && event.target.style.cursor === 'row-resize') return;
@@ -1764,12 +1777,18 @@ export class ChartController {
 
   /**
    * A double-click on a drawing opens its settings, but not the one that finished a Path or
-   * Polyline: its clicks on the last point (D4b).
+   * Polyline: its clicks on the last point (D4b). On its alert mark, it opens its alert (D7b).
    */
   private drawingOpen(event: MouseEvent): void {
     if (event.timeStamp - this.placedByClickAt < DOUBLE_CLICK_MS) return;
     const input = this.pointerInput(event);
-    const hit = input ? this.drawings.hitTest(input.pane, input.x, input.y) : null;
+    if (!input) return;
+    const mark = this.drawings.alertMarkAt(input);
+    if (mark) {
+      this.options.drawings?.onAlertMark?.(mark.id, mark.level);
+      return;
+    }
+    const hit = this.drawings.hitTest(input.pane, input.x, input.y);
     if (hit) this.options.drawings?.onOpen?.(hit.id);
   }
 

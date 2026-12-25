@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   ALERT_MARK_OFFSET,
   alertMarkPlace,
+  LEVEL_MARK_GAP,
+  LEVEL_MARK_INSET,
+  levelMarkGap,
+  levelMarkPlace,
   type MarkShape,
   markColor,
   STOPPED_MARK_COLOR,
@@ -184,26 +188,92 @@ describe('where a drawing’s alert mark sits', () => {
     near(alertMarkPlace(shape('parallel-channel', [high, low])), 200, 120 - ALERT_MARK_OFFSET);
   });
 
-  it('is above a rectangle’s top edge, or just inside it where the top is off the pane', () => {
-    const box = (top: number, bottom: number) =>
+  it('is outside a rectangle’s top left corner, or as near it as the pane has room for', () => {
+    const box = (top: number, bottom: number, left = 100, right = 300) =>
       shape(
         'rectangle',
         [],
         [
           {
             points: [
-              { x: 100, y: top },
-              { x: 300, y: top },
-              { x: 300, y: bottom },
-              { x: 100, y: bottom },
+              { x: right, y: bottom },
+              { x: left, y: bottom },
+              { x: left, y: top },
+              { x: right, y: top },
             ],
           },
         ],
       );
-    near(alertMarkPlace(box(100, 200)), 200, 100 - ALERT_MARK_OFFSET);
-    near(alertMarkPlace(box(-50, 200)), 200, ALERT_MARK_OFFSET);
+    // TradingView's video of 21 August 2026: 14 px left of the corner and 13 above it.
+    near(alertMarkPlace(box(100, 200)), 86, 87);
+    // The corner off the pane, above it, left of it or both: 9 px inside its edges.
+    near(alertMarkPlace(box(-50, 200)), 86, 9);
+    near(alertMarkPlace(box(100, 200, -40)), 9, 87);
+    near(alertMarkPlace(box(5, 200, 5)), 9, 9);
+    // Only its lowest strip shows at the pane's foot: still inside it.
+    near(alertMarkPlace(box(300, 350, 395, 500)), 381, 287);
+    // None of it shows: above, below, left or right of the pane.
     expect(alertMarkPlace(box(-200, -50))).toBeNull();
     expect(alertMarkPlace(box(350, 400))).toBeNull();
+    expect(alertMarkPlace(box(100, 200, -300, -10))).toBeNull();
+    expect(alertMarkPlace(box(100, 200, 410, 500))).toBeNull();
+  });
+});
+
+describe('where a Fib level’s alert mark sits (D7b)', () => {
+  const level = (from: number, to: number, y = 150, extend: 'left' | 'right' | 'both' | '' = '') =>
+    ({
+      ends: [
+        { x: from, y },
+        { x: to, y },
+      ],
+      extendLeft: extend === 'left' || extend === 'both',
+      extendRight: extend === 'right' || extend === 'both',
+    }) as Parameters<typeof levelMarkPlace>[0];
+  const written = (left: number, right: number, top = 140, bottom = 160) => ({
+    left,
+    top,
+    right,
+    bottom,
+  });
+
+  it('is on the level, 14 px past its right end', () => {
+    near(levelMarkPlace(level(100, 200), [], size), 200 + LEVEL_MARK_GAP, 150);
+    expect(LEVEL_MARK_GAP).toBe(14);
+    near(levelMarkPlace(level(100, 200, 150, 'left'), [], size), 214, 150);
+  });
+
+  it('is 18 px inside the pane’s edge where the level runs on to it, or ends too near it', () => {
+    near(levelMarkPlace(level(100, 200, 150, 'right'), [], size), 400 - LEVEL_MARK_INSET, 150);
+    expect(LEVEL_MARK_INSET).toBe(18);
+    near(levelMarkPlace(level(100, 380), [], size), 382, 150);
+    near(levelMarkPlace(level(100, 900), [], size), 382, 150);
+    near(levelMarkPlace(level(100, 368), [], size), 382, 150);
+    near(levelMarkPlace(level(100, 367), [], size), 381, 150);
+  });
+
+  it('is null while none of the level shows: above, below, left or right of the pane', () => {
+    expect(levelMarkPlace(level(100, 200, -1), [], size)).toBeNull();
+    expect(levelMarkPlace(level(100, 200, 301), [], size)).toBeNull();
+    expect(levelMarkPlace(level(-300, -50), [], size)).toBeNull();
+    expect(levelMarkPlace(level(500, 700), [], size)).toBeNull();
+    // Extended across the pane, it shows, whichever side its ends are.
+    near(levelMarkPlace(level(-300, -50, 150, 'right'), [], size), 382, 150);
+    near(levelMarkPlace(level(500, 700, 150, 'left'), [], size), 382, 150);
+  });
+
+  it('goes past a label or a text written there, before it at the pane’s edge', () => {
+    // A label right of the level's end: 8.5 px past the box, its bells clear of it by 1 px.
+    near(levelMarkPlace(level(100, 200), [written(204, 260)], size), 268.5, 150);
+    // One elsewhere, or on another height, leaves it where it is.
+    near(levelMarkPlace(level(100, 200), [written(20, 96)], size), 214, 150);
+    near(levelMarkPlace(level(100, 200), [written(204, 260, 100, 120)], size), 214, 150);
+    // At the pane's edge: left of the text.
+    near(levelMarkPlace(level(0, 200, 150, 'right'), [written(300, 396)], size), 291.5, 150);
+  });
+
+  it('leaves the level’s line out 14 px each side of it', () => {
+    expect(levelMarkGap({ x: 100, y: 50 })).toEqual({ left: 86, top: 36, right: 114, bottom: 64 });
   });
 });
 

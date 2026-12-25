@@ -101,6 +101,39 @@ fieldset > legend.label {
   overflow-wrap: anywhere;
 }
 
+/*
+ * A field that can't be changed: what an alert opened on a drawing is on, and "Fib level". In
+ * TradingView's light dialog a 34 px box filled #F2F2F2 with the fields' own #DBDBDB border and
+ * 9 px before its text (its Help Center image of May 2026, 2x, measured 2026-12-25); the dark
+ * theme's isn't shown: our gutter's fill (provisional, docs/SPEC.md §11).
+ */
+.fixedBox {
+  overflow: hidden;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--color-separator);
+  border-radius: 6px;
+  background: var(--color-gutter);
+  line-height: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A Fib tool beside its level, two equal halves 8 px apart (the same image). */
+.pair {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* A zone's bounds carry on the Condition's rows, 8 px apart as they are (the same image). */
+.bound {
+  margin-top: -8px;
+}
+
 .note {
   margin: 0;
   padding: 7px 0 0;

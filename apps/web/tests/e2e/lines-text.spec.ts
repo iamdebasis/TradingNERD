@@ -1249,7 +1249,7 @@ test('shows the T between the line color and the thickness on all eight lines, a
     ),
   ]);
   // TradingView's images of 8 to 19 September 2025: a line's T, with text or without. A line that
-  // takes an alert has Add Alert between Settings and Lock (D6b); the info line and the Arrow
+  // takes an alert has Add alert between Settings and Lock (D6b); the info line and the Arrow
   // take none.
   const want = (id: string) => [
     'Templates',
@@ -1258,7 +1258,7 @@ test('shows the T between the line color and the thickness on all eight lines, a
     'Line thickness',
     'Line style',
     'Settings',
-    ...(id === 'info-line' || id === 'arrow' ? [] : ['Add Alert']),
+    ...(id === 'info-line' || id === 'arrow' ? [] : ['Add alert']),
     'Lock',
     'Remove',
     'More',

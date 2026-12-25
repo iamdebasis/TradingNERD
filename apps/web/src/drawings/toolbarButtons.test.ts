@@ -145,8 +145,15 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     expect(shown([make('a', 'fib-channel')])).toEqual(['Templates', 'Line color']);
     // Its pencil shows a rainbow while its lines' colors differ, as they do when it's new.
     expect(toolbarButtons([make('a', 'fib-channel')], null).lineColor?.mixed).toBe(true);
-    // Alerts on them come in a step of their own (D7b).
-    expect(toolbarButtons([make('a', 'fib-retracement')], null).alert).toBe(false);
+    // Add alert on the two an alert can be on (D7b), while one of its levels shows.
+    expect(toolbarButtons([make('a', 'fib-retracement')], null).alert).toBe(true);
+    expect(toolbarButtons([make('a', 'trend-based-fib-extension')], null).alert).toBe(true);
+    expect(toolbarButtons([make('a', 'fib-channel')], null).alert).toBe(false);
+    const bare = make('a', 'fib-retracement');
+    const hidden = bare.style.levels.map((level) => ({ ...level, visible: false }));
+    expect(
+      toolbarButtons([{ ...bare, style: { ...bare.style, levels: hidden } }], null).alert,
+    ).toBe(false);
   });
 
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {

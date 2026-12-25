@@ -247,10 +247,10 @@ export function ChartPane({
         // off once they've done their work (D6a).
         onMeasure: (state) => drawingStore.setMeasure(state),
         onModeDone: () => drawingStore.setMode(null),
-        // A drawing's clock mark opens its alert, as the alert manager's Edit does (D6b).
-        onAlertMark: (id) => {
+        // A double-click on a clock mark opens its alert, as the alert manager's Edit does (D7b).
+        onAlertMark: (id, level) => {
           const key = drawingStore.get().symbol;
-          const alert = key ? markAlert(alertStore.get().alerts, key, id) : null;
+          const alert = key ? markAlert(alertStore.get().alerts, key, id, level) : null;
           if (!alert) return;
           drawingStore.endTyping();
           alertStore.openDialog(alert.id);
@@ -444,8 +444,8 @@ export function ChartPane({
     chart?.setDrawings(drawings.drawings);
   }, [chart, drawings.drawings]);
 
-  // The drawings with alerts on them show a clock mark (D6b): read again when the alerts change,
-  // not on each of the store's other changes (a pop-up, the log).
+  // The drawings, and a Fib tool's levels, with alerts on them show a clock mark (D6b, D7b): read
+  // again when the alerts change, not on each of the store's other changes (a pop-up, the log).
   const alertList = useSyncExternalStore(alertStore.subscribe, () => alertStore.get().alerts);
   useEffect(() => {
     chart?.setDrawingAlerts(drawingAlertMarks(alertList, symbol));

@@ -8,17 +8,19 @@ import {
   useRef,
   useState,
 } from 'react';
-import { alertStore } from '../alerts/alertStore';
+import { alertOn } from '../alerts/alertModel';
+import { alertStore, useAlerts } from '../alerts/alertStore';
 import { isEditable } from '../lib/dom';
 import { readJson, writeJson } from '../lib/storage';
 import { PopupMenu } from '../watchlist/PopupMenu';
 import { ColorEditor, LineStyles, LineWidths } from './ColorEditor';
 import styles from './Drawings.module.css';
-import { drawingStore } from './drawingStore';
+import { drawingStore, useDrawings } from './drawingStore';
 import {
   AddAlertIcon,
   AddColumnIcon,
   AddRowIcon,
+  AlertSetIcon,
   AnchorIcon,
   FillColorIcon,
   GripIcon,
@@ -74,8 +76,10 @@ function readPlace(): Place | null {
  * it has text or while it's typed in; a Text's size; the line's thickness, "— 2px", its line as
  * thick as the drawing's; the Line style, for the tools whose line has one (a rectangle's and a
  * rotated rectangle's, not a circle's, ellipse's, triangle's, arc's or brush's; a highlighter's
- * color alone, D4b); then the settings, Add Alert for a line, a channel or a rectangle alone (its
- * Help Center image of 7 November 2025; D6b), Lock, a Text's anchor,
+ * color alone, D4b); then the settings, Add Alert for a line, a channel, a rectangle or a Fib tool
+ * alone (its Help Center image of 7 November 2025; D6b), dark on bright without its plus while an
+ * alert on the drawing is active (its video of a Fib alert, 27 May 2026; D7b), when it opens that
+ * alert (ours, provisional §11: what a click does then isn't shown), Lock, a Text's anchor,
  * pressed while it's anchored (TradingView's images of a Pin's and a Table's toolbars, 2025 and
  * 2026; D5a), Remove and More (⋯), the drawings' menu (D3a). No separators, the buttons 38 px
  * apart (TradingView's GIFs of November 2024 and the user's screenshots of 30 November 2026,
@@ -119,6 +123,8 @@ export function FloatingToolbar({
   const [sizesAt, setSizesAt] = useState<Place | null>(null);
   const sizeButton = useRef<HTMLButtonElement>(null);
   const templates = useTemplates();
+  const { alerts } = useAlerts();
+  const { symbol } = useDrawings();
   /** The drawings before the color editor opened: its changes are one undo step. */
   const before = useRef<readonly Drawing[] | null>(null);
   const drawing = drawings[0] as Drawing;
@@ -129,6 +135,7 @@ export function FloatingToolbar({
   // provisional §11).
   const colorName = drawings.every((item) => item.tool === 'icon') ? 'Color' : 'Line color';
   const removable = !lockAll && !allLocked;
+  const alertSet = symbol ? alertOn(alerts, symbol, drawing.id) : null;
   const {
     templates: oneTool,
     table,
@@ -384,12 +391,15 @@ export function FloatingToolbar({
       {alert && (
         <button
           type="button"
-          className={styles.tool}
-          aria-label="Add Alert"
-          title="Add Alert"
-          onClick={() => alertStore.openDialog(null, drawing.id)}
+          className={`${styles.tool} ${styles.invertedTool}`}
+          aria-label={alertSet ? 'Edit alert' : 'Add alert'}
+          title={alertSet ? 'Edit alert' : 'Add alert'}
+          data-set={alertSet ? '' : undefined}
+          onClick={() =>
+            alertSet ? alertStore.openDialog(alertSet.id) : alertStore.openDialog(null, drawing.id)
+          }
         >
-          <AddAlertIcon />
+          {alertSet ? <AlertSetIcon /> : <AddAlertIcon />}
         </button>
       )}
       <button
@@ -409,7 +419,7 @@ export function FloatingToolbar({
       {anchor && (
         <button
           type="button"
-          className={`${styles.tool} ${styles.anchorTool}`}
+          className={`${styles.tool} ${styles.invertedTool}`}
           aria-label="Anchor"
           title="Anchor"
           aria-pressed={anchor.pressed}

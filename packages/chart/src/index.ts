@@ -9,7 +9,7 @@ export {
   type HoverInfo,
   instrumentSymbol,
 } from './ChartController';
-export type { AlertMarkState } from './drawings/alertMark';
+export type { AlertMark, AlertMarkState } from './drawings/alertMark';
 export {
   type CursorMode,
   DEFAULT_DRAWING_SETTINGS,
@@ -19,6 +19,7 @@ export {
   type PointerMode,
   type ZoomArea,
 } from './drawings/DrawingEngine';
+export { coeffText, fibPrice } from './drawings/fibs';
 export type { ImageUrl } from './drawings/imagePictures';
 export type { MagnetMode } from './drawings/magnet';
 export { fieldBaseline } from './drawings/paint';

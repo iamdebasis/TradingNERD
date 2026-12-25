@@ -505,6 +505,83 @@ test('is taken by its lines and labels, never by a band between them, and moved 
     .toBeCloseTo(stretched[1]?.price ?? 0, 8);
 });
 
+test('removes one level with the Eraser and ⌘ held, or with ⌘ and the wheel’s click, each undone (D7b)', async ({
+  page,
+  market,
+}) => {
+  await withDrawings(page, market, async (at) => [
+    await retracement(page, at),
+    await stored(page, 'c', 'fib-channel', [
+      [at.bar(0.65), at.price(0.3)],
+      [at.bar(0.85), at.price(0.35)],
+      [at.bar(0.65), at.price(0.6)],
+    ]),
+  ]);
+  const hidden = async (id: string) => {
+    const drawing = (await drawingsOf(page)).find((item) => item.id === id);
+    const plain = newDrawing(id, drawing?.tool ?? 'fib-retracement', []).style.levels;
+    return (drawing?.style.levels ?? []).flatMap((level, row) =>
+      level.visible === plain[row]?.visible ? [] : [level.coeff],
+    );
+  };
+  const mod = async (press: () => Promise<void>) => {
+    await page.keyboard.down('ControlOrMeta');
+    await press();
+    await page.keyboard.up('ControlOrMeta');
+  };
+  const wheelClick = async (point: Pt) => {
+    await page.mouse.move(point.x, point.y, { steps: 3 });
+    await page.mouse.click(point.x, point.y, { button: 'middle' });
+  };
+  const undo = () => page.keyboard.press('ControlOrMeta+KeyZ');
+
+  // ⌘ and the wheel's click on 0.618, no tool chosen (TradingView's Help Center, 43000543443);
+  // without ⌘, or between two levels, nothing goes.
+  const at618 = await onLevel(page, 'f', 4);
+  await wheelClick(at618);
+  const { level, onPage } = await shapeOf(page, 'f');
+  const between = (level(4).ends[0].y + level(5).ends[0].y) / 2;
+  await mod(() => wheelClick(onPage({ x: level(4).ends[0].x + 60, y: between })));
+  expect(await hidden('f')).toEqual([]);
+  await mod(() => wheelClick(at618));
+  await expect.poll(() => hidden('f')).toEqual([0.618]);
+  await expect
+    .poll(() => savedOf(market, 'f')?.style.levels.find((item) => item.coeff === 0.618)?.visible)
+    .toBe(false);
+  // It's no longer drawn, and the drawing is neither selected nor gone.
+  expect((await shapeOf(page, 'f')).levels.map((item) => item.index)).not.toContain(4);
+  expect((await debugOf(page)).selection).toEqual([]);
+  // Its settings show it unticked, and undo brings it back.
+  const dialog = await openSettings(page, 'f', 'Fib retracement');
+  await expect(dialog.getByRole('checkbox', { name: 'Level 5', exact: true })).not.toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await undo();
+  await expect.poll(() => hidden('f')).toEqual([]);
+
+  // The Eraser: with ⌘ held it takes a Fib channel's level, else the whole channel.
+  const cursors = toolbarOf(page).getByRole('button', {
+    name: 'Cursors',
+    exact: true,
+    includeHidden: true,
+  });
+  await cursors.locator('..').hover();
+  await cursors.click();
+  await page.getByRole('menuitemradio', { name: 'Eraser' }).click();
+  const at1 = await onLevel(page, 'c', 6, 0.6);
+  await mod(() => clickAt(page, at1));
+  await expect.poll(() => hidden('c')).toEqual([1]);
+  expect((await drawingsOf(page)).map((item) => item.id)).toEqual(['f', 'c']);
+  await clickAt(page, await onLevel(page, 'c', 0, 0.6));
+  await expect.poll(async () => (await drawingsOf(page)).map((item) => item.id)).toEqual(['f']);
+  await undo();
+  await expect
+    .poll(async () => (await drawingsOf(page)).map((item) => item.id))
+    .toEqual(['f', 'c']);
+  expect(await hidden('c')).toEqual([1]);
+  await undo();
+  await expect.poll(() => hidden('c')).toEqual([]);
+});
+
 test('sets a retracement in its dialog, row by row as TradingView’s', async ({ page, market }) => {
   await withDrawings(page, market, async (at) => [await retracement(page, at)]);
   const dialog = await openSettings(page, 'f', 'Fib retracement');
@@ -651,6 +728,11 @@ test('shows TradingView’s floating toolbar on each, and a channel’s dialog w
 }) => {
   await withDrawings(page, market, async (at) => [
     await retracement(page, at),
+    await stored(page, 'e', 'trend-based-fib-extension', [
+      [at.bar(0.45), at.price(0.3)],
+      [at.bar(0.5), at.price(0.5)],
+      [at.bar(0.55), at.price(0.4)],
+    ]),
     await stored(page, 'c', 'fib-channel', [
       [at.bar(0.65), at.price(0.4)],
       [at.bar(0.8), at.price(0.6)],
@@ -661,17 +743,21 @@ test('shows TradingView’s floating toolbar on each, and a channel’s dialog w
     floatingOf(page)
       .getByRole('button')
       .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label')));
-  await select(page, ['f']);
-  await expect(floatingOf(page)).toBeVisible();
-  expect(await names()).toEqual([
-    'Templates',
-    'Line color',
-    'Line thickness',
-    'Settings',
-    'Lock',
-    'Remove',
-    'More',
-  ]);
+  // The retracement and the extension take alerts (D7b), the channel none.
+  for (const id of ['f', 'e']) {
+    await select(page, [id]);
+    await expect(floatingOf(page)).toBeVisible();
+    expect(await names(), id).toEqual([
+      'Templates',
+      'Line color',
+      'Line thickness',
+      'Settings',
+      'Add alert',
+      'Lock',
+      'Remove',
+      'More',
+    ]);
+  }
   await select(page, ['c']);
   await expect
     .poll(names)

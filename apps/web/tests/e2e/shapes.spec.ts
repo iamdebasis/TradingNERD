@@ -711,11 +711,11 @@ test('gives every shape its buttons on the floating toolbar in TradingView’s o
       }),
     ),
   );
-  // Then Settings, the rectangle's Add Alert (its Help Center image of 7 November 2025; D6b), Lock,
+  // Then Settings, the rectangle's Add alert (its Help Center image of 7 November 2025; D6b), Lock,
   // Remove and More: of the shapes, only the rectangle takes an alert.
   const rest = (tool: DrawingTool) => [
     'Settings',
-    ...(tool === 'rectangle' ? ['Add Alert'] : []),
+    ...(tool === 'rectangle' ? ['Add alert'] : []),
     'Lock',
     'Remove',
     'More',
