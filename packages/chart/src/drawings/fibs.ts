@@ -1,4 +1,4 @@
-import type { DrawingStyle, FibSettings, FibTool, HAlign, VAlign } from '@tradingnerd/core';
+import type { DrawingStyle, FibPriceTool, FibSettings, HAlign, VAlign } from '@tradingnerd/core';
 import { FILL_REACH, lineSegment, opacityOf, type Pt, type Rect, type Size } from './geometry';
 import { fontOf } from './paint';
 import type { FillArea, LookLine, PartHandle, ShapeParts } from './parts';
@@ -55,7 +55,7 @@ const within = (y: number): number => Math.min(FILL_REACH, Math.max(-FILL_REACH,
 
 /** A level's price in a retracement or an extension, from its points' prices. */
 export function fibPrice(
-  tool: Exclude<FibTool, 'fib-channel'>,
+  tool: Exclude<FibPriceTool, 'fib-channel'>,
   prices: readonly number[],
   coeff: number,
   reverse: boolean,
@@ -80,7 +80,7 @@ export function fibPrice(
  * to the chart, as TradingView's GIFs show: only the lines take it.
  */
 export function fibParts(
-  tool: FibTool,
+  tool: FibPriceTool,
   points: readonly Pt[],
   prices: readonly number[],
   style: DrawingStyle,
@@ -151,7 +151,7 @@ function edgeOf(
 
 /** A retracement's and an extension's shown levels, each from their points' left to their right. */
 function priceLevels(
-  tool: Exclude<FibTool, 'fib-channel'>,
+  tool: Exclude<FibPriceTool, 'fib-channel'>,
   points: readonly Pt[],
   prices: readonly number[],
   style: DrawingStyle,

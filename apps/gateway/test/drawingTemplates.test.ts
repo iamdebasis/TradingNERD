@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import {
   type DrawingStyle,
   type DrawingTemplate,
+  type DrawingTool,
   defaultDrawingStyle,
+  MAX_LEVEL_TEXT,
   MAX_TEMPLATE_NAME,
   MAX_TEMPLATES_PER_TOOL,
   parseToolTemplates,
+  TOOL_NAMES,
 } from '@tradingnerd/core';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -174,23 +177,35 @@ describe('the drawing templates routes', () => {
     expect(bad.statusCode).toBe(400);
   });
 
-  it('takes a tool’s most templates, the longest names, within the usual body limit', async () => {
-    const templates = Array.from({ length: MAX_TEMPLATES_PER_TOOL }, (_, i) => ({
-      name: `${i}`.padStart(MAX_TEMPLATE_NAME, 'x'),
-      style: defaultDrawingStyle('pitchfork'),
-    }));
-    const payload = JSON.stringify({ tool: 'pitchfork', templates });
-    // Every style carries every tool's fields, so each new field makes it bigger: 333 kB on
-    // 2026-11-26, 402 kB on 2026-12-19 and 413 kB with D5d1's Emoji pin (2026-12-20), in bytes.
-    // Half of Fastify's 1 MiB, the route's limit, at most, so later fields still fit.
-    expect(Buffer.byteLength(payload)).toBeLessThan(512 * 1024);
+  it('takes any tool’s most templates, the longest names and level texts, within its limit', async () => {
+    const most = (tool: DrawingTool) => {
+      const style = defaultDrawingStyle(tool);
+      // Three bytes a character, as many scripts have.
+      for (const level of style.levels) level.text = '字'.repeat(MAX_LEVEL_TEXT);
+      const templates = Array.from({ length: MAX_TEMPLATES_PER_TOOL }, (_, i) => ({
+        name: `${i}`.padStart(MAX_TEMPLATE_NAME, 'x'),
+        style,
+      }));
+      return JSON.stringify({ tool, templates });
+    };
+    const sizes = (Object.keys(TOOL_NAMES) as DrawingTool[]).map((tool) => {
+      const payload = most(tool);
+      return { tool, payload, bytes: Buffer.byteLength(payload) };
+    });
+    const [largest] = sizes.sort((a, b) => b.bytes - a.bytes);
+    if (!largest) throw new Error('no tools');
+    // Every style carries every tool's fields, so each new field makes it bigger: a pitchfork's
+    // 333 kB on 2026-11-26, 413 kB on 2026-12-20 and 532 kB with D7c's fields (2026-12-25). The
+    // Fib tools' 24 levels are the largest: 1.5 MB with every level's text full. Half of the
+    // route's limit at most, so later fields still fit.
+    expect(largest.bytes).toBeLessThan(2 * 1024 * 1024);
     const put = await app.inject({
       method: 'PUT',
       url: '/api/drawing-templates',
       headers: { 'content-type': 'application/json' },
-      payload,
+      payload: largest.payload,
     });
     expect(put.statusCode).toBe(200);
-    expect(fileOf(dataDir).tools.pitchfork).toHaveLength(MAX_TEMPLATES_PER_TOOL);
+    expect(fileOf(dataDir).tools[largest.tool]).toHaveLength(MAX_TEMPLATES_PER_TOOL);
   });
 });

@@ -1,5 +1,6 @@
 import type { DrawingLineStyle } from '@tradingnerd/core';
 import type { Pt } from './geometry';
+import type { TextField } from './textBox';
 
 /**
  * A channel, pitchfork or regression trend as it shows on a pane, in CSS px from the pane's top
@@ -20,6 +21,8 @@ export interface LookLine {
   coeff?: number;
   /** Which of the style's levels it is: a Fib tool's, whose texts cut their own line (D7a). */
   level?: number;
+  /** That level is one of the fan's time levels, not of its price levels (D7c). */
+  time?: true;
 }
 
 /** A filled area: its corners in order, its color and that color's opacity on top of its own. */
@@ -74,6 +77,13 @@ export interface ShapeBody {
   edge: number;
 }
 
+/**
+ * One step of a drawing painted in an order of its own: a line, a filled area or a text (D7c). In
+ * TradingView's fans a band lies over the line before it and under its own, so no one order of
+ * all the bands and all the lines gives their look.
+ */
+export type PaintStep = { line: LookLine } | { fill: FillArea } | { text: TextField };
+
 export interface ShapeParts {
   lines: [Pt, Pt][];
   looks: LookLine[];
@@ -89,6 +99,10 @@ export interface ShapeParts {
   arrows?: [Pt, Pt][];
   /** Its solid parts (D4c's arrows). */
   bodies?: ShapeBody[];
+  /** What to paint, in its order, in place of the lines and fills above (D7c's fans). */
+  steps?: PaintStep[];
+  /** The texts among its steps, where a click takes the drawing (D7c's fan's labels). */
+  labels?: TextField[];
 }
 
 /** The upper and lower of two lines on screen, by where they are halfway across the first. */

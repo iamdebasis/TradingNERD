@@ -23,7 +23,11 @@ import {
   drawingName,
   drawingsFileOf,
   drawingsKey,
+  FIB_FAN_LEVELS,
   FIB_LEVELS,
+  FIB_PRICE_TOOLS,
+  FIB_TIME_TOOLS,
+  FIB_TIME_ZONE_LEVELS,
   FIB_TOOLS,
   GEOMETRIC_TOOLS,
   HIGHLIGHTER_WIDTH,
@@ -37,6 +41,8 @@ import {
   isBrushTool,
   isClickTool,
   isContentTool,
+  isFibPriceTool,
+  isFibTimeTool,
   isFibTool,
   isGeometricTool,
   isIconTool,
@@ -53,6 +59,7 @@ import {
   MAX_DRAWINGS_PER_SYMBOL,
   MAX_IMAGE_PIXELS,
   MAX_IMAGE_SIDE,
+  MAX_LEVEL_COEFF,
   MAX_LEVEL_TEXT,
   MAX_WRAP_WIDTH,
   MEASURER_TOOLS,
@@ -64,6 +71,8 @@ import {
   newDrawingText,
   newGlyph,
   newImageDrawing,
+  PITCHFAN_LEVELS,
+  PITCHFORK_LEVELS,
   PITCHFORK_TOOLS,
   parseDrawing,
   parseDrawingStyle,
@@ -79,10 +88,12 @@ import {
   TOOL_NAMES,
   TOOL_OPTIONS,
   TOOL_POINTS,
+  TREND_FIB_TIME_LEVELS,
   TREND_LINE_TOOLS,
   toolClicks,
   visibilityRowOf,
   visibleOn,
+  withLineStyle,
   withLineWidth,
 } from './drawings.ts';
 import { styleWithoutText } from './drawingTemplates.ts';
@@ -493,7 +504,7 @@ describe('the channels and pitchforks (D2)', () => {
     const levels = parseDrawing(stored)?.style.levels;
     const defaults = defaultDrawingStyle('parallel-channel').levels;
     expect(levels).toHaveLength(5);
-    expect(levels?.[0]).toEqual({ ...defaults[0], coeff: 100 });
+    expect(levels?.[0]).toEqual({ ...defaults[0], coeff: MAX_LEVEL_COEFF });
     expect(levels?.slice(1)).toEqual(defaults.slice(1));
   });
 
@@ -2068,7 +2079,7 @@ describe('the measurers: the Price range, the Date range and the Date and price 
 
   it('come after the Fib tools, in the toolbar’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('fib-channel');
+    const from = DRAWING_TOOLS.indexOf('pitchfan');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2203,17 +2214,23 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
     Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + i }));
 
   it('come after the lines, channels and pitchforks, with the names TradingView’s menu has', () => {
-    expect([...FIB_TOOLS]).toEqual(['fib-retracement', 'trend-based-fib-extension', 'fib-channel']);
+    expect([...FIB_PRICE_TOOLS]).toEqual([
+      'fib-retracement',
+      'trend-based-fib-extension',
+      'fib-channel',
+    ]);
+    expect(FIB_TOOLS.slice(0, 3)).toEqual([...FIB_PRICE_TOOLS]);
     const first = DRAWING_TOOLS.indexOf('fib-retracement');
     expect(DRAWING_TOOLS[first - 1]).toBe('inside-pitchfork');
-    expect(DRAWING_TOOLS[first + 3]).toBe('price-range');
-    expect(FIB_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+    expect(DRAWING_TOOLS[first + FIB_TOOLS.length]).toBe('price-range');
+    expect(FIB_PRICE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Fib retracement',
       'Trend-based fib extension',
       'Fib channel',
     ]);
     expect(DRAWING_TOOLS.filter(isFibTool)).toEqual([...FIB_TOOLS]);
-    expect(FIB_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 3, 3]);
+    expect(DRAWING_TOOLS.filter(isFibPriceTool)).toEqual([...FIB_PRICE_TOOLS]);
+    expect(FIB_PRICE_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 3, 3]);
   });
 
   it('start with TradingView’s 24 levels, eleven of them on, in its dialog’s order', () => {
@@ -2237,7 +2254,7 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
       '#9C27B0',
       '#E91E63',
     ]);
-    for (const tool of FIB_TOOLS) {
+    for (const tool of FIB_PRICE_TOOLS) {
       const { levels } = defaultDrawingStyle(tool);
       expect(levels).toEqual(FIB_LEVELS);
       expect(levels.every((l) => l.width === 2 && l.lineStyle === 'solid' && l.text === '')).toBe(
@@ -2247,7 +2264,7 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
   });
 
   it('start as the Charting Library’s: a grey dashed trend line, bands at 20%, labels at the left', () => {
-    for (const tool of FIB_TOOLS) {
+    for (const tool of FIB_PRICE_TOOLS) {
       const style = defaultDrawingStyle(tool);
       expect(style).toMatchObject({
         color: '#808080',
@@ -2401,9 +2418,242 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
     // The style given is left as it was.
     expect(defaultDrawingStyle('fib-retracement').levels[0]?.width).toBe(2);
   });
+});
 
-  it('is protocol 31', () => {
-    expect(PROTOCOL_VERSION).toBe(31);
+describe('the Fib time zone, speed resistance fan, Trend-based fib time and Pitchfan (D7c)', () => {
+  const at = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + i }));
+  const D7C = [
+    'fib-time-zone',
+    'fib-speed-resistance-fan',
+    'trend-based-fib-time',
+    'pitchfan',
+  ] as const;
+  /** A tool's levels as "coefficient color", an off one's in brackets. */
+  const shown = (levels: readonly DrawingLevel[]) =>
+    levels
+      .map(({ coeff, color, visible }) => (visible ? `${coeff} ${color}` : `(${coeff} ${color})`))
+      .join(' ');
+
+  it('come after the Fib channel, in the order and with the names TradingView’s menu has', () => {
+    expect(FIB_TOOLS.slice(3)).toEqual([...D7C]);
+    expect(D7C.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Fib time zone',
+      'Fib speed resistance fan',
+      'Trend-based fib time',
+      'Pitchfan',
+    ]);
+    expect(D7C.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 3, 3]);
+    expect(D7C.map((tool) => toolClicks(tool))).toEqual([2, 2, 3, 3]);
+    expect(D7C.every(isFibTool)).toBe(true);
+    expect(D7C.some(isFibPriceTool)).toBe(false);
+    expect(DRAWING_TOOLS.filter(isFibTimeTool)).toEqual([...FIB_TIME_TOOLS]);
+    expect([...FIB_TIME_TOOLS]).toEqual(['fib-time-zone', 'trend-based-fib-time']);
+  });
+
+  it('start with TradingView’s levels and colors, each solid and 2 px', () => {
+    expect(shown(FIB_TIME_ZONE_LEVELS)).toBe(
+      '0 #808080 1 #2962FF 2 #2962FF 3 #2962FF 5 #2962FF 8 #2962FF 13 #2962FF 21 #2962FF ' +
+        '34 #2962FF 55 #2962FF 89 #2962FF',
+    );
+    expect(shown(TREND_FIB_TIME_LEVELS)).toBe(
+      '0 #808080 0.382 #F23645 (0.5 #81C784) 0.618 #4CAF50 1 #089981 1.382 #00BCD4 ' +
+        '1.618 #808080 2 #2962FF 2.382 #E91E63 2.618 #9C27B0 3 #673AB7',
+    );
+    expect(shown(FIB_FAN_LEVELS)).toBe(
+      '0 #808080 0.25 #FF9800 0.382 #00BCD4 0.5 #4CAF50 0.618 #089981 0.75 #2962FF 1 #808080',
+    );
+    expect(shown(PITCHFAN_LEVELS)).toBe(
+      '(0.25 #FFB74D) (0.382 #81C784) 0.5 #00BCD4 (0.618 #089981) (0.75 #00BCD4) 1 #2962FF ' +
+        '(1.5 #9C27B0) (1.75 #E91E63) (2 #F77C80)',
+    );
+    // A pitchfork's but for 0.5, which is teal there.
+    expect(
+      PITCHFAN_LEVELS.filter((level, i) => level.color !== PITCHFORK_LEVELS[i]?.color).map(
+        (level) => level.coeff,
+      ),
+    ).toEqual([0.5]);
+    const own = {
+      'fib-time-zone': FIB_TIME_ZONE_LEVELS,
+      'fib-speed-resistance-fan': FIB_FAN_LEVELS,
+      'trend-based-fib-time': TREND_FIB_TIME_LEVELS,
+      pitchfan: PITCHFAN_LEVELS,
+    };
+    for (const tool of D7C) {
+      const { levels, timeLevels } = defaultDrawingStyle(tool);
+      expect(levels).toEqual(own[tool]);
+      expect(levels.every((l) => l.width === 2 && l.lineStyle === 'solid' && l.text === '')).toBe(
+        true,
+      );
+      expect(timeLevels).toEqual(tool === 'fib-speed-resistance-fan' ? FIB_FAN_LEVELS : []);
+    }
+  });
+
+  it('start as the Charting Library’s: each one’s main line, background, labels and grid', () => {
+    const look = (tool: DrawingTool) => {
+      const { color, width, lineStyle, lineVisible, fill } = defaultDrawingStyle(tool);
+      return [color, width, lineStyle, lineVisible, fill.on, fill.color];
+    };
+    expect(look('fib-time-zone')).toEqual(['#808080', 1, 'dashed', true, false, '#00000033']);
+    expect(look('trend-based-fib-time')).toEqual(['#808080', 2, 'dashed', true, true, '#00000033']);
+    // The fan's width and style are its rays', its color unused.
+    expect(look('fib-speed-resistance-fan').slice(1)).toEqual([
+      2,
+      'solid',
+      true,
+      true,
+      '#00000033',
+    ]);
+    expect(look('pitchfan')).toEqual(['#F23645', 2, 'solid', true, true, '#00000033']);
+    for (const tool of FIB_TIME_TOOLS) {
+      expect(defaultDrawingStyle(tool).fib).toMatchObject({
+        showLevels: true,
+        labelH: 'right',
+        labelV: 'bottom',
+      });
+    }
+    const fan = defaultDrawingStyle('fib-speed-resistance-fan');
+    expect(fan.labelSides).toEqual({ left: true, right: true, top: true, bottom: true });
+    // rgba(21, 56, 153, 0.8).
+    expect(fan.grid).toEqual({ visible: true, color: '#153899CC', width: 1, lineStyle: 'solid' });
+    expect(fan.fib.reverse).toBe(false);
+    expect(defaultDrawingStyle('trend-line').grid.visible).toBe(false);
+  });
+
+  it('offer what each dialog and toolbar has', () => {
+    const shared = {
+      text: false,
+      typing: false,
+      levels: true,
+      levelText: false,
+      fill: 'opacity',
+      extendMenu: false,
+      extendLines: false,
+      coordinates: true,
+      toolbarWidth: true,
+      toolbarText: 'none',
+      toolbarFill: false,
+    };
+    const own: Record<(typeof D7C)[number], object> = {
+      // No row for the line between its points; "— 2px" and the Line style.
+      'fib-time-zone': { hideLine: false, reverse: false, toolbarLineStyle: true },
+      'fib-speed-resistance-fan': { hideLine: false, reverse: true, toolbarLineStyle: true },
+      'trend-based-fib-time': { hideLine: true, reverse: false, toolbarLineStyle: false },
+      pitchfan: { hideLine: true, reverse: false, toolbarLineStyle: false },
+    };
+    for (const tool of D7C) expect(TOOL_OPTIONS[tool]).toMatchObject({ ...shared, ...own[tool] });
+  });
+
+  it('read back as written: the fan’s two lists of levels, its sides, its grid', () => {
+    const fan = newDrawing('a', 'fib-speed-resistance-fan', at(2), null);
+    fan.style.timeLevels[2] = {
+      coeff: 0.4,
+      visible: false,
+      color: '#11223380',
+      width: 4,
+      lineStyle: 'dotted',
+      text: '',
+    };
+    fan.style.labelSides = { left: false, right: true, top: false, bottom: true };
+    fan.style.grid = { visible: false, color: '#FF000080', width: 3, lineStyle: 'dashed' };
+    fan.style.fib.reverse = true;
+    expect(parseDrawing(JSON.parse(JSON.stringify(fan)))).toEqual(fan);
+    for (const tool of D7C) {
+      const drawing = newDrawing('b', tool, at(TOOL_POINTS[tool]), null);
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: drawing.points.slice(1) })).toBeNull();
+    }
+  });
+
+  it('read what’s missing or wrong as the defaults, and an older file’s drawings as they were', () => {
+    const style = parseDrawingStyle(
+      { timeLevels: [{ coeff: 5 }], labelSides: { left: 'no', top: false }, grid: 7 },
+      'fib-speed-resistance-fan',
+    );
+    const base = defaultDrawingStyle('fib-speed-resistance-fan');
+    expect(style.timeLevels.map((level) => level.coeff)).toEqual([
+      5, 0.25, 0.382, 0.5, 0.618, 0.75, 1,
+    ]);
+    expect(style.labelSides).toEqual({ left: true, right: true, top: false, bottom: true });
+    expect(style.grid).toEqual(base.grid);
+    // Before protocol 32: no such fields. Another tool given time levels keeps none.
+    const stored = JSON.parse(JSON.stringify(newDrawing('a', 'fib-channel', at(3), null)));
+    for (const field of ['timeLevels', 'labelSides', 'grid']) delete stored.style[field];
+    expect(parseDrawing(stored)).toEqual(newDrawing('a', 'fib-channel', at(3), null));
+    expect(parseDrawingStyle({ timeLevels: base.timeLevels }, 'fib-channel').timeLevels).toEqual(
+      [],
+    );
+  });
+
+  it('take a time zone’s next Fibonacci numbers: a coefficient up to 1,000 either way', () => {
+    expect(MAX_LEVEL_COEFF).toBe(1000);
+    const { levels } = parseDrawingStyle(
+      { levels: [{ coeff: 987 }, { coeff: 5000 }, { coeff: -5000 }] },
+      'fib-time-zone',
+    );
+    expect(levels.slice(0, 3).map((level) => level.coeff)).toEqual([987, 1000, -1000]);
+  });
+
+  it('keep the fan’s time levels, sides and grid their own when copied', () => {
+    const style = defaultDrawingStyle('fib-speed-resistance-fan');
+    const before = JSON.parse(JSON.stringify(style));
+    // Its two lists begin alike, each its own.
+    expect(style.timeLevels[0]).not.toBe(style.levels[0]);
+    const copy = copyStyle(style);
+    (copy.timeLevels[0] as DrawingLevel).visible = false;
+    copy.labelSides.left = false;
+    copy.grid.width = 4;
+    expect(style).toEqual(before);
+    expect(defaultDrawingStyle('fib-speed-resistance-fan')).toEqual(before);
+  });
+
+  it('take one color on every line and level, a fan’s grid keeping its own', () => {
+    for (const tool of D7C) {
+      const { style } = recolorDrawing(
+        newDrawing('a', tool, at(TOOL_POINTS[tool]), null),
+        '#123456',
+      );
+      const levels = [...style.levels, ...style.timeLevels];
+      expect(new Set(levels.map((level) => level.color))).toEqual(new Set(['#123456']));
+      expect(style.color).toBe('#123456');
+      expect(style.grid.color).toBe('#153899CC');
+      expect(style.fill.color).toBe('#00000033');
+    }
+  });
+
+  it('take the toolbar’s thickness and style on a time zone’s levels, the line between its points left', () => {
+    const zone = withLineStyle(
+      withLineWidth(defaultDrawingStyle('fib-time-zone'), 'fib-time-zone', 4),
+      'fib-time-zone',
+      'dotted',
+    );
+    expect([zone.width, zone.lineStyle]).toEqual([1, 'dashed']);
+    expect(zone.levels.every((l) => l.width === 4 && l.lineStyle === 'dotted')).toBe(true);
+    // A fan's rays are drawn in its own width and style; a pitchfan's and a trend-based time's
+    // thickness is their main line's and every level's.
+    const fan = withLineStyle(
+      withLineWidth(defaultDrawingStyle('fib-speed-resistance-fan'), 'fib-speed-resistance-fan', 3),
+      'fib-speed-resistance-fan',
+      'dashed',
+    );
+    expect([fan.width, fan.lineStyle]).toEqual([3, 'dashed']);
+    for (const tool of ['trend-based-fib-time', 'pitchfan'] as const) {
+      const style = withLineWidth(defaultDrawingStyle(tool), tool, 1);
+      expect([style.width, ...style.levels.map((level) => level.width)]).toEqual(
+        Array.from({ length: style.levels.length + 1 }, () => 1),
+      );
+    }
+    const line = withLineStyle(defaultDrawingStyle('trend-line'), 'trend-line', 'dotted');
+    expect(line.lineStyle).toBe('dotted');
+    // The style given is left as it was.
+    expect(defaultDrawingStyle('fib-time-zone').levels[0]).toMatchObject({
+      width: 2,
+      lineStyle: 'solid',
+    });
+  });
+
+  it('is protocol 32', () => {
+    expect(PROTOCOL_VERSION).toBe(32);
   });
 });
 

@@ -62,10 +62,30 @@ export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_T
 
 /**
  * The Fibonacci section of TradingView's "Gann and Fibonacci tools", its toolbar's second group
- * (the user's screenshot of its menu, 24 December 2026): a retracement, a trend-based extension
- * and a channel (D7a). The rest of that menu follows in D7c to D7e (docs/SPEC.md §8).
+ * (the user's screenshot of its menu, 24 December 2026), in that menu's order: a retracement, a
+ * trend-based extension and a channel (D7a); a time zone, a speed resistance fan, a trend-based
+ * time and a pitchfan (D7c). Its circles, spiral, speed resistance arcs and wedge, which it has
+ * before the pitchfan, and the Gann section follow in D7d and D7e (docs/SPEC.md §8).
  */
-export const FIB_TOOLS = ['fib-retracement', 'trend-based-fib-extension', 'fib-channel'] as const;
+export const FIB_TOOLS = [
+  'fib-retracement',
+  'trend-based-fib-extension',
+  'fib-channel',
+  'fib-time-zone',
+  'fib-speed-resistance-fan',
+  'trend-based-fib-time',
+  'pitchfan',
+] as const;
+
+/** The Fib tools whose levels are prices, along a line of the chart's (D7a). */
+export const FIB_PRICE_TOOLS = [
+  'fib-retracement',
+  'trend-based-fib-extension',
+  'fib-channel',
+] as const;
+
+/** The Fib tools whose levels are times, each a line down the whole pane (D7c). */
+export const FIB_TIME_TOOLS = ['fib-time-zone', 'trend-based-fib-time'] as const;
 
 /**
  * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
@@ -200,6 +220,8 @@ export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
 export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
 export type FibTool = (typeof FIB_TOOLS)[number];
+export type FibPriceTool = (typeof FIB_PRICE_TOOLS)[number];
+export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -209,9 +231,19 @@ export function isPitchforkTool(value: unknown): value is PitchforkTool {
   return typeof value === 'string' && (PITCHFORK_TOOLS as readonly string[]).includes(value);
 }
 
-/** A Fibonacci tool: the retracement, the trend-based extension or the channel (D7a). */
+/** In the "Gann and Fibonacci tools" group's Fibonacci section (D7a, D7c). */
 export function isFibTool(value: unknown): value is FibTool {
   return (FIB_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** The retracement, the trend-based extension or the channel: levels of price (D7a). */
+export function isFibPriceTool(value: unknown): value is FibPriceTool {
+  return (FIB_PRICE_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** The time zone or the trend-based time: levels of time (D7c). */
+export function isFibTimeTool(value: unknown): value is FibTimeTool {
+  return (FIB_TIME_TOOLS as readonly unknown[]).includes(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -329,6 +361,10 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'fib-retracement': 'Fib retracement',
   'trend-based-fib-extension': 'Trend-based fib extension',
   'fib-channel': 'Fib channel',
+  'fib-time-zone': 'Fib time zone',
+  'fib-speed-resistance-fan': 'Fib speed resistance fan',
+  'trend-based-fib-time': 'Trend-based fib time',
+  pitchfan: 'Pitchfan',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -410,7 +446,12 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * trend line's two ends, level 1 at the first and level 0 at the second; a trend-based
  * extension's trend, then the point its levels are measured from; a Fib channel's first line,
  * then a point its level 1 goes through (their Coordinates tabs' rows and their images' handles;
- * D7a).
+ * D7a). A Fib time zone's first interval, level 0 at its first point and level 1 at its second; a
+ * trend-based time's trend, then the point its levels are measured from; a speed resistance fan's
+ * trend, its rays from its first point and its box's corners at both; a pitchfan's trend, its
+ * rays from its first point too, then its correction's end ("its first and second points are to
+ * be set at the trend's extreme points, and the third point ... at the extreme point of the
+ * first correction wave": TradingView's Help Center, Pitchfan; D7c).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -433,6 +474,10 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'fib-retracement': 2,
   'trend-based-fib-extension': 3,
   'fib-channel': 3,
+  'fib-time-zone': 2,
+  'fib-speed-resistance-fan': 2,
+  'trend-based-fib-time': 3,
+  pitchfan: 3,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -524,10 +569,15 @@ export interface ToolOptions {
   levels: boolean;
   /**
    * The Background row: a color of its own (the channels), an opacity over its lines' colors
-   * (the pitchforks), or none (a regression's bands are always filled, in its lines' colors).
+   * (the pitchforks, the Fib tools), or none (a regression's bands are always filled, in its
+   * lines' colors).
    */
   fill: 'none' | 'color' | 'opacity';
-  /** The main line can be hidden: a pitchfork's Median, a regression's Base, a Fib's Trend line. */
+  /**
+   * The main line can be hidden: a pitchfork's and a pitchfan's Median, a regression's Base, a
+   * Fib's Trend line. A Fib time zone's line between its points has no row in its dialog (its
+   * image's scrollbar leaves no room for one: docs/SPEC.md §4.45): always shown (D7c).
+   */
   hideLine: boolean;
   /** A regression trend's Inputs tab and its Up and Down lines. */
   regression: boolean;
@@ -660,7 +710,8 @@ export interface ToolOptions {
   /**
    * Its levels counted from its first point, or from its last ("Reverse: Reverses the direction
    * of the fib retracement (reflects it vertically)": TradingView's Help Center, Fib retracement
-   * and Trend-based fib extension; none on the Fib channel's dialog, its image of 2026; D7a).
+   * and Trend-based fib extension; none on the Fib channel's dialog, its image of 2026; D7a); a
+   * speed resistance fan's (its Help Center, Fib speed resistance fan: "Reverse"; D7c).
    */
   reverse: boolean;
   /**
@@ -672,7 +723,10 @@ export interface ToolOptions {
   /**
    * The floating toolbar's thickness, "— 2px", and its Line style: a Fib retracement's and
    * extension's have the thickness alone, a Fib channel's neither (TradingView's images of all
-   * three toolbars, 2024 to 2026; D7a). Off, neither do Selected Drawings' lines set it.
+   * three toolbars, 2024 to 2026; D7a). A Fib time zone's and a speed resistance fan's have both
+   * (a video of May 2025; its Help Center's GIF of a fan reversed), a trend-based time's and a
+   * pitchfan's the thickness alone (videos of early 2022 and late 2025; the time's provisional:
+   * docs/SPEC.md §11; D7c). Off, neither do Selected Drawings' lines set it.
    */
   toolbarWidth: boolean;
   toolbarLineStyle: boolean;
@@ -809,6 +863,24 @@ const FIB_CHANNEL_OPTIONS: ToolOptions = {
   toolbarWidth: false,
   toolbarLineStyle: false,
 };
+/**
+ * A Fib time zone (D7c): its levels, Use one color, Background and Labels, with no Trend line row
+ * (TradingView's Help Center, Fib time zone: its text and its image of 2025).
+ */
+const FIB_TIME_ZONE_OPTIONS: ToolOptions = { ...NO_OPTIONS, levels: true, fill: 'opacity' };
+/** A Trend-based fib time (D7c): as the time zone, with a Trend line (its Help Center's page). */
+const TREND_FIB_TIME_OPTIONS: ToolOptions = {
+  ...FIB_TIME_ZONE_OPTIONS,
+  hideLine: true,
+  toolbarLineStyle: false,
+};
+/**
+ * A Fib speed resistance fan (D7c): Price levels, Time levels, each side's labels, Use one color,
+ * Background, Grid, Reverse (its Help Center's page).
+ */
+const FIB_FAN_OPTIONS: ToolOptions = { ...FIB_TIME_ZONE_OPTIONS, reverse: true };
+/** A pitchfan (D7c): Median, its levels, Use one color, Background (its Help Center's page). */
+const PITCHFAN_OPTIONS: ToolOptions = TREND_FIB_TIME_OPTIONS;
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -843,6 +915,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'fib-retracement': FIB_OPTIONS,
   'trend-based-fib-extension': FIB_OPTIONS,
   'fib-channel': FIB_CHANNEL_OPTIONS,
+  'fib-time-zone': FIB_TIME_ZONE_OPTIONS,
+  'fib-speed-resistance-fan': FIB_FAN_OPTIONS,
+  'trend-based-fib-time': TREND_FIB_TIME_OPTIONS,
+  pitchfan: PITCHFAN_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -1191,9 +1267,13 @@ export interface DrawingPin {
  * A level of a parallel channel, a pitchfork or a Fib tool (TradingView's levels: on or off, a
  * coefficient, and a line of its own). A channel's level `coeff` sits that share of the way from
  * its first line to its second (0.5 its middle line); a pitchfork's that share of its half-width
- * out from the median on each side (1 the lines through its second and third points); a Fib
- * tool's that share of its move (packages/chart, fibs.ts). A Fib tool's levels are all of one
- * thickness and style (its dialog's one Levels line row; D7a).
+ * out from the median on each side (1 the lines through its second and third points), as a
+ * pitchfan's rays do (pitchfan.ts); a Fib tool's that share of its move (packages/chart, fibs.ts,
+ * fibTime.ts, fibFan.ts). A Fib retracement's, extension's and channel's levels are all of one
+ * thickness and style (their dialog's one Levels line row; D7a), and a speed resistance fan's are
+ * drawn in the drawing's own (`width` and `lineStyle` of its style, as the Charting Library keeps
+ * them; its dialog has colors alone, its floating toolbar the rest; D7c); a time zone's, a
+ * trend-based time's and a pitchfan's each have their own.
  */
 export interface DrawingLevel {
   coeff: number;
@@ -1232,7 +1312,10 @@ export interface DrawingFill {
  * not, and where the levels' texts sit), Font size (the labels' and texts' both: "You can change
  * the font size of labels and text"), Fib levels based on log scale (TradingView's Help Center,
  * Fib retracement). An alignment is kept as a line's text's is: vertical 'bottom' is the
- * dialog's Top, over the line. Every other tool's is unused.
+ * dialog's Top, over the line. A Fib time zone and a trend-based time use Levels (their Labels
+ * switch) and Labels alone, each value the place it names: left, on or right of the line, at the
+ * pane's top, middle or bottom (D7c); a speed resistance fan its Reverse. Every other tool's is
+ * unused.
  */
 export interface FibSettings {
   reverse: boolean;
@@ -1252,6 +1335,14 @@ export interface FibSettings {
    * without effect until D7f (docs/SPEC.md §8).
    */
   logScale: boolean;
+}
+
+/** Which of its box's four sides a speed resistance fan writes its levels on (D7c). */
+export interface LabelSides {
+  left: boolean;
+  right: boolean;
+  top: boolean;
+  bottom: boolean;
 }
 
 /** TradingView's price sources, as the indicators' Source inputs list them. */
@@ -1288,14 +1379,16 @@ export interface DrawingStyle {
   /**
    * The main line's look, "#RRGGBB" or "#RRGGBBAA": a line tool's line, a channel's lines (a
    * parallel channel's first and second), a pitchfork's median, a regression trend's base line,
-   * a Fib retracement's and extension's Trend line (a Fib channel has levels alone: unused).
+   * a Fib retracement's, extension's and trend-based time's Trend line, the line between a Fib
+   * time zone's points, a pitchfan's median and side (a Fib channel and a speed resistance fan
+   * have levels alone: unused).
    */
   color: string;
   width: number;
   lineStyle: DrawingLineStyle;
   /**
-   * The main line shows (a pitchfork's Median, a regression's Base and a Fib tool's Trend line can
-   * hide).
+   * The main line shows (a pitchfork's and a pitchfan's Median, a regression's Base and a Fib
+   * tool's Trend line can hide).
    */
   lineVisible: boolean;
   extendLeft: boolean;
@@ -1328,8 +1421,27 @@ export interface DrawingStyle {
   alwaysShowStats: boolean;
   statsPosition: HAlign;
   text: DrawingText;
-  /** A tool's levels, as many as TradingView's (none for the line tools). */
+  /**
+   * A tool's levels, as many as TradingView's (none for the line tools); a speed resistance
+   * fan's Price levels.
+   */
   levels: DrawingLevel[];
+  /**
+   * A speed resistance fan's Time levels (D7c; protocol 32): a second list, along the bars
+   * ("Price/Time Levels": TradingView's Help Center, Fib speed resistance fan; the Charting
+   * Library's hlevel1 to 7 and vlevel1 to 7). Every other tool has none.
+   */
+  timeLevels: DrawingLevel[];
+  /**
+   * A speed resistance fan's Left, Right, Top and Bottom labels (D7c; protocol 32), all on at
+   * first. Every other tool's are unused.
+   */
+  labelSides: LabelSides;
+  /**
+   * A speed resistance fan's Grid (D7c; protocol 32): the lines of its levels inside its box,
+   * on or off with a look of their own. Every other tool's is off and unused.
+   */
+  grid: DrawingLine;
   fill: DrawingFill;
   regression: RegressionSettings;
   /**
@@ -1418,8 +1530,19 @@ export const PITCHFORK_LEVELS: readonly DrawingLevel[] = [
   { coeff: 2, visible: false, color: '#F77C80', width: 2, lineStyle: 'solid', text: '' },
 ];
 
+/** A list of levels, each solid and 2 px, from its coefficients, colors and checkboxes. */
+const levelList = (rows: readonly (readonly [number, string, boolean])[]): DrawingLevel[] =>
+  rows.map(([coeff, color, visible]) => ({
+    coeff,
+    visible,
+    color,
+    width: 2,
+    lineStyle: 'solid',
+    text: '',
+  }));
+
 /**
- * A Fib tool's 24 levels, in its dialog's order, two to a row (Charting Library docs,
+ * A Fib price tool's 24 levels, in its dialog's order, two to a row (Charting Library docs,
  * FibretracementLineToolOverrides, TrendbasedfibextensionLineToolOverrides and
  * FibchannelLineToolOverrides, one list between them, read 2026-12-24; the same coefficients,
  * colors and checkboxes in its Help Center's images of all three dialogs, 2024 to 2026): eleven
@@ -1427,45 +1550,92 @@ export const PITCHFORK_LEVELS: readonly DrawingLevel[] = [
  * shown level to the next in it, whatever their coefficients (its Help Center's image of a
  * retracement with 1.272 on after 4.236; packages/chart, fibs.ts).
  */
-export const FIB_LEVELS: readonly DrawingLevel[] = (
-  [
-    [0, '#808080', true],
-    [0.236, '#F23645', true],
-    [0.382, '#FF9800', true],
-    [0.5, '#4CAF50', true],
-    [0.618, '#089981', true],
-    [0.786, '#00BCD4', true],
-    [1, '#808080', true],
-    [1.618, '#2962FF', true],
-    [2.618, '#F23645', true],
-    [3.618, '#9C27B0', true],
-    [4.236, '#E91E63', true],
-    [1.272, '#FF9800', false],
-    // biome-ignore lint/suspicious/noApproximativeNumericConstant: TradingView's level, as it writes it
-    [1.414, '#F23645', false],
-    [2.272, '#FF9800', false],
-    [2.414, '#4CAF50', false],
-    [2, '#089981', false],
-    [3, '#00BCD4', false],
-    [3.272, '#808080', false],
-    [3.414, '#2962FF', false],
-    [4, '#F23645', false],
-    [4.272, '#9C27B0', false],
-    [4.414, '#E91E63', false],
-    [4.618, '#FF9800', false],
-    [4.764, '#089981', false],
-  ] as const
-).map(([coeff, color, visible]) => ({
-  coeff,
-  visible,
-  color,
-  width: 2,
-  lineStyle: 'solid',
-  text: '',
-}));
+export const FIB_LEVELS: readonly DrawingLevel[] = levelList([
+  [0, '#808080', true],
+  [0.236, '#F23645', true],
+  [0.382, '#FF9800', true],
+  [0.5, '#4CAF50', true],
+  [0.618, '#089981', true],
+  [0.786, '#00BCD4', true],
+  [1, '#808080', true],
+  [1.618, '#2962FF', true],
+  [2.618, '#F23645', true],
+  [3.618, '#9C27B0', true],
+  [4.236, '#E91E63', true],
+  [1.272, '#FF9800', false],
+  // biome-ignore lint/suspicious/noApproximativeNumericConstant: TradingView's level, as it writes it
+  [1.414, '#F23645', false],
+  [2.272, '#FF9800', false],
+  [2.414, '#4CAF50', false],
+  [2, '#089981', false],
+  [3, '#00BCD4', false],
+  [3.272, '#808080', false],
+  [3.414, '#2962FF', false],
+  [4, '#F23645', false],
+  [4.272, '#9C27B0', false],
+  [4.414, '#E91E63', false],
+  [4.618, '#FF9800', false],
+  [4.764, '#089981', false],
+]);
 
-/** A Fib retracement's and extension's Trend line: grey, dashed (Charting Library docs; D7a). */
+/** A Fib tool's Trend line: grey, dashed (Charting Library docs; D7a, D7c). */
 export const FIB_GREY = '#808080';
+
+/**
+ * A Fib time zone's 11 levels (D7c; Charting Library docs, FibtimezoneLineToolOverrides, read
+ * 2026-12-24; its Help Center's image of its dialog, 2025): the Fibonacci numbers from 0 to 89,
+ * all on, the first grey, the rest TradingView's blue.
+ */
+export const FIB_TIME_ZONE_LEVELS: readonly DrawingLevel[] = levelList(
+  [0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89].map(
+    (coeff) => [coeff, coeff === 0 ? FIB_GREY : DRAWING_BLUE, true] as const,
+  ),
+);
+
+/** A Trend-based fib time's 11 levels (D7c; TrendbasedfibtimeLineToolOverrides; its image). */
+export const TREND_FIB_TIME_LEVELS: readonly DrawingLevel[] = levelList([
+  [0, '#808080', true],
+  [0.382, '#F23645', true],
+  [0.5, '#81C784', false],
+  [0.618, '#4CAF50', true],
+  [1, '#089981', true],
+  [1.382, '#00BCD4', true],
+  [1.618, '#808080', true],
+  [2, '#2962FF', true],
+  [2.382, '#E91E63', true],
+  [2.618, '#9C27B0', true],
+  [3, '#673AB7', true],
+]);
+
+/**
+ * A Fib speed resistance fan's 7 levels, its Price levels and its Time levels alike (D7c;
+ * FibspeedresistancefanLineToolOverrides: hlevel1 to 7, vlevel1 to 7; its image): all on.
+ */
+export const FIB_FAN_LEVELS: readonly DrawingLevel[] = levelList([
+  [0, '#808080', true],
+  [0.25, '#FF9800', true],
+  [0.382, '#00BCD4', true],
+  [0.5, '#4CAF50', true],
+  [0.618, '#089981', true],
+  [0.75, '#2962FF', true],
+  [1, '#808080', true],
+]);
+
+/**
+ * A pitchfan's 9 levels (D7c; PitchfanLineToolOverrides; its image): a pitchfork's but for 0.5's
+ * color, 0.5 and 1 on.
+ */
+export const PITCHFAN_LEVELS: readonly DrawingLevel[] = levelList([
+  [0.25, '#FFB74D', false],
+  [0.382, '#81C784', false],
+  [0.5, '#00BCD4', true],
+  [0.618, '#089981', false],
+  [0.75, '#00BCD4', false],
+  [1, '#2962FF', true],
+  [1.5, '#9C27B0', false],
+  [1.75, '#E91E63', false],
+  [2, '#F77C80', false],
+]);
 
 /**
  * A level's text, at most: "text is limited to one line with a maximum of 50 characters,
@@ -1478,8 +1648,11 @@ export function levelText(value: string): string {
   return value.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, MAX_LEVEL_TEXT);
 }
 
-/** A level's coefficient stays within this, either way. */
-export const MAX_LEVEL_COEFF = 100;
+/**
+ * A level's coefficient stays within this, either way (ours; provisional §11): room for a Fib
+ * time zone's next Fibonacci numbers, 144 to 987 (D7c; it was 100).
+ */
+export const MAX_LEVEL_COEFF = 1000;
 /** A regression's deviations stay within this, either way. */
 export const MAX_DEVIATION = 100;
 /**
@@ -1554,6 +1727,11 @@ const BASE_STYLE: DrawingStyle = {
     orientation: 'vertical',
   },
   levels: [],
+  timeLevels: [],
+  labelSides: { left: true, right: true, top: true, bottom: true },
+  // A speed resistance fan's grid look (Charting Library docs: rgba(21, 56, 153, 0.8), 1 px, solid;
+  // D7c), on for that tool.
+  grid: { visible: false, color: '#153899CC', width: 1, lineStyle: 'solid' },
   fill: { on: false, color: '#2962FF33' },
   regression: DEFAULT_REGRESSION,
   middleLine: { visible: false, color: DRAWING_BLUE, width: 1, lineStyle: 'dashed' },
@@ -1585,6 +1763,9 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
       border: { ...style.text.border },
     },
     levels: style.levels.map((level) => ({ ...level })),
+    timeLevels: style.timeLevels.map((level) => ({ ...level })),
+    labelSides: { ...style.labelSides },
+    grid: { ...style.grid },
     fill: { ...style.fill },
     regression: {
       ...style.regression,
@@ -1714,6 +1895,36 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.lineStyle = 'dashed';
       style.fill = { on: true, color: '#00000033' };
       style.levels = FIB_LEVELS.map((level) => ({ ...level }));
+      break;
+    // The Fib time tools, the speed resistance fan and the pitchfan (D7c; Charting Library docs,
+    // each tool's overrides, read 2026-12-24): the time zone's line between its points grey,
+    // dashed, 1 px, its background off; the trend-based time's trend line grey, dashed, 2 px; both
+    // tools' labels right of their lines, at the pane's bottom; the pitchfan's median red, solid,
+    // 2 px; each background at 20% (transparency 80).
+    case 'fib-time-zone':
+    case 'trend-based-fib-time': {
+      const zone = tool === 'fib-time-zone';
+      style.color = FIB_GREY;
+      style.width = zone ? 1 : 2;
+      style.lineStyle = 'dashed';
+      style.fill = { on: !zone, color: '#00000033' };
+      style.levels = (zone ? FIB_TIME_ZONE_LEVELS : TREND_FIB_TIME_LEVELS).map((level) => ({
+        ...level,
+      }));
+      style.fib.labelH = 'right';
+      style.fib.labelV = 'bottom';
+      break;
+    }
+    case 'fib-speed-resistance-fan':
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = FIB_FAN_LEVELS.map((level) => ({ ...level }));
+      style.timeLevels = FIB_FAN_LEVELS.map((level) => ({ ...level }));
+      style.grid.visible = true;
+      break;
+    case 'pitchfan':
+      style.color = DRAWING_RED;
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = PITCHFAN_LEVELS.map((level) => ({ ...level }));
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -1936,12 +2147,30 @@ function hueOf(color: string, fill: string): string {
  * The drawing with lines this thick, as the floating toolbar's thickness and Selected Drawings
  * set it: a Fib tool's trend line and levels together (TradingView's toolbar on one says "2px"
  * with both at 2 and "1px" with both at 1, and its dialog has one thickness for every level: its
- * Help Center's GIFs of 2024; D7a), every other tool's main line alone.
+ * Help Center's GIFs of 2024; D7a), a Fib time zone's levels alone (its toolbar says "2px" with
+ * the line between its points at 1: a video's still of May 2025; D7c), every other tool's main
+ * line alone.
  */
 export function withLineWidth(style: DrawingStyle, tool: DrawingTool, width: number): DrawingStyle {
   const next = copyStyle(style);
-  next.width = width;
+  if (tool !== 'fib-time-zone') next.width = width;
   if (isFibTool(tool)) for (const level of next.levels) level.width = width;
+  return next;
+}
+
+/**
+ * The drawing with lines in this style, as the floating toolbar's Line style and Selected
+ * Drawings set it: a Fib time zone's levels (its toolbar has the button, its line between its
+ * points no row of its own; D7c), every other tool's main line.
+ */
+export function withLineStyle(
+  style: DrawingStyle,
+  tool: DrawingTool,
+  lineStyle: DrawingLineStyle,
+): DrawingStyle {
+  const next = copyStyle(style);
+  if (tool !== 'fib-time-zone') next.lineStyle = lineStyle;
+  else for (const level of next.levels) level.lineStyle = lineStyle;
   return next;
 }
 
@@ -1950,8 +2179,11 @@ export function withLineWidth(style: DrawingStyle, tool: DrawingTool, width: num
  * main line, its levels, a regression's Up and Down) and a channel's background, which keeps its
  * opacity (a pitchfork's and a Fib tool's bands are in their levels' colors already; "Use this
  * drop-down to select one color for all the lines and the background of the fib retracement":
- * TradingView's Help Center on Use one color, which does the same; D7a); its text keeps its own
- * color (ours: TradingView's toolbar for these tools isn't measured yet, provisional §11).
+ * TradingView's Help Center on Use one color, which does the same; D7a); a Fib time zone's line
+ * between its points too (a chart published in 2021 has one all white; D7c), but not a speed
+ * resistance fan's grid, which has a color of its own on its own row (provisional §11); its text
+ * keeps its own color (ours: TradingView's toolbar for these tools isn't measured yet,
+ * provisional §11).
  */
 export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   const options = TOOL_OPTIONS[drawing.tool];
@@ -1966,7 +2198,9 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   if (isGeometricTool(drawing.tool) || isMeasurerTool(drawing.tool) || drawing.tool === 'table') {
     return { ...drawing, style };
   }
-  if (options.levels) for (const level of style.levels) level.color = color;
+  if (options.levels) {
+    for (const level of [...style.levels, ...style.timeLevels]) level.color = color;
+  }
   if (options.regression) {
     style.regression.up.color = color;
     style.regression.down.color = color;
@@ -2463,6 +2697,17 @@ function parseLevels(value: unknown, base: readonly DrawingLevel[]): DrawingLeve
   });
 }
 
+/** A speed resistance fan's label sides as stored (protocol 32: an older file's are all on). */
+function parseSides(value: unknown, base: LabelSides): LabelSides {
+  if (!isRecord(value)) return { ...base };
+  return {
+    left: bool(value.left, base.left),
+    right: bool(value.right, base.right),
+    top: bool(value.top, base.top),
+    bottom: bool(value.bottom, base.bottom),
+  };
+}
+
 /** A Fib tool's settings as stored (protocol 31: an older file's take the defaults). */
 function parseFib(value: unknown, base: FibSettings): FibSettings {
   if (!isRecord(value)) return { ...base };
@@ -2565,6 +2810,9 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
       orientation: oneOf(TEXT_ORIENTATIONS, text.orientation, base.text.orientation),
     },
     levels: parseLevels(value.levels, base.levels),
+    timeLevels: parseLevels(value.timeLevels, base.timeLevels),
+    labelSides: parseSides(value.labelSides, base.labelSides),
+    grid: parseLine(value.grid, base.grid),
     fill: parseSwitch(fill, base.fill),
     regression: parseRegression(value.regression, base.regression),
     middleLine: parseLine(value.middleLine, base.middleLine),

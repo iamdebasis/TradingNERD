@@ -247,7 +247,15 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   const names = await rows.evaluateAll((items) =>
     items.map((item) => item.querySelector('[class*="itemName"]')?.textContent ?? ''),
   );
-  expect(names).toEqual(['Fib retracement', 'Trend-based fib extension', 'Fib channel']);
+  expect(names).toEqual([
+    'Fib retracement',
+    'Trend-based fib extension',
+    'Fib channel',
+    'Fib time zone',
+    'Fib speed resistance fan',
+    'Trend-based fib time',
+    'Pitchfan',
+  ]);
   await expect(rows.first()).toContainText(/(⌥ F|Alt \+ F)$/);
   // The user's screenshot of TradingView's menu (24 December 2026, 2×): 293 px wide, a 1 px border
   // and 5 px over its 24 px heading and under its last row, its rows 40 px.
@@ -261,7 +269,7 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   const heading = await box(menu.getByRole('heading'));
   const [first, second] = [await box(rows.nth(0)), await box(rows.nth(1))];
   expect([heading.y - menuBox.y, heading.height]).toEqual([6, 24]);
-  expect(menuBox.height).toBe(6 + 24 + 3 * 40 + 6);
+  expect(menuBox.height).toBe(6 + 24 + 7 * 40 + 6);
   expect([first.height, second.y - first.y]).toEqual([40, 40]);
   // Its shortcut ends 67 px from the menu's right edge, its star is centred 24 px from it, white
   // while it's a favorite (#F2F2F2 there, not the orange ours was until D7a).
@@ -287,14 +295,22 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   );
 });
 
-test('draws the menu’s three icons as the user’s screenshot of TradingView’s has them', async ({
+test('draws the menu’s icons as the user’s screenshot of TradingView’s has them', async ({
   page,
 }) => {
   await openChart(page);
   const menu = await openFibs(page);
   await page.mouse.move(900, 800);
-  // Each icon's lines (their middle, on its 28 px grid) and rings, measured from the screenshot.
-  const icons = [
+  // Each icon's level lines (their middle, on its 28 px grid, looked for at `across`), upright
+  // lines (`posts`, looked for at `down`) and rings, measured from the screenshot.
+  const icons: {
+    name: string;
+    lines: number[];
+    across: number;
+    posts?: number[];
+    down?: number;
+    rings: [number, number][];
+  }[] = [
     {
       name: 'Fib retracement',
       lines: [4.5, 10.5, 16.5, 22.5],
@@ -324,11 +340,55 @@ test('draws the menu’s three icons as the user’s screenshot of TradingView�
         [5.5, 19.5],
       ],
     },
+    {
+      name: 'Fib time zone',
+      lines: [],
+      across: 0,
+      posts: [5.5, 14.5, 19.5, 24.5],
+      down: 23.5,
+      rings: [
+        [5.5, 10],
+        [14.5, 19],
+      ],
+    },
+    {
+      name: 'Fib speed resistance fan',
+      lines: [10, 23],
+      across: 13.5,
+      posts: [4.5, 17.5],
+      down: 14,
+      rings: [
+        [4.5, 23],
+        [17.5, 10],
+      ],
+    },
+    {
+      name: 'Trend-based fib time',
+      lines: [23],
+      across: 13,
+      posts: [16.5, 20.5, 24.5],
+      down: 3,
+      rings: [
+        [4.5, 9],
+        [9.5, 23],
+        [16.5, 23],
+      ],
+    },
+    {
+      name: 'Pitchfan',
+      lines: [],
+      across: 0,
+      rings: [
+        [5.5, 22],
+        [7.5, 9],
+        [18.5, 20],
+      ],
+    },
   ];
   const wrong: string[] = [];
   const png = PNG.sync.read(await page.screenshot());
   const scale = png.width / (page.viewportSize()?.width ?? png.width);
-  for (const { name, lines, across, rings } of icons) {
+  for (const { name, lines, across, posts = [], down = 0, rings } of icons) {
     const icon = await menu
       .getByRole('menuitemradio', { name: new RegExp(`^${name}`) })
       .locator('svg')
@@ -342,7 +402,8 @@ test('draws the menu’s three icons as the user’s screenshot of TradingView�
       return (png.data[i + 1] ?? 0) > 90;
     };
     for (const y of lines) if (!ink(across, y)) wrong.push(`${name}: no line at ${y}`);
-    for (const [x = 0, y = 0] of rings) {
+    for (const x of posts) if (!ink(x, down)) wrong.push(`${name}: no upright line at ${x}`);
+    for (const [x, y] of rings) {
       if (ink(x, y)) wrong.push(`${name}: the ring at ${x}, ${y} is filled`);
       // Its edge, over and under its middle.
       for (const dy of [-1.9, 1.9]) {

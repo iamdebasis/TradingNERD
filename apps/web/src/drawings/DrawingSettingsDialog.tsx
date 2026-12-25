@@ -17,6 +17,8 @@ import {
   groupPath,
   H_ALIGNS,
   type HAlign,
+  isFibPriceTool,
+  isFibTimeTool,
   isFibTool,
   isGeometricTool,
   isLineTool,
@@ -828,8 +830,14 @@ function StyleTab({
       </div>
     );
   }
-  if (isFibTool(drawing.tool)) {
+  if (isFibPriceTool(drawing.tool)) {
     return <FibStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
+  }
+  if (drawing.tool === 'fib-speed-resistance-fan') {
+    return <FibFanStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
+  }
+  if (isFibTool(drawing.tool)) {
+    return <FibLinesStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
   }
   // The Arrow's Style is the trend line's, below (D4c).
   if (isGeometricTool(drawing.tool) && !isLineTool(drawing.tool)) {
@@ -1091,23 +1099,26 @@ interface LineLook {
 
 /**
  * A line's color, thickness and style in one swatch, as TradingView's rows have them; its color
- * and thickness alone when it isn't `styled`.
+ * and thickness alone when it isn't `styled`; greyed while it's `disabled`.
  */
 function LineSwatch({
   label,
   look,
   onLook,
   styled = true,
+  disabled = false,
 }: {
   label: string;
   look: LineLook;
   onLook(change: Partial<LineLook>): void;
   styled?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <ColorField
       label={label}
       color={look.color}
+      disabled={disabled}
       onChange={(color) => onLook({ color })}
       line={{
         width: look.width,
@@ -1476,11 +1487,7 @@ function FibStyle({
   const { fib, levels } = style;
   const options = TOOL_OPTIONS[drawing.tool];
   const setFib = (change: Partial<FibSettings>) => onStyle({ fib: { ...fib, ...change } });
-  const setLevel = (index: number, change: Partial<DrawingLevel>) =>
-    onStyle({ levels: levels.map((level, i) => (i === index ? { ...level, ...change } : level)) });
   const [first] = levels;
-  const colors = lineColors(drawing);
-  const [color = style.color] = colors;
   return (
     <>
       {options.hideLine && (
@@ -1505,45 +1512,8 @@ function FibStyle({
         </div>
       )}
       <ExtendRow style={style} onStyle={onStyle} />
-      <div className={styles.fibLevels}>
-        {levels
-          .map((level, index) => ({ level, index, name: `Level ${index + 1}` }))
-          .map(({ level, index, name }) => (
-            <div key={name} className={styles.fibLevel} data-off={level.visible ? undefined : ''}>
-              <input
-                type="checkbox"
-                className={frame.checkbox}
-                aria-label={name}
-                checked={level.visible}
-                onChange={(event) => setLevel(index, { visible: event.target.checked })}
-              />
-              <NumberField
-                label={`${name} coefficient`}
-                value={level.coeff}
-                min={-MAX_LEVEL_COEFF}
-                max={MAX_LEVEL_COEFF}
-                disabled={!level.visible}
-                onChange={(coeff) => setLevel(index, { coeff })}
-              />
-              <ColorField
-                label={`${name} color`}
-                color={level.color}
-                disabled={!level.visible}
-                editorAt={index % 2 === 0 ? 'left' : 'right'}
-                onChange={(color) => setLevel(index, { color })}
-              />
-            </div>
-          ))}
-      </div>
-      <div className={frame.row}>
-        <span className={frame.label}>Use one color</span>
-        <ColorField
-          label="Use one color"
-          color={color}
-          many={colors.some((other) => other !== color)}
-          onChange={(next) => onDrawing(recolorDrawing(drawing, next))}
-        />
-      </div>
+      <FibLevelGrid name="Level" levels={levels} onLevels={(next) => onStyle({ levels: next })} />
+      <OneColorRow drawing={drawing} onDrawing={onDrawing} />
       <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
       {options.reverse && (
         <Check label="Reverse" checked={fib.reverse} onChange={(reverse) => setFib({ reverse })} />
@@ -1620,21 +1590,269 @@ function FibStyle({
   );
 }
 
+/** Levels with one of them changed. */
+const levelSet = (
+  levels: readonly DrawingLevel[],
+  index: number,
+  change: Partial<DrawingLevel>,
+): DrawingLevel[] => levels.map((level, i) => (i === index ? { ...level, ...change } : level));
+
 /**
- * Where a Fib tool's labels, or its text, are written on each level (D7a): left, center or right
- * of it, then over it ("Top"), on it or under it, as a line's text is named (LINE_V_NAMES).
+ * A Fib tool's levels in two columns, read across (D7a, a speed resistance fan's two lists too,
+ * D7c): each a checkbox, its coefficient and its color, greyed while it's off. `name` begins
+ * their controls' names ("Price level 2 coefficient").
+ */
+function FibLevelGrid({
+  name: list,
+  levels,
+  onLevels,
+}: {
+  name: string;
+  levels: readonly DrawingLevel[];
+  onLevels(levels: DrawingLevel[]): void;
+}) {
+  return (
+    <div className={styles.fibLevels}>
+      {levels
+        .map((level, index) => ({ level, index, name: `${list} ${index + 1}` }))
+        .map(({ level, index, name }) => (
+          <div key={name} className={styles.fibLevel} data-off={level.visible ? undefined : ''}>
+            <input
+              type="checkbox"
+              className={frame.checkbox}
+              aria-label={name}
+              checked={level.visible}
+              onChange={(event) =>
+                onLevels(levelSet(levels, index, { visible: event.target.checked }))
+              }
+            />
+            <NumberField
+              label={`${name} coefficient`}
+              value={level.coeff}
+              min={-MAX_LEVEL_COEFF}
+              max={MAX_LEVEL_COEFF}
+              disabled={!level.visible}
+              onChange={(coeff) => onLevels(levelSet(levels, index, { coeff }))}
+            />
+            <ColorField
+              label={`${name} color`}
+              color={level.color}
+              disabled={!level.visible}
+              editorAt={index % 2 === 0 ? 'left' : 'right'}
+              onChange={(color) => onLevels(levelSet(levels, index, { color }))}
+            />
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/** A Fib tool's Use one color (D7a, D7c): half red, half green while its lines' colors differ. */
+function OneColorRow({
+  drawing,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const colors = lineColors(drawing);
+  const [color = drawing.style.color] = colors;
+  return (
+    <div className={frame.row}>
+      <span className={frame.label}>Use one color</span>
+      <ColorField
+        label="Use one color"
+        color={color}
+        many={colors.some((other) => other !== color)}
+        onChange={(next) => onDrawing(recolorDrawing(drawing, next))}
+      />
+    </div>
+  );
+}
+
+/**
+ * A Fib time zone's, a Trend-based fib time's and a Pitchfan's Style (D7c), as TradingView's Help
+ * Center has them (each tool's page: its text, and its images of 2025): the Trend line, a
+ * Pitchfan's Median (a time zone's dialog has neither); the levels, one in each row, each with
+ * its own line, greyed while it's off; Use one color; Background, its opacity; and the time tools'
+ * Labels, on or off, left, center or right of their line, at the top, middle or bottom of the pane.
+ */
+function FibLinesStyle({
+  drawing,
+  onStyle,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const { style } = drawing;
+  const { fib, levels } = style;
+  const setFib = (change: Partial<FibSettings>) => onStyle({ fib: { ...fib, ...change } });
+  const setLevel = (index: number, change: Partial<DrawingLevel>) =>
+    onStyle({ levels: levelSet(levels, index, change) });
+  const line = drawing.tool === 'pitchfan' ? 'Median' : 'Trend line';
+  return (
+    <>
+      {TOOL_OPTIONS[drawing.tool].hideLine && (
+        <CheckRow
+          label={line}
+          checked={style.lineVisible}
+          onChecked={(lineVisible) => onStyle({ lineVisible })}
+        >
+          <LineSwatch label={line} look={style} onLook={onStyle} />
+        </CheckRow>
+      )}
+      {levels
+        .map((level, index) => ({ level, index, name: `Level ${index + 1}` }))
+        .map(({ level, index, name }) => (
+          <div key={name} className={frame.row}>
+            <span className={frame.checkLabel}>
+              <input
+                type="checkbox"
+                className={frame.checkbox}
+                aria-label={name}
+                checked={level.visible}
+                onChange={(event) => setLevel(index, { visible: event.target.checked })}
+              />
+              <span className={styles.levelCoeff}>
+                <NumberField
+                  label={`${name} coefficient`}
+                  value={level.coeff}
+                  min={-MAX_LEVEL_COEFF}
+                  max={MAX_LEVEL_COEFF}
+                  disabled={!level.visible}
+                  onChange={(coeff) => setLevel(index, { coeff })}
+                />
+              </span>
+            </span>
+            <LineSwatch
+              label={name}
+              look={level}
+              disabled={!level.visible}
+              onLook={(change) => setLevel(index, change)}
+            />
+          </div>
+        ))}
+      <OneColorRow drawing={drawing} onDrawing={onDrawing} />
+      <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
+      {isFibTimeTool(drawing.tool) && (
+        <CheckRow
+          label="Labels"
+          checked={fib.showLevels}
+          onChecked={(showLevels) => setFib({ showLevels })}
+        >
+          <FibPlace
+            name="Labels"
+            h={fib.labelH}
+            v={fib.labelV}
+            places="pane"
+            onChange={({ h: labelH = fib.labelH, v: labelV = fib.labelV }) =>
+              setFib({ labelH, labelV })
+            }
+          />
+        </CheckRow>
+      )}
+    </>
+  );
+}
+
+/** A speed resistance fan's label checkboxes, under the levels they're for (its dialog, 2025). */
+const FAN_SIDES = {
+  price: [
+    ['left', 'Left labels'],
+    ['right', 'Right labels'],
+  ],
+  time: [
+    ['top', 'Top labels'],
+    ['bottom', 'Bottom labels'],
+  ],
+} as const;
+
+/**
+ * A Fib speed resistance fan's Style (D7c), as TradingView's Help Center has it (its page: its
+ * text, and its image of 2025): Price levels, with Left and Right labels; Time levels, with Top
+ * and Bottom labels; Use one color; Background, its opacity; Grid, its own line; Reverse. Its
+ * lines' one thickness and style are on its floating toolbar alone.
+ */
+function FibFanStyle({
+  drawing,
+  onStyle,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const { style } = drawing;
+  const { fib, grid, labelSides } = style;
+  const sides = (which: keyof typeof FAN_SIDES) =>
+    FAN_SIDES[which].map(([side, label]) => (
+      <Check
+        key={side}
+        label={label}
+        checked={labelSides[side]}
+        onChange={(on) => onStyle({ labelSides: { ...labelSides, [side]: on } })}
+      />
+    ));
+  return (
+    <>
+      <h3 className={frame.section}>Price levels</h3>
+      <FibLevelGrid
+        name="Price level"
+        levels={style.levels}
+        onLevels={(levels) => onStyle({ levels })}
+      />
+      {sides('price')}
+      <h3 className={frame.section}>Time levels</h3>
+      <FibLevelGrid
+        name="Time level"
+        levels={style.timeLevels}
+        onLevels={(timeLevels) => onStyle({ timeLevels })}
+      />
+      {sides('time')}
+      <OneColorRow drawing={drawing} onDrawing={onDrawing} />
+      <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
+      <CheckRow
+        label="Grid"
+        checked={grid.visible}
+        onChecked={(visible) => onStyle({ grid: { ...grid, visible } })}
+      >
+        <LineSwatch
+          label="Grid"
+          look={grid}
+          onLook={(look) => onStyle({ grid: { ...grid, ...look } })}
+        />
+      </CheckRow>
+      <Check
+        label="Reverse"
+        checked={fib.reverse}
+        onChange={(reverse) => onStyle({ fib: { ...fib, reverse } })}
+      />
+    </>
+  );
+}
+
+/**
+ * Where a Fib tool's labels, or its text, are written on each level: left, center or right of it,
+ * then over it ("Top"), on it or under it, as a line's text is named (LINE_V_NAMES; D7a); or a
+ * time tool's, at the top, middle or bottom of its pane, the places they name (D7c).
  */
 function FibPlace({
   name,
   h,
   v,
+  places = 'line',
   onChange,
 }: {
   name: string;
   h: HAlign;
   v: VAlign;
+  places?: 'line' | 'pane';
   onChange(change: { h?: HAlign; v?: VAlign }): void;
 }) {
+  const order = places === 'line' ? LINE_V_ORDER : V_ALIGNS;
+  const names = places === 'line' ? LINE_V_NAMES : ALIGN_V_NAMES;
   return (
     <div className={styles.fibPair}>
       <Dropdown
@@ -1646,7 +1864,7 @@ function FibPlace({
       <Dropdown
         label={`${name} vertical`}
         value={v}
-        options={LINE_V_ORDER.map((value) => ({ value, label: LINE_V_NAMES[value] }))}
+        options={order.map((value) => ({ value, label: names[value] }))}
         onChange={(value) => onChange({ v: value as VAlign })}
       />
     </div>

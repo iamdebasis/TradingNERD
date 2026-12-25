@@ -57,8 +57,12 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 31: the first Fib tools (D7a): the Fib retracement, the Trend-based fib extension and the Fib
  *     channel, with their settings (`fib` in every drawing's style) and a text on each level
  *     (`text` in every level).
+ * 32: four more Fib tools (D7c): the Fib time zone, the Fib speed resistance fan, the Trend-based
+ *     fib time and the Pitchfan; the fan's Time levels (`timeLevels`), its labels' sides
+ *     (`labelSides`) and its Grid (`grid`) in every drawing's style; a level's coefficient up to
+ *     1,000 either way (it was 100).
  */
-export const PROTOCOL_VERSION = 31;
+export const PROTOCOL_VERSION = 32;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

@@ -112,6 +112,50 @@ export function insideRect(p: Pt, rect: Rect): boolean {
   return p.x >= rect.left && p.x <= rect.right && p.y >= rect.top && p.y <= rect.bottom;
 }
 
+/**
+ * The area between two rays from `from`, one through `first`, one through `second`, as it shows on
+ * the pane (and `margin` beyond it): its corners in order, or null where none of it does, and for
+ * rays the opposite way to each other, which have no one side between them. Cut to the pane by
+ * calculation, so a point years off the pane still fills to the pixel (D7c's fans).
+ */
+export function wedge(from: Pt, first: Pt, second: Pt, size: Size, margin = MARGIN): Pt[] | null {
+  const unit = (p: Pt): Pt | null => {
+    const length = Math.hypot(p.x - from.x, p.y - from.y);
+    return length < 1e-9 ? null : { x: (p.x - from.x) / length, y: (p.y - from.y) / length };
+  };
+  const u = unit(first);
+  const v = unit(second);
+  if (!u || !v) return null;
+  const between = unit({ x: from.x + u.x + v.x, y: from.y + u.y + v.y });
+  if (!between) return null;
+  // Four times the pane's farthest corner's distance: the far edges stay past the pane.
+  const reach = 4 * (Math.abs(from.x) + Math.abs(from.y) + size.width + size.height + margin);
+  const far = (d: Pt): Pt => ({ x: from.x + d.x * reach, y: from.y + d.y * reach });
+  let corners: Pt[] = [from, far(u), far(between), far(v)];
+  // Each edge of the pane in turn cuts off what's past it (Sutherland–Hodgman's clipping).
+  const inside: ((p: Pt) => number)[] = [
+    (p) => p.x + margin,
+    (p) => size.width + margin - p.x,
+    (p) => p.y + margin,
+    (p) => size.height + margin - p.y,
+  ];
+  for (const depth of inside) {
+    const kept: Pt[] = [];
+    corners.forEach((b, i) => {
+      const a = corners[(i + corners.length - 1) % corners.length] as Pt;
+      const da = depth(a);
+      const db = depth(b);
+      if (da >= 0 !== db >= 0) {
+        const t = da / (da - db);
+        kept.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+      if (db >= 0) kept.push(b);
+    });
+    corners = kept;
+  }
+  return corners.length < 3 ? null : corners;
+}
+
 /** Whether any part of the segment from a to b lies in the box (Liang–Barsky's clipping). */
 export function segmentTouchesRect(a: Pt, b: Pt, rect: Rect): boolean {
   const dx = b.x - a.x;

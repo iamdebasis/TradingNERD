@@ -1,4 +1,4 @@
-import { type DrawingStyle, defaultDrawingStyle, type FibTool } from '@tradingnerd/core';
+import { type DrawingStyle, defaultDrawingStyle, type FibPriceTool } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import {
   coeffText,
@@ -19,14 +19,14 @@ const LINEAR: PriceScale = { y: (price) => 600 - price, price: (y) => 600 - y };
 const measure = (text: string) => text.length * 6;
 const FAMILY = 'sans-serif';
 
-const styleOf = (tool: FibTool, change: (style: DrawingStyle) => void = () => {}) => {
+const styleOf = (tool: FibPriceTool, change: (style: DrawingStyle) => void = () => {}) => {
   const style = defaultDrawingStyle(tool);
   change(style);
   return style;
 };
 /** The tool's parts from points given as [x, price]. */
 const partsOf = (
-  tool: FibTool,
+  tool: FibPriceTool,
   at: [number, number][],
   change?: (style: DrawingStyle) => void,
   scale = LINEAR,

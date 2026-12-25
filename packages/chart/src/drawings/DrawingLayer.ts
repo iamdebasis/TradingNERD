@@ -50,6 +50,7 @@ import {
   textOn,
   withAlpha,
 } from './paint';
+import type { PaintStep } from './parts';
 import {
   MEASURE_LOOK,
   MEASURE_PLACE,
@@ -490,6 +491,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       this.drawImageShape(ctx, shape, shape.image);
       return;
     }
+    if (shape.steps) {
+      this.drawSteps(ctx, shape.steps);
+      return;
+    }
     if (isFibTool(shape.drawing.tool)) {
       this.drawFib(ctx, shape);
       return;
@@ -576,10 +581,20 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     if (shape.range) this.drawRangeLabel(ctx, shape, shape.range);
   }
 
+  /** A fan's or a Pitchfan's bands, lines and labels in TradingView's own order (D7c). */
+  private drawSteps(ctx: CanvasRenderingContext2D, steps: readonly PaintStep[]): void {
+    for (const step of steps) {
+      if ('fill' in step) fillArea(ctx, step.fill.points, step.fill.color, step.fill.opacity);
+      else if ('text' in step) drawField(ctx, step.text, 1);
+      else strokeSegments(ctx, [[step.line.a, step.line.b]], { ...step.line, dash: FIB_DASH });
+    }
+  }
+
   /**
-   * A Fib tool (D7a): its bands, its levels' lines, left out round what's written on them and
-   * round an alert's clock mark (D7b), its trend line over them, then each level's label and text
-   * (TradingView's images: the trend line crosses over the levels, a label over the trend line).
+   * A Fib tool (D7a, D7c's time tools too): its bands, its levels' lines, left out round what's
+   * written on them and round an alert's clock mark (D7b), its trend line over them, then each
+   * level's label and text (TradingView's images: the trend line crosses over the levels, a label
+   * over the trend line).
    * The level typed in leaves its text to the app's field, its label staying; "+ Add text" is in
    * the level's full color, as its GIF of typing on a level shows it, not half see-through as a
    * line's.

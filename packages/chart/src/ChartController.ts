@@ -1316,6 +1316,17 @@ export class ChartController {
             gaps: { left: number; top: number; right: number; bottom: number }[];
           }[]
         | null;
+      /**
+       * A fan's or a Pitchfan's bands, lines and texts in the order they're painted (D7c): a
+       * line's own width and style, a text's place; null for any other drawing.
+       */
+      steps:
+        | (
+            | { line: Pt[]; color: string; width: number; lineStyle: string }
+            | { fill: Pt[]; color: string }
+            | { text: LevelTextShown; color: string }
+          )[]
+        | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1328,6 +1339,13 @@ export class ChartController {
           ...rect,
           top: rect.top + top,
           bottom: rect.bottom + top,
+        });
+        const shown = ({ lines, left, top: y, width, height }: TextField) => ({
+          value: lines[0] ?? '',
+          left,
+          top: y + top,
+          width,
+          height,
         });
         const { note, table, signpost } = shape;
         const tip = this.drawings.pinTip(shape);
@@ -1411,13 +1429,6 @@ export class ChartController {
           levels:
             shape.levels?.map((level) => {
               const texts = this.drawings.levelTexts(shape, level);
-              const shown = ({ lines, left, top: y, width, height }: TextField) => ({
-                value: lines[0] ?? '',
-                left,
-                top: y + top,
-                width,
-                height,
-              });
               return {
                 index: level.index,
                 price: level.price,
@@ -1429,6 +1440,15 @@ export class ChartController {
                 },
                 gaps: texts.gaps.map(frame),
               };
+            }) ?? null,
+          steps:
+            shape.steps?.map((step) => {
+              if ('fill' in step) {
+                return { fill: step.fill.points.map(move), color: step.fill.color };
+              }
+              if ('text' in step) return { text: shown(step.text), color: step.text.color };
+              const { a, b, color, width, lineStyle } = step.line;
+              return { line: [move(a), move(b)], color, width, lineStyle };
             }) ?? null,
         };
       }),
