@@ -14,6 +14,7 @@ import {
   DRAWING_BLUE,
   DRAWING_RED,
   DRAWING_TOOLS,
+  type Drawing,
   type DrawingLevel,
   type DrawingTool,
   type DrawingVisibility,
@@ -97,7 +98,7 @@ import {
   withLineWidth,
 } from './drawings.ts';
 import { styleWithoutText } from './drawingTemplates.ts';
-import { PROTOCOL_VERSION } from './protocol.ts';
+import { BARS, OLDER } from './paintOrder.ts';
 import { parseResolution } from './resolution.ts';
 
 const res = (text: string) => {
@@ -214,13 +215,11 @@ describe('a stored drawing', () => {
     expect(parseDrawing({ ...base, pane: 'rsi-1' })?.pane).toBe('rsi-1');
   });
 
-  it('sits over the bars unless sent under them, an older file’s over them (protocol 15)', () => {
+  it('keeps its place in the paint order (protocol 33)', () => {
     const base = JSON.parse(JSON.stringify(line()));
-    expect(line().below).toBe(false);
-    expect(parseDrawing({ ...base, below: true })?.below).toBe(true);
-    delete base.below;
-    expect(parseDrawing(base)?.below).toBe(false);
-    expect(parseDrawing({ ...base, below: 'yes' })?.below).toBe(false);
+    expect(parseDrawing({ ...base, z: -12.5 })?.z).toBe(-12.5);
+    expect(parseDrawing({ ...base, z: 'top' })?.z).toBe(OLDER.drawing(0, null));
+    expect(parseDrawing({ ...base, below: true })).not.toHaveProperty('below');
   });
 });
 
@@ -281,6 +280,83 @@ describe('a symbol’s drawings', () => {
     const file = parseDrawingsFile({ version: 1, symbols: { 'binance:btcusdt': [line()], X: [] } });
     expect(Object.keys(file?.symbols ?? {})).toEqual(['BINANCE:BTCUSDT']);
     expect(parseDrawingsFile({ version: 2, symbols: {} })).toBeNull();
+  });
+
+  /** A drawing as an app before protocol 33 wrote it: `below`, and no place. */
+  const older = (id: string, below: boolean, pane: string | null = null) => {
+    const { z: _, ...rest } = { ...line(), id, pane };
+    return { ...rest, below };
+  };
+
+  it('puts an older file’s behind the candles and over the indicators, once (protocol 33)', () => {
+    const drawings = [
+      older('front', false),
+      older('back', true),
+      older('r', false, 'rsi-1'),
+      older('top', false),
+    ];
+    const file = parseDrawingsFile({ version: 1, symbols: { 'A:B': drawings } });
+    const list = file?.symbols['A:B'] ?? [];
+    // Those sent to the back behind the others; an indicator pane's behind that pane's lines.
+    expect(list.map((d) => d.id)).toEqual(['r', 'back', 'front', 'top']);
+    const place = (id: string) => list.find((d) => d.id === id)?.z ?? Number.NaN;
+    for (const id of ['back', 'front', 'top']) {
+      expect(place(id)).toBeLessThan(BARS.z);
+      expect(place(id)).toBeGreaterThan(OLDER.indicator(0));
+    }
+    expect(place('r')).toBeLessThan(OLDER.indicator(200));
+    expect(list.some((d) => 'below' in d)).toBe(false);
+    // Read again as written, nothing moves: one brought over the candles since stays there.
+    const moved = list.map((d) => (d.id === 'back' ? { ...d, z: 1 } : d));
+    const again = parseDrawingsFile({ version: 1, symbols: { 'A:B': moved } });
+    expect(again?.symbols['A:B']?.map((d) => [d.id, d.z])).toEqual([
+      ['r', place('r')],
+      ['front', place('front')],
+      ['top', place('top')],
+      ['back', 1],
+    ]);
+  });
+
+  it('are listed in their paint order, two at one place set apart', () => {
+    const at = (id: string, z: number) => ({ ...line(), id, z });
+    const list = parseSymbolDrawings({
+      symbol: 'A',
+      drawings: [at('c', 4), at('a', -2), at('b', -2)],
+    })?.drawings;
+    expect(list?.map((d) => d.id)).toEqual(['a', 'b', 'c']);
+    expect(list?.[0]?.z).toBe(-2);
+    expect(list?.[1]?.z).toBeGreaterThan(-2);
+    expect(list?.[2]?.z).toBe(4);
+  });
+
+  it('keep to their side of the candles when they are set apart, none at the candles’ own place', () => {
+    const at = (id: string, z: number, pane: string | null = null) => ({ ...line(), id, z, pane });
+    const places = (drawings: Drawing[]) => {
+      const list = parseSymbolDrawings({ symbol: 'A', drawings })?.drawings ?? [];
+      expect(list.every((d, i) => i === 0 || (list[i - 1]?.z ?? 0) < d.z)).toBe(true);
+      return list.map((d) => [d.id, Math.sign(d.z - BARS.z)]);
+    };
+    // Two just behind the candles: the second doesn't cross them.
+    expect(places([at('a', -1), at('b', -1)])).toEqual([
+      ['a', -1],
+      ['b', -1],
+    ]);
+    // At the candles' place, one alone, and two with others on each side: behind them.
+    expect(places([at('a', 0)])).toEqual([['a', -1]]);
+    expect(places([at('d', 3), at('b', 0), at('c', 0), at('a', -4)])).toEqual([
+      ['a', -1],
+      ['b', -1],
+      ['c', -1],
+      ['d', 1],
+    ]);
+    // An indicator's pane has no candles: 0 is a place there as any other.
+    const list = parseSymbolDrawings({ symbol: 'A', drawings: [at('r', 0, 'rsi-1')] })?.drawings;
+    expect(list?.[0]?.z).toBe(0);
+  });
+
+  it('start behind the candles as they’re made, before a place of their own is given', () => {
+    expect(line().z).toBeLessThan(BARS.z);
+    expect(line().z).toBeGreaterThan(OLDER.indicator(0));
   });
 });
 
@@ -603,7 +679,6 @@ describe('the gateway’s stamps on a save (D3c3)', () => {
       { ...a, hidden: true },
       { ...a, name: 'Support' },
       { ...a, groups: [{ id: 'g1', name: 'Group 1' }] },
-      { ...a, below: true },
     ];
     for (const changed of changes) {
       expect(stampDrawings([a], [changed], now)[0]?.modified).toBe(now);
@@ -617,6 +692,10 @@ describe('the gateway’s stamps on a save (D3c3)', () => {
 
   it('counts a move in the visual order as no change (provisional §11)', () => {
     expect(stampDrawings([a, b], [b, a], now).map((d) => d.modified)).toEqual([null, before]);
+    expect(stampDrawings([a], [{ ...a, z: 12 }], now)[0]).toMatchObject({
+      z: 12,
+      modified: before,
+    });
   });
 });
 
@@ -1965,14 +2044,13 @@ describe('the Image (D5d2)', () => {
     expect([image.typing, image.anchor, image.styledLine]).toEqual([false, false, false]);
   });
 
-  it('starts under the bars with its picture and box, at Transparency 0', () => {
+  it('starts with its picture and box, at Transparency 0', () => {
     const image = newImageDrawing('i', centre, picture, 'rsi-1');
     expect(image).toMatchObject({
       id: 'i',
       tool: 'image',
       points: [centre],
       pane: 'rsi-1',
-      below: true,
       image: picture,
       glyph: null,
       table: null,
@@ -2152,15 +2230,6 @@ describe('the measurers: the Price range, the Date range and the Date and price 
     expect(line.stats.distance).toBe(true);
     expect([line.extendTop, line.extendBottom, line.border.visible]).toEqual([false, false, false]);
     expect(defaultDrawingStyle('price-note').label.filled).toBe(true);
-  });
-
-  it('start a Date range under the candles and the others over them, as TradingView’s images', () => {
-    expect(MEASURER_TOOLS.map((tool) => newDrawing('m', tool, two).below)).toEqual([
-      false,
-      true,
-      false,
-    ]);
-    expect(newDrawing('t', 'trend-line', two).below).toBe(false);
   });
 
   it('read back as written: extends, border, the label switch and the volume', () => {
@@ -2650,10 +2719,6 @@ describe('the Fib time zone, speed resistance fan, Trend-based fib time and Pitc
       width: 2,
       lineStyle: 'solid',
     });
-  });
-
-  it('is protocol 32', () => {
-    expect(PROTOCOL_VERSION).toBe(32);
   });
 });
 

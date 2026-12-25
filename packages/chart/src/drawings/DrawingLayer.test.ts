@@ -4,32 +4,86 @@ import { DrawingEngine, type DrawingHost } from './DrawingEngine';
 import { DrawingLayer, type DrawingLayerHost } from './DrawingLayer';
 
 /**
- * Where a pane's drawings are painted among the library's layers (docs/SPEC.md §6.24): its
- * 'bottom' layer goes under the grid, its 'normal' layer after it, every source's background
- * before every source's own drawing, and its 'top' layer over everything (lightweight-charts
- * 5.2.1, PaneWidget's paint).
+ * Where a pane's drawings are painted (docs/SPEC.md §4.46, §6.26): between its candles and
+ * indicators, each at its place, by the clear series that ask for a gap's; the handles and the
+ * selecting box over everything, on the library's 'top' layer.
  */
-describe('the drawing layer among the chart’s layers', () => {
-  it('paints the drawings under the bars over the grid and under every series, the rest over them', () => {
+describe('the drawings’ places among a pane’s candles and indicators', () => {
+  const at = (id: string, z: number, own = true) => ({ own, drawing: { id, z } });
+
+  function gaps(
+    shapes: ReturnType<typeof at>[],
+    places: number[],
+    { hovered = '', selected = [] as string[] } = {},
+  ) {
+    const layer = new DrawingLayer({
+      engine: {
+        shapes: () => shapes,
+        activeIds: () => null,
+        isHovered: (id: string) => id === hovered,
+        isSelected: (id: string) => selected.includes(id),
+      },
+    } as unknown as DrawingLayerHost);
+    vi.spyOn(layer, 'paneIndex').mockReturnValue(0);
+    const drawn: string[] = [];
+    vi.spyOn(
+      layer as unknown as { drawShape(ctx: unknown, shape: { drawing: { id: string } }): void },
+      'drawShape',
+    ).mockImplementation((_ctx, shape) => {
+      drawn.push(shape.drawing.id);
+    });
+    layer.setPlaces(places);
+    const target = {
+      useMediaCoordinateSpace: (paint: (scope: unknown) => void) => paint({ context: {} }),
+    };
+    return Array.from({ length: places.length + 1 }, (_, gap) => {
+      drawn.length = 0;
+      layer.drawGap(target as never, gap, gap === places.length);
+      return drawn.join(' ');
+    });
+  }
+
+  // An indicator at the back, another, the candles at 0.
+  const places = [-30, -20, 0];
+
+  it('paints each drawing over what it stands over, in the drawings’ own order', () => {
+    const shapes = [at('a', -40), at('b', -25), at('c', -19), at('d', -18), at('e', 3)];
+    expect(gaps(shapes, places)).toEqual(['a', 'b', 'c d', 'e']);
+  });
+
+  it('lifts the selected ones over the candles, and the one under the pointer over those', () => {
+    const shapes = [at('a', -40), at('b', -25), at('c', -19), at('d', -18), at('e', 3)];
+    expect(gaps(shapes, places, { hovered: 'b', selected: ['d', 'a'] })).toEqual([
+      '',
+      '',
+      'c',
+      'e a d b',
+    ]);
+    // One both selected and under the pointer is painted once.
+    expect(gaps(shapes, places, { hovered: 'a', selected: ['a'] })).toEqual([
+      '',
+      'b',
+      'c d',
+      'e a',
+    ]);
+  });
+
+  it('paints a line of another pane under this pane’s lines, or over them if over the candles', () => {
+    const shapes = [at('cross', -10, false), at('front', 4, false)];
+    expect(gaps(shapes, [-60])).toEqual(['cross', 'front']);
+  });
+
+  it('paints its handles and the selecting box over everything, on the top layer alone', () => {
     const layer = new DrawingLayer({} as DrawingLayerHost);
     const paint = vi
-      .spyOn(layer as unknown as { drawPane(target: unknown, under: boolean): void }, 'drawPane')
+      .spyOn(layer as unknown as { drawTop(target: unknown): void }, 'drawTop')
       .mockImplementation(() => {});
-    const [under, over] = layer.paneViews();
+    const [view, ...others] = layer.paneViews();
+    expect(others).toEqual([]);
+    expect(view?.zOrder?.()).toBe('top');
     const target = {} as never;
-    // Under the bars: the 'normal' layer's background pass, as TradingView's picture hides the
-    // grid with the candles over it (its blog, June 2022; D5d2).
-    expect(under?.zOrder?.()).toBe('normal');
-    under?.renderer()?.draw(target);
-    expect(paint).not.toHaveBeenCalled();
-    under?.renderer()?.drawBackground?.(target);
-    expect(paint).toHaveBeenCalledWith(target, true);
-    // Over the bars, with every handle and the selecting box.
-    expect(over?.zOrder?.()).toBe('top');
-    expect(over?.renderer()?.drawBackground).toBeUndefined();
-    over?.renderer()?.draw(target);
-    expect(paint).toHaveBeenLastCalledWith(target, false);
-    expect(paint).toHaveBeenCalledTimes(2);
+    view?.renderer()?.draw(target);
+    expect(paint).toHaveBeenCalledWith(target);
   });
 });
 

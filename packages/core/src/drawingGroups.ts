@@ -5,6 +5,7 @@ import {
   MAX_GROUP_DEPTH,
   newDrawingId,
 } from './drawings.ts';
+import { type StackSeries, seriesUnder, settlePlaces } from './paintOrder.ts';
 
 /**
  * Groups of drawings (docs/SPEC.md §5.27, D3c2), as TradingView's Object tree makes them. Each
@@ -14,7 +15,10 @@ import {
  * have sequential z-indexes. Thus, no other object can be placed between drawings in a group.";
  * an empty group can't exist. Groups nest to any depth (its Help Center, How to create nested
  * groups of drawings?, October 2026). Here "front" is the top of the visual order, the end of a
- * symbol's list; the Object tree lists the back first.
+ * symbol's list and the top of the Object tree.
+ *
+ * What changes a list takes the chart's series too, the candles and the indicators, as they share
+ * the paint order (paintOrder.ts): none stands between two drawings of a group.
  */
 
 /** What the Object tree picks: a drawing, or a group standing for every drawing inside it. */
@@ -115,32 +119,84 @@ const sameGroups = (a: readonly DrawingGroup[], b: readonly DrawingGroup[]) =>
   a.length === b.length &&
   a.every((group, i) => group.id === b[i]?.id && group.name === b[i]?.name);
 
-/** True when two lists hold the same drawings in the same order, in the same groups and layers. */
-export function sameArrangement(a: readonly Drawing[], b: readonly Drawing[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((drawing, i) => {
-      const other = b[i];
-      return (
-        other !== undefined &&
-        drawing.id === other.id &&
-        drawing.below === other.below &&
-        sameGroups(drawing.groups, other.groups)
-      );
-    })
+/** A thing in a chart's paint order: a drawing, the candles or an indicator. */
+export type StackThing = Drawing | StackSeries;
+
+export const isDrawing = (thing: StackThing | undefined): thing is Drawing =>
+  thing !== undefined && 'tool' in thing;
+
+/** A chart's drawings and its series in one paint order, bottom first. */
+export function stackOf(
+  drawings: readonly Drawing[],
+  series: readonly StackSeries[],
+): StackThing[] {
+  return [...drawings, ...series].sort((a, b) => a.z - b.z);
+}
+
+/**
+ * The drawings of a stack put in this order, bottom first, those named given places where they
+ * now stand; the others and the series keep theirs (see `settlePlaces`).
+ */
+export function settled(things: readonly StackThing[], loose: ReadonlySet<string>): Drawing[] {
+  const places = settlePlaces(
+    things.map((thing) => ({
+      z: thing.z,
+      series: !isDrawing(thing),
+      loose: isDrawing(thing) && loose.has(thing.id),
+    })),
   );
+  return things.flatMap((thing, i) => {
+    if (!isDrawing(thing)) return [];
+    const z = places[i] as number;
+    return [thing.z === z ? thing : { ...thing, z }];
+  });
+}
+
+/** A crossline, and a vertical line extended, cross every pane: the engine draws them there. */
+export const crossesPanes = (drawing: Drawing): boolean =>
+  drawing.tool === 'cross-line' || (drawing.tool === 'vertical-line' && drawing.style.extendPanes);
+
+/**
+ * True when two lists look the same: the same drawings in the same groups and, on each pane, in
+ * the same order among themselves and against the pane's series.
+ */
+export function sameArrangement(
+  a: readonly Drawing[],
+  b: readonly Drawing[],
+  series: readonly StackSeries[] = [],
+): boolean {
+  if (a.length !== b.length) return false;
+  const others = new Map(b.map((drawing) => [drawing.id, drawing]));
+  const under = (drawing: Drawing) =>
+    seriesUnder(
+      drawing.z,
+      series.filter((item) => item.pane === drawing.pane).map((item) => item.z),
+    );
+  for (const drawing of a) {
+    const other = others.get(drawing.id);
+    if (!other || !sameGroups(drawing.groups, other.groups)) return false;
+    if (under(drawing) !== under(other)) return false;
+  }
+  const on = (list: readonly Drawing[], pane: string | null) =>
+    list.filter((drawing) => drawing.pane === pane || crossesPanes(drawing));
+  return [...new Set(a.map((drawing) => drawing.pane))].every((pane) => {
+    const now = on(b, pane);
+    return on(a, pane).every((drawing, i) => drawing.id === now[i]?.id);
+  });
 }
 
 /**
  * The list with TradingView's group rules holding (the same list back when they already did):
  * - each group sits where its first drawing in the list says (its parent and its name);
- * - an outermost group's drawings take its frontmost drawing's layer (over or under the bars),
- *   and one on another pane leaves it;
+ * - a drawing on another pane than its outermost group's frontmost drawing leaves it;
  * - each group's drawings come together where its frontmost drawing is, the rest keeping their
  *   order (the old Charting Library docs' createGroupFromSelection: "This function moves all the
- *   shapes to the top one, while keeping their order").
+ *   shapes to the top one, while keeping their order"), with no series between them.
  */
-export function normalizeGroups(drawings: readonly Drawing[]): readonly Drawing[] {
+export function normalizeGroups(
+  drawings: readonly Drawing[],
+  series: readonly StackSeries[] = [],
+): readonly Drawing[] {
   if (!drawings.some((drawing) => drawing.groups.length > 0)) return drawings;
   // Each group's parent and name, as the first drawing naming it has them.
   const info = new Map<string, { parent: string | null; name: string }>();
@@ -168,25 +224,15 @@ export function normalizeGroups(drawings: readonly Drawing[]): readonly Drawing[
     const innermost = drawing.groups.at(-1);
     return innermost ? pathOf(innermost.id) : [];
   });
-  // Each outermost group's pane and layer: its frontmost drawing's.
-  const outer = new Map<string, { pane: string | null; below: boolean }>();
+  // Each outermost group's pane: its frontmost drawing's.
+  const panes = new Map<string, string | null>();
   for (let i = drawings.length - 1; i >= 0; i--) {
     const root = paths[i]?.[0];
-    const drawing = drawings[i];
-    if (root && drawing && !outer.has(root.id)) {
-      outer.set(root.id, { pane: drawing.pane, below: drawing.below });
-    }
+    const pane = drawings[i]?.pane ?? null;
+    if (!root) continue;
+    if (!panes.has(root.id)) panes.set(root.id, pane);
+    else if (panes.get(root.id) !== pane) paths[i] = [];
   }
-  const layers = drawings.map((drawing, i) => {
-    const root = paths[i]?.[0];
-    const home = root ? outer.get(root.id) : undefined;
-    if (!home) return drawing.below;
-    if (home.pane !== drawing.pane) {
-      paths[i] = [];
-      return drawing.below;
-    }
-    return home.below;
-  });
   // A tree of the groups, each placed by its frontmost drawing, walked back to front.
   interface Node {
     anchor: number;
@@ -209,24 +255,48 @@ export function normalizeGroups(drawings: readonly Drawing[]): readonly Drawing[
     }
     parent.children.push({ anchor: i, index: i, children: [] });
   });
-  const order: number[] = [];
-  const walk = (node: Node) => {
-    node.children.sort((a, b) => a.anchor - b.anchor);
-    for (const child of node.children) {
-      if (child.index >= 0) order.push(child.index);
-      else walk(child);
+  let changed = false;
+  const next = drawings.map((drawing, i) => {
+    const groups = paths[i] ?? [];
+    if (sameGroups(groups, drawing.groups)) return drawing;
+    changed = true;
+    return { ...drawing, groups };
+  });
+  // Each outermost group's drawings, back to front, by its frontmost one's id.
+  const blocks = new Map<string, Drawing[]>();
+  const inBlock = new Set<string>();
+  const walk = (node: Node, block: Drawing[]) => {
+    for (const child of node.children.sort((a, b) => a.anchor - b.anchor)) {
+      if (child.index < 0) walk(child, block);
+      else block.push(next[child.index] as Drawing);
     }
   };
-  walk(root);
-  let changed = false;
-  const next = order.map((i, k) => {
-    const drawing = drawings[i] as Drawing;
-    const groups = paths[i] ?? [];
-    const below = layers[i] ?? drawing.below;
-    const same = below === drawing.below && sameGroups(groups, drawing.groups);
-    if (!same || i !== k) changed = true;
-    return same ? drawing : { ...drawing, groups, below };
+  for (const node of root.children) {
+    if (node.index >= 0) continue;
+    const block: Drawing[] = [];
+    walk(node, block);
+    const front = block.at(-1);
+    if (!front) continue;
+    blocks.set(front.id, block);
+    for (const drawing of block) inBlock.add(drawing.id);
+  }
+  // The stack with each group's drawings where its frontmost one is.
+  const things = stackOf(next, series);
+  const loose = new Set<string>();
+  const order: StackThing[] = [];
+  things.forEach((thing, i) => {
+    const block = isDrawing(thing) ? blocks.get(thing.id) : undefined;
+    if (!block) {
+      if (!isDrawing(thing) || !inBlock.has(thing.id)) order.push(thing);
+      return;
+    }
+    order.push(...block);
+    const from = i - block.length + 1;
+    if (block.some((drawing, k) => things[from + k]?.id !== drawing.id)) {
+      for (const drawing of block.slice(0, -1)) loose.add(drawing.id);
+    }
   });
+  if (loose.size > 0) return settled(order, loose);
   return changed ? next : drawings;
 }
 
@@ -257,6 +327,7 @@ export function createGroup(
   drawings: readonly Drawing[],
   items: readonly GroupItem[],
   group: DrawingGroup,
+  series: readonly StackSeries[] = [],
 ): readonly Drawing[] | null {
   const levels = itemLevels(drawings, items);
   const members = drawings.filter((drawing) => levels.has(drawing.id));
@@ -273,6 +344,7 @@ export function createGroup(
     drawings.map((drawing) =>
       levels.has(drawing.id) ? { ...drawing, groups: pathFor(drawing) } : drawing,
     ),
+    series,
   );
 }
 
@@ -326,35 +398,39 @@ export function joinPath(
 }
 
 /**
- * The list after drawings were added (drawn, cloned or pasted, the new ones at its end): each
- * new one naming a group goes to that group's front, the group keeping its place (the Charting
- * Library v33.0.0, 13 October 2026: "the group keeps its position, and the clone is added at the
- * top of its own group"); one whose group is on another pane, or gone, leaves it.
+ * The list after drawings were added (drawn, cloned or pasted: those `previous` doesn't have),
+ * each given its place, whatever place it came with:
+ * - one naming a group goes to that group's front, the group keeping its place (the Charting
+ *   Library v33.0.0, 13 October 2026: "the group keeps its position, and the clone is added at the
+ *   top of its own group"); one whose group is on another pane, or gone, leaves it;
+ * - any other goes just in front of its pane's frontmost drawing ("every new drawing is in front
+ *   of the old ones (though still behind the data series)", and over the candles too once a
+ *   drawing is: TradingView, May 2015), or to the very back when the pane has none (measured,
+ *   docs/SPEC.md §4.46).
  */
 export function placeNewDrawings(
   previous: readonly Drawing[],
   next: readonly Drawing[],
+  series: readonly StackSeries[] = [],
 ): readonly Drawing[] {
   const known = new Set(previous.map((drawing) => drawing.id));
-  const added = new Set(
-    next.filter((drawing) => !known.has(drawing.id) && drawing.groups.length > 0),
+  const added = next.filter((drawing) => !known.has(drawing.id));
+  if (added.length === 0) return normalizeGroups(next, series);
+  const things = stackOf(
+    next.filter((drawing) => known.has(drawing.id)),
+    series,
   );
-  if (added.size === 0) return normalizeGroups(next);
-  const list = next.filter((drawing) => !added.has(drawing));
   for (const drawing of added) {
-    const inner = drawing.groups.at(-1)?.id ?? '';
-    const last = list.findLastIndex((other) => inGroup(other, inner));
-    const host = list[last];
-    if (!host || host.pane !== drawing.pane) {
-      list.push({ ...drawing, groups: [] });
-      continue;
+    const inner = drawing.groups.at(-1)?.id ?? null;
+    let at = inner === null ? -1 : things.findLastIndex((t) => isDrawing(t) && inGroup(t, inner));
+    const host = things[at];
+    let groups: DrawingGroup[] = [];
+    if (isDrawing(host) && host.pane === drawing.pane) {
+      groups = host.groups.slice(0, host.groups.findIndex((group) => group.id === inner) + 1);
+    } else {
+      at = things.findLastIndex((t) => isDrawing(t) && t.pane === drawing.pane);
     }
-    const depth = host.groups.findIndex((group) => group.id === inner) + 1;
-    list.splice(last + 1, 0, {
-      ...drawing,
-      groups: host.groups.slice(0, depth),
-      below: host.below,
-    });
+    things.splice(at + 1, 0, sameGroups(groups, drawing.groups) ? drawing : { ...drawing, groups });
   }
-  return normalizeGroups(list);
+  return normalizeGroups(settled(things, new Set(added.map((drawing) => drawing.id))), series);
 }

@@ -1,4 +1,4 @@
-import { isFibTool, TOOL_OPTIONS } from '@tradingnerd/core';
+import { BARS_PLACE, isFibTool, seriesUnder, TOOL_OPTIONS } from '@tradingnerd/core';
 import type {
   IPrimitivePaneView,
   ISeriesApi,
@@ -7,6 +7,7 @@ import type {
   SeriesType,
   Time,
 } from 'lightweight-charts';
+import type { GapPainter } from '../PaneStack';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
 import { ALERT_MARK_BELL, ALERT_MARK_HANDS, ALERT_MARK_RADIUS, levelMarkGap } from './alertMark';
 import type {
@@ -139,15 +140,19 @@ const BOX_COLOR = '#2962FF';
 const BOX_FILL = 0.1;
 
 /**
- * From this many drawings standing still round those being moved or placed, the still ones under
- * the lowest moving one and over the highest are painted once into bitmaps of their own and
- * copied each frame: a hundred channels' and pitchforks' bands take too long to paint again at
- * every move (measured in the cloud's software canvas, 2026-11-26: 110 to 126 ms a frame).
+ * From this many drawings standing still at one place of the stack while others are moved or
+ * placed, they're painted once into a bitmap and copied each frame: a hundred channels' and
+ * pitchforks' bands take too long to paint again at every move (measured in the cloud's software
+ * canvas, 2026-11-26: 110 to 126 ms a frame).
  */
 const STILL_LAYERS_FROM = 12;
 
-/** The bitmaps: under the moving drawings and over them, for each of the two layers. */
-type StillName = 'bottom-under' | 'bottom-over' | 'top-under' | 'top-over';
+/**
+ * A line of another pane crossing this one (a crossline, a vertical line extended): under this
+ * pane's own lines, as its drawings start, unless it was brought over the candles (ours: no
+ * source shows it; provisional, docs/SPEC.md §11).
+ */
+const across = (z: number, places: readonly number[]) => (z > BARS_PLACE ? places.length : 0);
 
 interface StillLayer {
   canvas: HTMLCanvasElement;
@@ -156,39 +161,31 @@ interface StillLayer {
 }
 
 /**
- * One pane's user drawings (docs/SPEC.md §6.24), attached to the series whose scale the pane
- * has: the candles on the price pane, an indicator's first plot on its own pane. Two pane views:
- * one between the grid and the series for the drawings under the bars (Visual order, D3a; a
- * Note's line and dot, D5b; an Image, D5d2), one over the series for the rest, every handle and
- * the selecting box; the axis views paint under the crosshair's own labels.
+ * One pane's user drawings (docs/SPEC.md §6.24, §6.26), attached to the series whose scale the
+ * pane has: the candles on the price pane, an indicator's first plot on its own pane. The drawings
+ * themselves are painted between the pane's series, each at its place in the paint order (the
+ * PaneStack's clear series call `drawGap`); its own view, over them all and the crosshair, paints
+ * the alert marks, every handle and the selecting box; the axis views paint under the crosshair's
+ * own labels.
  */
-export class DrawingLayer implements ISeriesPrimitive<Time> {
+export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
   private readonly host: DrawingLayerHost;
   private readonly pane: readonly IPrimitivePaneView[];
   private readonly priceAxis: readonly IPrimitivePaneView[];
   private readonly timeAxis: readonly IPrimitivePaneView[];
   private series: ISeriesApi<SeriesType> | null = null;
   private redraw: (() => void) | null = null;
-  /** The still drawings under and over those moving, while some do. */
-  private readonly still = new Map<StillName, StillLayer>();
+  /** The places of the pane's candles and indicators, the lowest first. */
+  private places: readonly number[] = [];
+  /** The still drawings of each gap, while others move. */
+  private readonly still = new Map<number, StillLayer>();
   /** A number for each shape the engine works out, so a still layer knows when one changed. */
   private readonly serials = new WeakMap<object, number>();
   private serial = 0;
 
   constructor(host: DrawingLayerHost) {
     this.host = host;
-    this.pane = [
-      // Under the bars, over the grid: the library paints its 'normal' layer after the grid,
-      // every source's background first, then every source's own drawing (the candles, the
-      // plots), so a picture hides the grid and the candles show over it, as TradingView's
-      // image of one does (its blog, Adding images to the chart, June 2022; measured
-      // 2026-12-21). Its 'bottom' layer would go under the grid.
-      {
-        zOrder: () => 'normal',
-        renderer: () => ({ drawBackground: (t) => this.drawPane(t, true), draw: () => {} }),
-      },
-      { zOrder: () => 'top', renderer: () => ({ draw: (t) => this.drawPane(t, false) }) },
-    ];
+    this.pane = [{ zOrder: () => 'top', renderer: () => ({ draw: (t) => this.drawTop(t) }) }];
     this.priceAxis = [
       { zOrder: () => 'normal', renderer: () => ({ draw: (t) => this.drawPriceAxis(t) }) },
     ];
@@ -236,66 +233,82 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     return this.timeAxis;
   }
 
+  setPlaces(places: readonly number[]): void {
+    const same =
+      places.length === this.places.length && places.every((z, i) => z === this.places[i]);
+    if (same) return;
+    this.places = places.slice();
+    this.still.clear();
+    this.requestUpdate();
+  }
+
+  takesPointer(): boolean {
+    return this.host.engine.takesPointer();
+  }
+
   /**
-   * The pane's drawings under the bars (`under`) or over them; the upper layer also paints every
-   * handle, over every drawing, the box Ctrl/⌘ + drag is drawing or Zoom in's area, and Measure's
-   * measurement (D6a). A Note's and a Price note's line and dot are under the bars, as
-   * TradingView's images show them, the rest of them over (D5b; see `drawNote`).
+   * The drawings over `gap` of the pane's candles and indicators and under the next, over the
+   * grid; with `last`, those over them all, then the selected ones and, over those, the one under
+   * the pointer, wherever they stand, as TradingView lifts them (its GIF of November 2024,
+   * measured frame by frame: the thing under the pointer over all, then the selected one, then
+   * the rest in their order; a candle under the pointer covers even a selected drawing: §4.46).
    */
-  private drawPane(target: DrawTarget, under: boolean): void {
+  drawGap(target: DrawTarget, gap: number, last: boolean): void {
     const pane = this.paneIndex();
     if (pane === null) return;
     const { engine } = this.host;
-    const all = engine.shapes(pane);
-    const shapes = all.filter((shape) =>
-      under ? shape.drawing.below || Boolean(shape.note?.leader) : !shape.drawing.below,
-    );
-    // Zoom in's area looks as the selecting box does (ours, §11); never both at once.
-    const box = under ? null : (engine.selectionBox(pane) ?? engine.zoomBox(pane));
-    const measured = under ? null : engine.measured(pane);
-    if (!under && !measured) this.labels.delete('measure');
-    const prefix = under ? 'bottom' : 'top';
-    const active = engine.activeIds();
-    let first = -1;
-    let last = -1;
-    if (active) {
-      for (const [i, shape] of shapes.entries()) {
-        if (!active.has(shape.drawing.id)) continue;
-        if (first < 0) first = i;
-        last = i;
+    const resting: PlacedShape[] = [];
+    const selected: PlacedShape[] = [];
+    const hovered: PlacedShape[] = [];
+    for (const shape of engine.shapes(pane)) {
+      const { id, z } = shape.drawing;
+      if (engine.isHovered(id)) hovered.push(shape);
+      else if (engine.isSelected(id)) selected.push(shape);
+      else if ((shape.own ? seriesUnder(z, this.places) : across(z, this.places)) === gap) {
+        resting.push(shape);
       }
     }
-    const still = shapes.length - (first < 0 ? 0 : last - first + 1);
-    if (first < 0 || still < STILL_LAYERS_FROM) {
-      this.still.delete(`${prefix}-under`);
-      this.still.delete(`${prefix}-over`);
-      if (shapes.length === 0 && (under || (all.length === 0 && !box && !measured))) return;
-      target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
-        for (const shape of shapes) this.drawShape(ctx, shape, under);
-        if (!under) this.drawOverlay(ctx, pane, all, box, measured, mediaSize);
+    const lifted = last ? [...selected, ...hovered] : [];
+    if (engine.activeIds() === null || resting.length < STILL_LAYERS_FROM) {
+      this.still.delete(gap);
+      if (resting.length === 0 && lifted.length === 0) return;
+      target.useMediaCoordinateSpace(({ context: ctx }) => {
+        for (const shape of resting) this.drawShape(ctx, shape);
+        for (const shape of lifted) this.drawShape(ctx, shape);
       });
       return;
     }
-    // Some moving among many: the still ones under the lowest moving drawing and over the highest
-    // copied from their bitmaps, those between painted afresh, all in the same order.
+    // Some moving over many: the still ones copied from their bitmap, the lifted ones, which the
+    // moving are among, painted afresh over them.
     target.useBitmapCoordinateSpace(
       ({ context: ctx, bitmapSize, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
-        const below = this.stillLayer(`${prefix}-under`, shapes.slice(0, first), bitmapSize, h, v);
-        const above = this.stillLayer(`${prefix}-over`, shapes.slice(last + 1), bitmapSize, h, v);
-        if (below) ctx.drawImage(below, 0, 0);
+        const still = this.stillLayer(gap, resting, bitmapSize, h, v);
+        if (still) ctx.drawImage(still, 0, 0);
         ctx.save();
         ctx.scale(h, v);
-        for (const shape of shapes.slice(first, last + 1)) this.drawShape(ctx, shape, under);
-        ctx.restore();
-        if (above) ctx.drawImage(above, 0, 0);
-        if (under) return;
-        ctx.save();
-        ctx.scale(h, v);
-        const size = { width: bitmapSize.width / h, height: bitmapSize.height / v };
-        this.drawOverlay(ctx, pane, all, box, measured, size);
+        for (const shape of lifted) this.drawShape(ctx, shape);
         ctx.restore();
       },
     );
+  }
+
+  /**
+   * Over the pane's series and the crosshair: the box Ctrl/⌘ + drag is drawing or Zoom in's area,
+   * Measure's measurement (D6a), and what each drawing has over it (`drawOverlay`).
+   */
+  private drawTop(target: DrawTarget): void {
+    const pane = this.paneIndex();
+    if (pane === null) return;
+    const { engine } = this.host;
+    const shapes = engine.shapes(pane);
+    // Zoom in's area looks as the selecting box does (ours, §11); never both at once.
+    const box = engine.selectionBox(pane) ?? engine.zoomBox(pane);
+    const measured = engine.measured(pane);
+    if (!measured) this.labels.delete('measure');
+    if (shapes.length === 0 && !box && !measured) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      this.drawOverlay(ctx, pane, shapes, box, measured, mediaSize);
+    });
   }
 
   /**
@@ -416,15 +429,14 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
    */
   readonly labels = new Map<string, RangeLabelLayout>();
 
-  /** The still drawings under (or over) the moving ones, painted once while they stay so. */
+  /** The still drawings of a gap, painted once while they stay so. */
   private stillLayer(
-    which: StillName,
+    gap: number,
     shapes: readonly PlacedShape[],
     size: { width: number; height: number },
     h: number,
     v: number,
   ): HTMLCanvasElement | null {
-    if (shapes.length === 0) return null;
     const { engine } = this.host;
     // Each shape as the engine worked it out: a new one whenever its drawing, the view or the
     // bars change (DrawingEngine.shapes), so its number stands for everything about it, however
@@ -438,13 +450,11 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       this.host.pictures?.version ?? 0,
       this.host.images?.version ?? 0,
       ...shapes.map((shape) => {
-        const { drawing } = shape;
-        const level = engine.hoveredLevel(drawing.id) ?? '';
-        const state = `${engine.isSelected(drawing.id) ? 's' : ''}${engine.isHovered(drawing.id) ? 'h' : ''}${level}`;
-        return `${this.serialOf(shape)}${state}`;
+        const level = engine.hoveredLevel(shape.drawing.id) ?? '';
+        return `${this.serialOf(shape)}.${level}`;
       }),
     ].join('|');
-    const kept = this.still.get(which);
+    const kept = this.still.get(gap);
     if (kept?.key === key) return kept.canvas;
     const canvas = kept?.canvas ?? document.createElement('canvas');
     canvas.width = size.width;
@@ -452,9 +462,8 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     ctx.setTransform(h, 0, 0, v, 0, 0);
-    const under = which.startsWith('bottom');
-    for (const shape of shapes) this.drawShape(ctx, shape, under);
-    this.still.set(which, { canvas, key });
+    for (const shape of shapes) this.drawShape(ctx, shape);
+    this.still.set(gap, { canvas, key });
     return canvas;
   }
 
@@ -467,10 +476,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
     return serial;
   }
 
-  /** A drawing, in the layer under the bars (`under`) or over them. */
-  private drawShape(ctx: CanvasRenderingContext2D, shape: PlacedShape, under: boolean): void {
+  /** A drawing, whole. */
+  private drawShape(ctx: CanvasRenderingContext2D, shape: PlacedShape): void {
     if (shape.note) {
-      this.drawNote(ctx, shape, shape.note, under);
+      this.drawNote(ctx, shape, shape.note);
       return;
     }
     if (shape.table) {
@@ -686,21 +695,16 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   }
 
   /**
-   * A note (D5b): under the bars (`under`), its line and its dot, as TradingView's images show a
-   * Note's and a Price note's, unless the whole note is (Visual order, D3a); over them, its solid
-   * parts, its price and its text (but while it's typed in, which the app's field shows), moved
-   * so its box lies on whole device pixels (`noteShift`), then a Price label's dot.
+   * A note (D5b): its line and its dot, its solid parts, its price and its text (but while it's
+   * typed in, which the app's field shows), moved so its box lies on whole device pixels
+   * (`noteShift`), then a Price label's dot. The whole of it at its place in the paint order, as
+   * every drawing (its box behind the candles too, as a Text's and a Price label's are in
+   * TradingView's images; no image shows a Note's box crossed by one: provisional, §11).
    */
-  private drawNote(
-    ctx: CanvasRenderingContext2D,
-    shape: PlacedShape,
-    note: NoteParts,
-    under: boolean,
-  ): void {
+  private drawNote(ctx: CanvasRenderingContext2D, shape: PlacedShape, note: NoteParts): void {
     const { drawing, field } = shape;
-    const whole = drawing.below;
     const { leader } = note;
-    if (leader && (under || whole)) {
+    if (leader) {
       // A Price note's text on its line leaves room in it, as a line's does.
       const line: [Pt, Pt] = [leader.from, leader.to];
       const gap = field?.gap ?? null;
@@ -708,7 +712,6 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       strokeSegments(ctx, gap ? cutSegment(line, gap) : [line], look);
       drawNoteDot(ctx, leader.dot, this.host.background);
     }
-    if (under && !whole) return;
     const typed = this.host.engine.typingId() === drawing.id;
     const text = field && !typed ? field : null;
     const shift = noteShift(ctx, note.bodies);

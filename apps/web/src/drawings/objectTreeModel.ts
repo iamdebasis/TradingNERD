@@ -1,24 +1,27 @@
 import {
+  BARS_ID,
+  BARS_PLACE,
   type Drawing,
   displayName,
   type GroupItem,
+  isDrawing,
   parseResolution,
   parseSymbolId,
   resolutionLabel,
+  type StackItem,
+  type StackThing,
+  stackOf,
   symbolName,
   type TreeTarget,
 } from '@tradingnerd/core';
 
 /**
- * The Object tree's rows (docs/SPEC.md §5.27, D3c, D3c2), in paint order with the top row at the
- * back, as TradingView lists them (its own GIF, measured: dragging the symbol's row below an
- * SMA's put the candles over the SMA line; §4.27). Each pane's drawings sent under its series
- * come first, then its series (the symbol's bars and the indicators drawn on the price pane, or
- * an indicator's own plots), then the drawings over them; the price pane first, then each
- * indicator's pane. A drawing is drawn under or over every series of its pane (D3a's layers), so
- * none can sit between two series rows. A group's row comes before its drawings and the groups
- * inside it, each level indented (TradingView's nested groups, October 2026); a folded group's
- * are left out.
+ * The Object tree's rows (docs/SPEC.md §5.27, D3c, D3c2, §4.46), in paint order with the top row
+ * in front, as TradingView lists them (its own images of 2019, 2020, 2025 and 2026, measured):
+ * each pane's things in one stack, the price pane first (the symbol's bars, the indicators drawn
+ * on it and its drawings), then each indicator's pane (its own plots and drawings). A group's row
+ * comes before its drawings and the groups inside it, each level indented (TradingView's nested
+ * groups, October 2026); a folded group's are left out.
  */
 
 export type TreeRow =
@@ -39,8 +42,6 @@ export type TreeRow =
       id: string;
       label: string;
       pane: string | null;
-      /** Its layer: under the pane's series, or over them. */
-      below: boolean;
       depth: number;
       /** The groups it's in and then itself, the outermost first: their ids. */
       path: readonly string[];
@@ -72,6 +73,8 @@ export interface TreeIndicator {
   hidden: boolean;
   /** Drawn on the price pane (Volume, a moving average), not in a pane of its own. */
   overlay: boolean;
+  /** Its place in the paint order. */
+  z: number;
 }
 
 /** A group's name as the tree writes it ("Group" for one a file left without a name). */
@@ -90,9 +93,6 @@ export const itemOf = (row: ItemRow): GroupItem => ({
 export const parentOfRow = (row: ItemRow): string | null =>
   (row.kind === 'group' ? row.path.at(-2) : row.path.at(-1)) ?? null;
 
-/** A row's layer: under the pane's series, or over them. */
-const layerOf = (row: ItemRow) => (row.kind === 'group' ? row.below : row.drawing.below);
-
 export function treeRows(
   drawings: readonly Drawing[],
   indicators: readonly TreeIndicator[],
@@ -107,12 +107,31 @@ export function treeRows(
       else members.set(group.id, [drawing]);
     }
   }
-  const drawingRows = (pane: string | null, below: boolean): TreeRow[] => {
+  const byId = new Map(indicators.map((indicator) => [indicator.id, indicator]));
+  /** A pane's rows, its frontmost thing's first. */
+  const paneRows = (pane: string | null, things: readonly StackThing[]): TreeRow[] => {
     const rows: TreeRow[] = [];
     // The groups open around the drawing before: a drawing's groups sit together (D3c2).
     let open: string[] = [];
-    for (const drawing of drawings) {
-      if (drawing.pane !== pane || drawing.below !== below) continue;
+    for (const thing of things.toReversed()) {
+      if (!isDrawing(thing)) {
+        const indicator = byId.get(thing.id);
+        rows.push(
+          indicator
+            ? {
+                kind: 'indicator',
+                key: `i:${indicator.id}`,
+                id: indicator.id,
+                label: indicator.label,
+                hidden: indicator.hidden,
+                pane,
+                depth: 0,
+              }
+            : { kind: 'symbol', key: 'symbol', label: symbolLabel, pane: null, depth: 0 },
+        );
+        continue;
+      }
+      const drawing = thing;
       const path = drawing.groups.map((group) => group.id);
       let same = 0;
       while (same < open.length && open[same] === path[same]) same++;
@@ -128,7 +147,6 @@ export function treeRows(
           id: group.id,
           label: groupLabel(group.name),
           pane,
-          below,
           depth,
           path: open.slice(),
           folded: folded.has(group.id),
@@ -149,26 +167,18 @@ export function treeRows(
     }
     return rows;
   };
-  const indicatorRow = (indicator: TreeIndicator): TreeRow => ({
-    kind: 'indicator',
-    key: `i:${indicator.id}`,
-    id: indicator.id,
-    label: indicator.label,
-    hidden: indicator.hidden,
-    pane: indicator.overlay ? null : indicator.id,
-    depth: 0,
-  });
-  const rows: TreeRow[] = [
-    ...drawingRows(null, true),
-    { kind: 'symbol', key: 'symbol', label: symbolLabel, pane: null, depth: 0 },
-    ...indicators.filter((indicator) => indicator.overlay).map(indicatorRow),
-    ...drawingRows(null, false),
-  ];
-  for (const indicator of indicators.filter((item) => !item.overlay)) {
-    rows.push(...drawingRows(indicator.id, true), indicatorRow(indicator));
-    rows.push(...drawingRows(indicator.id, false));
-  }
-  return rows;
+  const stack = (pane: string | null) =>
+    stackOf(
+      drawings.filter((drawing) => drawing.pane === pane),
+      [
+        ...(pane === null ? [{ id: BARS_ID, pane, z: BARS_PLACE }] : []),
+        ...indicators
+          .filter((indicator) => (indicator.overlay ? null : indicator.id) === pane)
+          .map(({ id, z }) => ({ id, pane, z })),
+      ],
+    );
+  const own = indicators.filter((indicator) => !indicator.overlay).map(({ id }) => id);
+  return [null, ...own].flatMap((pane) => paneRows(pane, stack(pane)));
 }
 
 /** What's being dragged: its pane, and the items (with the groups among them) that move. */
@@ -196,22 +206,24 @@ export interface HeaderDrop {
 
 export type TreeDrop = GapDrop | HeaderDrop;
 
-const isSeries = (row: TreeRow | undefined, pane: string | null) =>
-  row !== undefined && (row.kind === 'symbol' || row.kind === 'indicator') && row.pane === pane;
+const keyOf = (item: StackItem) => `${item.kind === 'group' ? 'g' : 'd'}:${item.id}`;
 
-/** True when a target's group is one being dragged or inside one, or its place is one of them. */
-function intoItself(target: TreeTarget, path: readonly string[], drag: TreeDrag): boolean {
-  if (path.some((id) => drag.groups.has(id))) return true;
-  const { before } = target;
-  return before !== null && drag.items.has(`${before.kind === 'group' ? 'g' : 'd'}:${before.id}`);
+/** What items dropped at `depth` right under a row go just behind: null for a group's front. */
+function behindRow(row: TreeRow, depth: number): StackItem | null {
+  if (row.kind === 'symbol') return { kind: 'series', id: BARS_ID };
+  if (row.kind === 'indicator') return { kind: 'series', id: row.id };
+  if (depth > row.depth) return null;
+  // Out after the groups it's in: behind the outermost one left.
+  const outer = row.path[depth];
+  return depth < row.depth && outer !== undefined ? { kind: 'group', id: outer } : itemOf(row);
 }
 
 /**
  * Where items of a pane dragged to the gap before row `gap` (the rows' length for after the
- * last) would go, or null where they can't: another pane's rows, between two series rows, or
- * into what's dragged. After a group's last row the gap is ambiguous: `wanted`, the depth the
- * pointer is at, says how far in (inside the group, at its front, or out after it: ours,
- * provisional §11).
+ * last) would go: just behind what the row above stands for, or at the pane's front. Null where
+ * they can't: another pane's rows, or into what's dragged. After a group's last row the gap is
+ * ambiguous: `wanted`, the depth the pointer is at, says how far in (inside the group, at its
+ * back, or out after it: ours, provisional §11).
  */
 export function gapDrop(
   rows: readonly TreeRow[],
@@ -220,83 +232,31 @@ export function gapDrop(
   drag: TreeDrag,
 ): GapDrop | null {
   const { pane } = drag;
-  const prev = rows[gap - 1];
-  const next = rows[gap];
-  const movable = (row: TreeRow | undefined): row is ItemRow => isItemRow(row) && row.pane === pane;
-  let drop: GapDrop | null = null;
-  let path: readonly string[] = [];
-  if (movable(prev)) {
-    const low = movable(next) ? next.depth : 0;
-    const high = prev.kind === 'group' && !prev.folded ? prev.depth + 1 : prev.depth;
-    const depth = Math.max(low, Math.min(high, wanted));
-    if (movable(next) && depth === next.depth) {
-      path = next.kind === 'group' ? next.path.slice(0, -1) : next.path;
-      drop = {
-        kind: 'gap',
-        gap,
-        depth,
-        target: { pane, below: layerOf(next), parent: parentOfRow(next), before: itemOf(next) },
-      };
-    } else {
-      path = prev.path.slice(0, depth);
-      drop = {
-        kind: 'gap',
-        gap,
-        depth,
-        target: { pane, below: layerOf(prev), parent: path.at(-1) ?? null, before: null },
-      };
-    }
-  } else if (movable(next)) {
-    path = next.kind === 'group' ? next.path.slice(0, -1) : next.path;
-    drop = {
-      kind: 'gap',
-      gap,
-      depth: next.depth,
-      target: { pane, below: layerOf(next), parent: parentOfRow(next), before: itemOf(next) },
-    };
-  } else if (isSeries(next, pane) && !isSeries(prev, pane)) {
-    // Over the pane's series rows, its layer under them empty.
-    drop = {
-      kind: 'gap',
-      gap,
-      depth: 0,
-      target: { pane, below: true, parent: null, before: null },
-    };
-  } else if (isSeries(prev, pane) && !isSeries(next, pane)) {
-    // Under them, the layer over them empty.
-    drop = {
-      kind: 'gap',
-      gap,
-      depth: 0,
-      target: { pane, below: false, parent: null, before: null },
-    };
-  }
-  return drop && !intoItself(drop.target, path, drag) ? drop : null;
+  const prev = rows[gap - 1]?.pane === pane ? rows[gap - 1] : undefined;
+  const next = rows[gap]?.pane === pane ? rows[gap] : undefined;
+  if (!prev && !next) return null;
+  const low = next?.depth ?? 0;
+  const high = prev?.kind === 'group' && !prev.folded ? prev.depth + 1 : (prev?.depth ?? 0);
+  const depth = Math.max(low, Math.min(high, wanted));
+  const path = isItemRow(prev) ? prev.path.slice(0, depth) : [];
+  const behind = prev ? behindRow(prev, depth) : null;
+  // Not into one of them, nor just behind one.
+  if (path.some((id) => drag.groups.has(id))) return null;
+  if (behind && behind.kind !== 'series' && drag.items.has(keyOf(behind))) return null;
+  return { kind: 'gap', gap, depth, target: { pane, parent: path.at(-1) ?? null, behind } };
 }
 
 /**
  * Items dropped onto a group's row go into it, first, directly below its row (TradingView's
- * Help Center, nested groups: "a drop onto a group's header puts it first inside"); a folded
- * group stays folded. Null for another pane's group, or one being dragged or inside one.
+ * Help Center, nested groups: "a drop onto a group's header puts it first inside"): its front. A
+ * folded group stays folded. Null for another pane's group, or one being dragged or inside one.
  */
 export function headerDrop(row: GroupRow, drag: TreeDrag): HeaderDrop | null {
   if (row.pane !== drag.pane || row.path.some((id) => drag.groups.has(id))) return null;
-  // Its first item (at the back) that isn't dragged: they go just behind it.
-  let before: GroupItem | null = null;
-  for (const drawing of row.members) {
-    const inner = drawing.groups[row.depth + 1];
-    const item: GroupItem = inner
-      ? { kind: 'group', id: inner.id }
-      : { kind: 'drawing', id: drawing.id };
-    if (!drag.items.has(`${item.kind === 'group' ? 'g' : 'd'}:${item.id}`)) {
-      before = item;
-      break;
-    }
-  }
   return {
     kind: 'header',
     row: row.key,
-    target: { pane: row.pane, below: row.below, parent: row.id, before },
+    target: { pane: row.pane, parent: row.id, behind: null },
   };
 }
 

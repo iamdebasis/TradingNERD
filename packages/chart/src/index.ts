@@ -53,6 +53,7 @@ export {
   formatIndicatorValue,
   NEW_PANE_STRETCH,
   NO_VALUE,
+  placeOf,
 } from './indicators/model';
 export {
   backgroundId,

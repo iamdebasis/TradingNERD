@@ -510,17 +510,17 @@ test('places the three ranges from the Forecasting and measurement tools, each w
     .toEqual([rows(0)[0]]);
   expect((await debugOf(page)).labels[dateRange.id]?.rows).toEqual(rows(1).slice(1));
   expect((await debugOf(page)).labels[both.id]?.rows).toEqual(rows(2));
-  // The Date range under the candles, the others over them (TradingView's images, August 2026).
+  // Each behind the candles and over the one before it, as every drawing (docs/SPEC.md §4.46).
   await expect
-    .poll(() => market.drawings.get(SYMBOL)?.map((drawing) => [drawing.tool, drawing.below]))
+    .poll(() => market.drawings.get(SYMBOL)?.map((drawing) => [drawing.tool, drawing.z < 0]))
     .toEqual([
-      ['price-range', false],
+      ['price-range', true],
       ['date-range', true],
-      ['date-price-range', false],
+      ['date-price-range', true],
     ]);
 });
 
-test('draws a Date range under the candles, its label too, as TradingView’s image of August 2026', async ({
+test('draws a Date range behind the candles, its label too, as TradingView’s image of August 2026', async ({
   page,
   market,
 }) => {

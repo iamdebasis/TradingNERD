@@ -3140,8 +3140,6 @@ describe('the Image (D5d2)', () => {
     ]);
     // Its point on the axes while selected, as a drawing of one point's.
     expect(shape.axis).toEqual([{ x: 305, y: 250, price: 250, time: at(30) }]);
-    // Under the bars at first.
-    expect(shape.drawing.below).toBe(true);
   });
 
   it('keeps its size in px whatever the chart’s zoom, its point moving with the bars', () => {
@@ -3393,6 +3391,55 @@ describe('the measurers (D6a)', () => {
     // Inside the last bar, and past it: real bars only.
     expect(engine.volumeBetween(at(99) + 30, at(120))).toBe(1);
     expect(engine.volumeBetween(at(100), at(120))).toBe(0);
+  });
+});
+
+describe('whose the pointer is, the drawings’ or the chart’s (§4.46)', () => {
+  const taken = () => engine.takesPointer();
+
+  it('is the drawings’ on one of them, and while one is moved', () => {
+    engine.setDrawings([
+      given('a', 'trend-line', [
+        [10, 200],
+        [30, 200],
+      ]),
+    ]);
+    engine.pointerMove(input(500, 100), false);
+    expect(taken()).toBe(false);
+    engine.pointerMove(input(205, 300), false);
+    expect(taken()).toBe(true);
+    engine.pointerMove(input(500, 400), false);
+    expect(taken()).toBe(false);
+    // Pressed with no move before it, as by touch, and moved.
+    engine.pointerDown(input(205, 300));
+    engine.pointerMove(input(405, 100), true);
+    expect(taken()).toBe(true);
+    engine.pointerUp(input(405, 100));
+    engine.pointerMove(input(500, 400), false);
+    expect(taken()).toBe(false);
+  });
+
+  it('is the drawings’ with a tool, the ruler or the magnifier in hand', () => {
+    expect(taken()).toBe(false);
+    engine.setSettings({ tool: 'ray' });
+    expect(taken()).toBe(true);
+    engine.setSettings({ tool: null, mode: 'measure' });
+    expect(taken()).toBe(true);
+    engine.setSettings({ mode: null });
+    expect(taken()).toBe(false);
+  });
+
+  it('is the drawings’ while several are chosen with a box, and a measurement is made', () => {
+    engine.pointerDown(input(100, 100, { mod: true }));
+    engine.pointerMove(input(300, 300, { mod: true }), true);
+    expect(taken()).toBe(true);
+    engine.pointerUp(input(300, 300, { mod: true }));
+    expect(taken()).toBe(false);
+    engine.pointerDown(input(100, 100, { shift: true }));
+    engine.pointerUp(input(100, 100, { shift: true }));
+    expect(taken()).toBe(true);
+    click(300, 300);
+    expect(taken()).toBe(false);
   });
 });
 

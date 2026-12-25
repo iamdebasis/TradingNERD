@@ -1,3 +1,4 @@
+import { OLDER } from '@tradingnerd/core';
 import type {
   IndicatorDefinition,
   IndicatorKind,
@@ -21,9 +22,18 @@ export interface ChartIndicator {
   settings: IndicatorSettings;
   /** The legend's eye: a hidden indicator draws nothing, but keeps its pane. */
   hidden: boolean;
+  /**
+   * Its place in the paint order, which the drawings and the candles share (core's paintOrder.ts;
+   * docs/SPEC.md §4.46): new ones at the very back. None: an older list's, by its row.
+   */
+  z?: number;
   /** Its pane's height as a share of the price pane's, for one with a pane of its own. */
   paneStretch?: number;
 }
+
+/** An indicator's place in the paint order, `index` its row in the list. */
+export const placeOf = (indicator: ChartIndicator, index: number): number =>
+  indicator.z ?? OLDER.indicator(index);
 
 /**
  * A new indicator pane's height as a share of the price pane's: about a fifth of the chart with

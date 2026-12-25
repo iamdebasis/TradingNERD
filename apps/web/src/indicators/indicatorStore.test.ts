@@ -1,6 +1,13 @@
+import { BARS, OLDER } from '@tradingnerd/core';
 import { RSI_PINE } from '@tradingnerd/indicators';
 import { describe, expect, it } from 'vitest';
-import { INDICATORS_VERSION, IndicatorStore, sanitizeIndicators } from './indicatorStore';
+import {
+  chartSeries,
+  INDICATORS_VERSION,
+  IndicatorStore,
+  indicatorStore,
+  sanitizeIndicators,
+} from './indicatorStore';
 
 const SCRIPT =
   '//@version=6\nindicator("Average")\nn = input.int(14, "Length")\nplot(ta.sma(close, n))\n';
@@ -62,6 +69,75 @@ describe('Scripts on the chart, in the indicator store', () => {
       ],
     });
     expect(read.list.map((item) => item.id)).toEqual(['rsi-1']);
+  });
+});
+
+describe('the indicators’ places in the paint order (docs/SPEC.md §4.46)', () => {
+  const script = (declaration: string) => ({
+    source: `//@version=6\n${declaration}\nplot(close)\n`,
+    scriptId: null,
+    from: null,
+  });
+  const places = (store: IndicatorStore) => store.get().list.map((indicator) => indicator.z ?? 0);
+
+  it('puts each new indicator at the very back, under those before it', () => {
+    const store = new IndicatorStore();
+    const before = Date.now();
+    store.add('volume');
+    store.add('rsi');
+    store.addScript(script('indicator("A", overlay = true)'));
+    const [volume = 0, rsi = 0, added = 0] = places(store);
+    // Under what was put at the back before it on any symbol: that has its own moment's place.
+    expect(volume).toBeLessThanOrEqual(-before);
+    expect(rsi).toBeLessThan(volume);
+    expect(added).toBeLessThan(rsi);
+  });
+
+  it('puts an overlay script declared behind_chart = false in front of the candles, once', () => {
+    const store = new IndicatorStore();
+    const front = store.addScript(script('indicator("A", overlay = true, behind_chart = false)'));
+    // Only an overlay's: one with a pane of its own has no candles there.
+    store.addScript(script('indicator("B", behind_chart = false)'));
+    const [a = 0, b = 0] = places(store);
+    expect(a).toBeGreaterThan(0);
+    expect(b).toBeLessThan(0);
+    store.updateScript(front, script('indicator("A", overlay = true)'));
+    expect(places(store)).toEqual([a, b]);
+  });
+
+  it('gives those stored before it was kept their rows’ places, the first on top, and keeps them', () => {
+    const list = ['volume', 'rsi', 'volume'].map((kind, i) => ({
+      id: `${kind}-${i}`,
+      kind,
+      settings: {},
+      hidden: false,
+    }));
+    const read = sanitizeIndicators({ version: INDICATORS_VERSION, list });
+    expect(read.list.map((item) => item.z)).toEqual([0, 1, 2].map(OLDER.indicator));
+    expect(sanitizeIndicators({ version: INDICATORS_VERSION, list: read.list }).list).toEqual(
+      read.list,
+    );
+    // A damaged place, or two alike: each still gets one of its own.
+    const damaged = list.map((item, i) => ({ ...item, z: i === 0 ? 'front' : -5 }));
+    const again = sanitizeIndicators({ version: INDICATORS_VERSION, list: damaged });
+    const given = again.list.map((item) => item.z);
+    expect(given[0]).toBe(OLDER.indicator(0));
+    expect(given[1]).toBe(-5);
+    expect(new Set(given).size).toBe(3);
+    expect(given.every(Number.isFinite)).toBe(true);
+  });
+
+  it('gives the drawings the candles and each indicator with the pane it’s painted on', () => {
+    indicatorStore.removeAll();
+    indicatorStore.add('volume');
+    indicatorStore.add('rsi');
+    const [volume, rsi] = indicatorStore.get().list;
+    expect(chartSeries()).toEqual([
+      BARS,
+      { id: 'volume-1', pane: null, z: volume?.z },
+      { id: 'rsi-1', pane: 'rsi-1', z: rsi?.z },
+    ]);
+    indicatorStore.removeAll();
   });
 });
 

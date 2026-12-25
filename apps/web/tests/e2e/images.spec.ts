@@ -413,7 +413,7 @@ test('lays the dialog out as TradingView’s: its zone’s words, Transparency, 
   ).toEqual(['Close', 'Choose image', 'Cancel', 'Ok']);
 });
 
-test('chooses a picture, sends it at once, and places it with Ok in the pane’s middle, selected, under the candles', async ({
+test('chooses a picture, sends it at once, and places it with Ok in the pane’s middle, selected, behind the candles', async ({
   page,
   market,
 }) => {
@@ -436,7 +436,7 @@ test('chooses a picture, sends it at once, and places it with Ok in the pane’s
   const [image] = await imagesOf(page);
   if (!image) throw new Error('No image placed');
   expect(image.image).toEqual({ file, fileWidth: 120, fileHeight: 80, width: 120, height: 80 });
-  expect(image.below).toBe(true);
+  expect(image.z).toBeLessThan(0);
   expect(image.style.transparency).toBe(0);
   expect((await drawingsState(page)).selection).toEqual([image.id]);
   // In the middle of the price pane: its height exactly, the bar nearest across.

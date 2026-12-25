@@ -45,6 +45,7 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
+import type { StackUnit } from '../PaneStack';
 import type { AxisContext } from '../plugins/axisLabel';
 import { type BackgroundBand, BackgroundPrimitive } from '../plugins/BackgroundPrimitive';
 import { CrosshairPrimitive } from '../plugins/CrosshairPrimitive';
@@ -65,6 +66,7 @@ import {
   NEW_PANE_STRETCH,
   PRICE_PANE_STRETCH,
   paneShares,
+  placeOf,
   plotStart,
   rerunsForRequests,
   VOLUME_MARGINS,
@@ -149,8 +151,11 @@ class IndicatorView {
   plots: DrawnPlot[] = [];
   /** The series its pane's levels, fills and labels hang on; null for Volume and when hidden. */
   host: ISeriesApi<SeriesType> | null = null;
-  /** Every series it added, the host included. */
+  /** Every series it added for its plots, the host included. */
   series: ISeriesApi<SeriesType>[] = [];
+  /** Clear series under its plots, which its fills hang on, and over them, a script's drawings. */
+  under: ISeriesApi<SeriesType> | null = null;
+  over: ISeriesApi<SeriesType> | null = null;
   levels: IPriceLine[] = [];
   fill: FillPrimitive | null = null;
   background: BackgroundPrimitive | null = null;
@@ -190,6 +195,21 @@ class IndicatorView {
 
   get ownPane(): boolean {
     return this.definition.placement === 'pane';
+  }
+
+  /**
+   * All it's drawn by, the lowest first: Pine's own order (its docs, Z-index: fills, plots, then
+   * lines, boxes and labels), the marks over the other plots.
+   */
+  stacked(): ISeriesApi<SeriesType>[] {
+    const marks = new Set(this.plots.filter((plot) => plot.marks).map((plot) => plot.series));
+    const isMarks = (series: ISeriesApi<SeriesType>) => marks.has(series as DrawnPlot['series']);
+    return [
+      this.under,
+      ...this.series.filter((series) => !isMarks(series)),
+      ...this.series.filter(isMarks),
+      this.over,
+    ].filter((series) => series !== null);
   }
 
   /** The pane it's drawn in: its own, or the price pane (0). */
@@ -865,6 +885,23 @@ export class IndicatorLayer {
     return this.views.find((view) => view.ownPane && view.paneIndex() === paneIndex)?.host ?? null;
   }
 
+  /**
+   * The indicators drawn on the price pane, and each one's on a pane of its own, with their places
+   * in the paint order (docs/SPEC.md §6.26); one that draws nothing now has none.
+   */
+  units(): { overlays: StackUnit[]; panes: { unit: StackUnit; host: ISeriesApi<SeriesType> }[] } {
+    const overlays: StackUnit[] = [];
+    const panes: { unit: StackUnit; host: ISeriesApi<SeriesType> }[] = [];
+    for (const [index, view] of this.views.entries()) {
+      const { indicator } = view;
+      const unit = { id: indicator.id, z: placeOf(indicator, index), series: view.stacked() };
+      if (unit.series.length === 0) continue;
+      if (view.ownPane && view.host) panes.push({ unit, host: view.host });
+      else overlays.push(unit);
+    }
+    return { overlays, panes };
+  }
+
   /** Which indicator each indicator pane holds, by pane index. */
   paneOwners(): Map<number, string> {
     const owners = new Map<number, string>();
@@ -1216,12 +1253,9 @@ export class IndicatorLayer {
       view.series.push(host);
     }
     if (placement === 'volume') {
-      // Volume behind the candles, at the bottom of the price pane.
+      // At the bottom of the price pane.
       const [first] = view.series;
       first?.priceScale().applyOptions({ scaleMargins: VOLUME_MARGINS });
-      view.series.forEach((series, order) => {
-        series.setSeriesOrder(order);
-      });
     }
     const { host } = view;
     if (host) {
@@ -1244,14 +1278,18 @@ export class IndicatorLayer {
         tickYs: () => this.tickYs(view),
         background: this.theme.background,
       };
-      view.fill = new FillPrimitive();
+      if (definition.fills.length > 0) {
+        view.under = this.addClear(paneIndex);
+        view.fill = new FillPrimitive(host);
+        view.under.attachPrimitive(view.fill);
+      }
       view.labels = new ValueLabelsPrimitive(this.font, this.theme.labelText, axis);
-      host.attachPrimitive(view.fill);
       host.attachPrimitive(view.labels);
       // A script's drawings, on the scale of its pane's plots (the candles' for an overlay).
       if (view.program) {
+        view.over = this.addClear(paneIndex);
         view.drawings = new DrawingsPrimitive(this.font, (price) => this.drawingY(view, price));
-        host.attachPrimitive(view.drawings);
+        view.over.attachPrimitive(view.drawings);
       }
       // A strategy's entries and exits are marked on the chart's own bars (the reference,
       // strategy(): "on the main chart regardless of" overlay).
@@ -1277,6 +1315,21 @@ export class IndicatorLayer {
     }
     this.refreshStarts(view);
     this.push(view);
+  }
+
+  /** A series that draws nothing itself, to hang a view on at its place in the paint order. */
+  private addClear(paneIndex: number): ISeriesApi<SeriesType> {
+    return this.chart.addSeries(
+      LineSeries,
+      {
+        visible: false,
+        priceScaleId: '',
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+      },
+      paneIndex,
+    );
   }
 
   /** The series a plot is drawn with: Pine's style for a script's, the built-in's kind otherwise. */
@@ -1381,8 +1434,10 @@ export class IndicatorLayer {
     // Its worker stops, unless its run went on in the view built in its place.
     if (!view.runKept) view.script?.dispose();
     // Its series take their levels and primitives with them; an emptied pane closes.
-    for (const series of view.series) this.chart.removeSeries(series);
+    for (const series of view.stacked()) this.chart.removeSeries(series);
     view.series = [];
+    view.under = null;
+    view.over = null;
     view.plots = [];
     view.host = null;
     view.levels = [];

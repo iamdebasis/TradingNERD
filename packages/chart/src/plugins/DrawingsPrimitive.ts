@@ -25,8 +25,11 @@ import type { BarExtent } from './MarksPrimitive';
 /**
  * A script's drawings on its pane (Pine docs: Text and shapes, Lines and boxes, Tables,
  * Polylines): labels, lines, boxes, polylines and linefills where their bars and prices are,
- * tables fixed at the pane's corners and edges. Sizes and padding TradingView doesn't document
- * are provisional (docs/SPEC.md §11), to be measured from the user's screenshots.
+ * tables fixed at the pane's corners and edges. The first are at the script's place in the paint
+ * order, over its plots (§4.46: scripts' boxes, lines and labels behind the candles on published
+ * charts); tables are over everything (Pine docs, Z-index: always in front). Sizes and padding
+ * TradingView doesn't document are provisional (docs/SPEC.md §11), to be measured from the user's
+ * screenshots.
  */
 
 /** What the chart knows that drawings need: its bars' times (seconds), highs and lows. */
@@ -128,7 +131,10 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   constructor(font: string, priceToY: ((price: number) => number | null) | null = null) {
     this.priceToY = priceToY;
     this.family = font.replace(/^\s*\d+(\.\d+)?px\s*/, '');
-    this.views = [{ zOrder: () => 'top', renderer: () => ({ draw: (t) => this.draw(t) }) }];
+    this.views = [
+      { zOrder: () => 'normal', renderer: () => ({ draw: (t) => this.draw(t) }) },
+      { zOrder: () => 'top', renderer: () => ({ draw: (t) => this.drawTables(t) }) },
+    ];
   }
 
   attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void {
@@ -183,9 +189,10 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 
   private draw(target: DrawTarget): void {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
-      const { width, height } = mediaSize;
+      const { width } = mediaSize;
       const d = this.drawings;
-      this.painted = { labels: 0, lines: 0, boxes: 0, tables: 0, polylines: 0, linefills: 0 };
+      const { tables } = this.painted;
+      this.painted = { labels: 0, lines: 0, boxes: 0, tables, polylines: 0, linefills: 0 };
       ctx.save();
       for (const fill of d.linefills)
         this.drawLinefill(ctx, fill.line1, fill.line2, fill.color, width);
@@ -193,9 +200,20 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       for (const line of d.lines) this.drawLine(ctx, line, width);
       for (const poly of d.polylines) this.drawPolyline(ctx, poly);
       for (const label of d.labels) this.drawLabel(ctx, label);
+      ctx.restore();
+    });
+  }
+
+  private drawTables(target: DrawTarget): void {
+    const { tables } = this.drawings;
+    this.painted.tables = 0;
+    if (tables.length === 0) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const { width, height } = mediaSize;
+      ctx.save();
       // One table per position: the latest made there (Pine docs, Limitations: nine tables).
       const byPosition = new Map<string, TableObject>();
-      for (const table of d.tables) byPosition.set(table.position, table);
+      for (const table of tables) byPosition.set(table.position, table);
       for (const table of byPosition.values()) this.drawTable(ctx, table, width, height);
       ctx.restore();
     });

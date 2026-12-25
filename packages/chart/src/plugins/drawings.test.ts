@@ -5,7 +5,7 @@ import {
   LineObject,
   TableObject,
 } from '@tradingnerd/pine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { type DrawingFrame, DrawingsPrimitive, logicalOf, textPx } from './DrawingsPrimitive';
 
 /**
@@ -47,7 +47,7 @@ function recorder() {
   return { calls, ctx };
 }
 
-function render(drawings: Partial<DrawingSnapshot>, size = { width: 400, height: 300 }) {
+function painted(drawings: Partial<DrawingSnapshot>, size = { width: 400, height: 300 }) {
   const primitive = new DrawingsPrimitive('12px Trebuchet MS');
   primitive.attached({
     chart: {
@@ -58,12 +58,33 @@ function render(drawings: Partial<DrawingSnapshot>, size = { width: 400, height:
   } as never);
   primitive.update({ ...EMPTY_DRAWINGS, ...drawings }, frame);
   const { calls, ctx } = recorder();
-  const renderer = primitive.paneViews()[0]?.renderer();
-  renderer?.draw({
-    useMediaCoordinateSpace: (f: (scope: unknown) => void) => f({ context: ctx, mediaSize: size }),
-  } as never);
-  return calls;
+  const paint = () => {
+    for (const view of primitive.paneViews()) {
+      view.renderer()?.draw({
+        useMediaCoordinateSpace: (f: (scope: unknown) => void) =>
+          f({ context: ctx, mediaSize: size }),
+      } as never);
+    }
+  };
+  paint();
+  return { calls, paint, primitive };
 }
+const render = (...args: Parameters<typeof painted>) => painted(...args).calls;
+
+describe('a script’s drawings among the chart’s layers', () => {
+  it('are at the script’s place in the paint order, but its tables over everything', () => {
+    const primitive = new DrawingsPrimitive('12px Trebuchet MS');
+    const spied = primitive as unknown as Record<'draw' | 'drawTables', (t: unknown) => void>;
+    const calls: string[] = [];
+    vi.spyOn(spied, 'draw').mockImplementation(() => calls.push('drawings'));
+    vi.spyOn(spied, 'drawTables').mockImplementation(() => calls.push('tables'));
+    for (const view of primitive.paneViews()) {
+      calls.push(view.zOrder?.() ?? '');
+      view.renderer()?.draw({} as never);
+    }
+    expect(calls).toEqual(['normal', 'drawings', 'top', 'tables']);
+  });
+});
 
 describe('where drawings go', () => {
   it('takes a bar index as it is, and places a time between and past the bars', () => {
@@ -166,11 +187,14 @@ describe('tables', () => {
         ],
       ],
     });
-    const calls = render({ tables: [table] }, { width: 400, height: 300 });
+    const { calls, paint, primitive } = painted({ tables: [table] }, { width: 400, height: 300 });
     const text = calls.find((c) => c.op === 'fillText');
     expect(text?.args[0]).toBe('Cell');
     // 4 letters at 6 px each, padded 6 px either side: 36 px wide, centred at 400 − 18.
     expect(text?.args[1]).toBe(382);
     expect(text?.args[2] as number).toBeGreaterThan(280);
+    // Each frame's own count, though the tables are painted on a layer of their own.
+    paint();
+    expect(primitive.paintedCounts().tables).toBe(1);
   });
 });

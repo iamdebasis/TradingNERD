@@ -112,7 +112,7 @@ export function drawingEntries({
   const removable = !prefs.lockAll && chosen.some((drawing) => !drawing.locked);
   const oneDrawing = picked.length === 1 && picked[0]?.kind === 'drawing';
   const groups = picked.some((item) => item.kind === 'group');
-  const moves = sameParent(all, picked) ? availableMoves(all, picked) : null;
+  const moves = sameParent(all, picked) ? availableMoves(all, picked, drawingStore.series()) : null;
   const template: PopupMenuEntry[] = oneTool
     ? [
         {

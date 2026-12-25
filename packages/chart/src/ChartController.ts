@@ -1,4 +1,6 @@
 import {
+  BARS_ID,
+  BARS_PLACE,
   type Bar,
   type BarClock,
   type Drawing,
@@ -36,6 +38,7 @@ import {
   type Logical,
   type LogicalRange,
   type MouseEventParams,
+  type PriceFormatCustom,
   type SeriesType,
   type Time,
   type UTCTimestamp,
@@ -70,6 +73,7 @@ import { installKeyboard } from './interaction/keyboard';
 import { installVerticalDrag } from './interaction/verticalDrag';
 import { TimeViewport } from './interaction/viewport';
 import { installWheel, isOverPriceAxis, spacingLimits } from './interaction/wheel';
+import { PaneStack } from './PaneStack';
 import {
   AXIS_LABEL,
   axisLabelBox,
@@ -334,6 +338,10 @@ export class ChartController {
    * last bar's place to 0 and every frame threw "Value is null" (reproduced on the library alone,
    * 2026-11-16; 5.3.0 fixes it in replaceTimeScalePoints). Scripts in workers made it likely: their
    * series wait empty while the candles are set (docs/SPEC.md §11, item 139).
+   *
+   * On the candles' scale and the lowest of its pane, it also gives that scale its format, the
+   * candles' own: a scale takes the format of its lowest series, which would else be an overlay
+   * behind the candles (Lightweight Charts 5.2.1, updateFormatter; §6.26).
    */
   private readonly anchor: ISeriesApi<'Line'>;
   private readonly theme: ChartTheme;
@@ -353,6 +361,8 @@ export class ChartController {
   /** The user's drawings, and the layer that paints them on each pane's scale series. */
   private readonly drawings: DrawingEngine;
   private readonly drawingLayers = new Map<ISeriesApi<SeriesType>, DrawingLayer>();
+  /** The candles, the indicators and the drawings in one paint order on each pane. */
+  private readonly stack: PaneStack;
   private readonly drawingLayerHost: DrawingLayerHost;
   private readonly images: ImagePictures;
   /** The views Zoom in left, the latest last (D6a). */
@@ -471,11 +481,11 @@ export class ChartController {
     });
     this.anchor = this.chart.addSeries(LineSeries, {
       visible: false,
-      priceScaleId: '',
       lastValueVisible: false,
       priceLineVisible: false,
       crosshairMarkerVisible: false,
     });
+    this.stack = new PaneStack(this.chart);
 
     const axis = { tickYs: () => this.tickYs(), background: theme.background };
     this.sessionShade = new SessionShadePrimitive(() => this.bars);
@@ -624,19 +634,20 @@ export class ChartController {
         ? timeZone(instrument.timezone)
         : null;
     this.shift = zone ? (seconds) => seconds + zone.offset(seconds * 1000) / 1000 : null;
-    // The candles' own format, not the chart's: each indicator pane's scale writes its own.
-    this.series.applyOptions({
-      priceFormat: {
-        type: 'custom',
-        minMove: tickSize,
-        formatter: (price: number) => formatValue(price, precision, format),
-        // Also records where the tick labels are, so our labels can hide the ones they hit.
-        tickmarksFormatter: (prices: readonly number[]) => {
-          this.tickPrices = [...prices];
-          return prices.map((price) => formatValue(price, precision, format));
-        },
+    // The candles' own format, not the chart's: each indicator pane's scale writes its own. The
+    // anchor has it too, which is the scale's lowest series and so writes its labels.
+    const priceFormat: PriceFormatCustom = {
+      type: 'custom',
+      minMove: tickSize,
+      formatter: (price: number) => formatValue(price, precision, format),
+      // Also records where the tick labels are, so our labels can hide the ones they hit.
+      tickmarksFormatter: (prices: readonly number[]) => {
+        this.tickPrices = [...prices];
+        return prices.map((price) => formatValue(price, precision, format));
       },
-    });
+    };
+    this.anchor.applyOptions({ priceFormat });
+    this.series.applyOptions({ priceFormat });
     this.indicators.setSymbol(
       { base: instrument.base ?? '', hasVolume: instrument.hasVolume ?? true },
       { symbol: instrumentSymbol(instrument, this.theme.background), priceDecimals: precision },
@@ -1542,6 +1553,7 @@ export class ChartController {
 
   private onCrosshairMove(param: MouseEventParams<Time>): void {
     const { point, logical } = param;
+    this.stack.hover(param.hoveredSeries ?? null);
     if (!point || logical === undefined || this.bars.length === 0) {
       this.crosshair.update(null);
       this.indicators.crosshairAt(null, null);
@@ -1692,7 +1704,8 @@ export class ChartController {
 
   /**
    * One drawing layer on each pane's scale series: the candles', and each indicator pane's
-   * first plot's. A series rebuilt or removed takes its layer with it; a new one gets one.
+   * first plot's. A series rebuilt or removed takes its layer with it; a new one gets one. Then
+   * every pane's series in their paint order, with the drawings between them (PaneStack).
    */
   private syncDrawingLayers(): void {
     const wanted = new Set<ISeriesApi<SeriesType>>();
@@ -1711,6 +1724,22 @@ export class ChartController {
       series.attachPrimitive(layer);
       this.drawingLayers.set(series, layer);
     }
+    const { overlays, panes } = this.indicators.units();
+    const candles = { id: BARS_ID, z: BARS_PLACE, series: [this.series] };
+    this.stack.sync([
+      {
+        key: null,
+        pane: this.series.getPane(),
+        units: [...overlays, candles].sort((a, b) => a.z - b.z),
+        painter: this.drawingLayers.get(this.series) ?? null,
+      },
+      ...panes.map(({ unit, host }) => ({
+        key: unit.id,
+        pane: host.getPane(),
+        units: [unit],
+        painter: this.drawingLayers.get(host) ?? null,
+      })),
+    ]);
     this.applyDrawingCursor();
   }
 
@@ -1909,6 +1938,8 @@ export class ChartController {
     }
     this.recolored = false;
     this.indicators.setBars(this.bars, this.displayTimes, this.fromListing, prepended);
+    // A script whose offsets moved with the bars was built again.
+    this.syncDrawingLayers();
     this.recolorBars();
     this.drawings.barsChanged();
   }
