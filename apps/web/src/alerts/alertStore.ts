@@ -1,20 +1,24 @@
-import { type DrawingPoint, drawingName, isSessionHours } from '@tradingnerd/core';
+import { type DrawingPoint, isSessionHours, levelText } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
 import { readJson, writeJson } from '../lib/storage';
 import {
   type AlertCondition,
   type AlertDef,
+  type AlertLevel,
   type AlertLogEntry,
   type AlertScript,
   type AlertStatus,
   type AlertTrigger,
   alertTitle,
   type DrawingCondition,
+  type FibAlert,
   fitsTool,
   isAlertTool,
   isDrawingOperator,
+  isFibAlertTool,
   isPriceAlert,
   isPriceOperator,
+  isZoneOperator,
   type PriceCondition,
 } from './alertModel';
 
@@ -73,9 +77,25 @@ function readPriceCondition(raw: Partial<PriceCondition>): PriceCondition | null
 /** A drawing's id as the drawings' file keeps them. */
 const DRAWING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** A Fib alert's levels read back: as many as its operator needs, each on a row of its own. */
+function readFib(raw: unknown, count: number): FibAlert | null {
+  const { levels, reverse } = (raw ?? {}) as Partial<FibAlert>;
+  if (!Array.isArray(levels) || levels.length !== count) return null;
+  const read: AlertLevel[] = [];
+  for (const level of levels as (Partial<AlertLevel> | null)[]) {
+    const { row, coeff, text } = level ?? {};
+    if (typeof row !== 'number' || !Number.isInteger(row) || row < 0) return null;
+    if (typeof coeff !== 'number' || !Number.isFinite(coeff)) return null;
+    if (read.some((known) => known.row === row)) return null;
+    read.push({ row, coeff, text: typeof text === 'string' ? levelText(text) : '' });
+  }
+  return { levels: read, reverse: reverse === true };
+}
+
 /**
- * A drawing alert's condition read back: a known tool and one of its operators, and as many
- * finite points as the tool has.
+ * A drawing alert's condition read back: a known tool and one of its operators, as many finite
+ * points as the tool has, and a Fib tool's levels. Alerts saved before D7b kept the drawing's own
+ * name too, which their words no longer use.
  */
 function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition | null {
   const { tool, operator } = raw;
@@ -87,8 +107,16 @@ function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition 
     price: typeof p?.price === 'number' ? p.price : Number.NaN,
   }));
   if (!fitsTool(tool, points)) return null;
-  const name = typeof raw.name === 'string' ? drawingName(raw.name) : '';
-  return { kind: 'drawing', drawing: raw.drawing, tool, operator, name, points };
+  const condition: DrawingCondition = {
+    kind: 'drawing',
+    drawing: raw.drawing,
+    tool,
+    operator,
+    points,
+  };
+  if (!isFibAlertTool(tool)) return condition;
+  const fib = readFib(raw.fib, isZoneOperator(operator) ? 2 : 1);
+  return fib && { ...condition, fib };
 }
 
 /** An alert read back from storage: only well-formed ones are kept. */
@@ -259,7 +287,7 @@ export class AlertStore {
   }
 
   /**
-   * An alert triggered: a log entry, a pop-up when it asks for one, and "Only once" stops it
+   * An alert triggered: a log entry, a pop-up when it asks for one, and "Once only" stops it
    * ("Stopped — Triggered"). Returns the log entry; a price alert's has no timeframe, as it
    * triggers regardless of the interval.
    */

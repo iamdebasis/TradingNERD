@@ -14,13 +14,15 @@ import {
 } from './fixtures';
 
 /**
- * Alerts on drawings, milestone D6b (docs/SPEC.md §5.27): a line's, a channel's or a rectangle's
- * alert, opened from its floating toolbar's Add Alert, its right-click menu's "Add alert on
- * trendline…", ⌥A with it selected, or its Object tree row's menu (TradingView's Help Center,
- * its images of November 2025, May 2026 and October 2026); the Create alert dialog's third
- * drop-down of the chart's drawings and each tool's conditions; the alert triggered by the price
- * crossing its drawing; the clock mark beside a drawing with alerts, grey once they've stopped,
- * which opens its alert; and its alerts going with the drawing, undo bringing them back.
+ * Alerts on drawings, milestones D6b and D7b (docs/SPEC.md §5.27): a line's, a channel's, a
+ * rectangle's or a Fib tool's alert, opened from its floating toolbar's Add alert, its right-click
+ * menu's "Add alert on trendline…", ⌥A with it selected, or its Object tree row's menu
+ * (TradingView's Help Center, its images of November 2025, May 2026 and October 2026); the Create
+ * alert dialog, its drawing fixed when it's opened on one, else a third drop-down of the chart's
+ * drawings, a Fib tool's level or zone, and each tool's conditions; the alert triggered by the
+ * price crossing its drawing; the clock mark beside a drawing with alerts, grey once they've
+ * stopped, which describes its alert hovered and opens it double-clicked; the toolbar's button lit
+ * meanwhile; and its alerts going with the drawing, undo bringing them back.
  */
 
 const SYMBOL = 'BINANCE:XRPUSDT';
@@ -34,7 +36,16 @@ interface AlertsDebug {
   drawings: Drawing[];
   selection: string[];
   cursor: string | null;
-  alertMarks: { id: string; pane: number; x: number; y: number; color: string; state: string }[];
+  alertMarks: {
+    id: string;
+    level: number | null;
+    pane: number;
+    x: number;
+    y: number;
+    color: string;
+    state: string;
+    title: string;
+  }[];
 }
 
 type DebugWindow = {
@@ -121,6 +132,9 @@ const toasts = (page: Page) =>
   page.getByRole('region', { name: 'Alert notifications' }).getByRole('status');
 const openPanel = (page: Page) =>
   page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name: 'Alerts' }).click();
+/** The dialog's top bar opens it on the price, with every drawing of the chart in its Target. */
+const openFromTopBar = (page: Page) =>
+  page.getByRole('button', { name: 'Alert', exact: true }).click();
 const floating = (page: Page) => page.getByRole('toolbar', { name: 'Drawing toolbar' });
 const drawingMenu = (page: Page) => page.getByRole('menu', { name: 'Drawing', exact: true });
 const menuItems = (menu: Locator) => menu.locator(':scope > [role="menuitem"]');
@@ -156,24 +170,10 @@ const live = (close: number) => ({
   volume: 2e7,
 });
 
-/** The chart as it shows now, to read its pixels (page px). */
-async function snapshot(page: Page) {
-  await page.mouse.move(2, 2);
-  await settle(page);
-  const chart = await page.getByRole('main', { name: 'Chart' }).boundingBox();
-  if (!chart) throw new Error('no chart');
-  const png = PNG.sync.read(await page.screenshot({ clip: chart }));
-  // The tests run at 2x (playwright.config.ts): two device px to a page px.
-  return (x: number, y: number): [number, number, number] => {
-    const i = (Math.round((y - chart.y) * 2) * png.width + Math.round((x - chart.x) * 2)) * 4;
-    return [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0];
-  };
-}
-
 const near = (seen: [number, number, number], want: [number, number, number], within = 12) =>
   seen.every((value, i) => Math.abs(value - (want[i] as number)) <= within);
 
-test('Add Alert on a trend line: the price crossing the line triggers it, and its mark opens it', async ({
+test('Add alert on a trend line: the price crossing the line triggers it, and a double-click on its mark opens it', async ({
   page,
   market,
 }) => {
@@ -189,21 +189,24 @@ test('Add Alert on a trend line: the price crossing the line triggers it, and it
   const on = await pointOf(page, last - 20, level);
   await page.mouse.click(on.x, on.y);
   await expect.poll(async () => (await debugOf(page)).selection).toEqual(['t']);
-  // Its floating toolbar: Add Alert between Settings and Lock (TradingView's image of
+  // Its floating toolbar: Add alert between Settings and Lock (TradingView's image of
   // November 2025).
   const buttons = await floating(page)
     .getByRole('button')
     .evaluateAll((list) => list.map((b) => b.getAttribute('aria-label')));
   const settings = buttons.indexOf('Settings');
-  expect(buttons.slice(settings, settings + 3)).toEqual(['Settings', 'Add Alert', 'Lock']);
-  await floating(page).getByRole('button', { name: 'Add Alert' }).click();
+  expect(buttons.slice(settings, settings + 3)).toEqual(['Settings', 'Add alert', 'Lock']);
+  await floating(page).getByRole('button', { name: 'Add alert' }).click();
 
   const create = dialog(page);
   await expect(create).toHaveAccessibleName('Create alert on XRPUSDT');
-  // The symbol, Crossing, and the drawing: a line's five conditions, the bar triggers.
-  await expect(create.getByRole('button', { name: 'Source' })).toHaveText('XRPUSDT');
+  // The symbol and the drawing in fixed boxes, as TradingView's video of August 2026 has them, and
+  // Crossing: a line's five conditions, the bar triggers.
+  await expect(create.getByRole('button', { name: 'Source' })).toHaveCount(0);
+  await expect(create.getByRole('button', { name: 'Target' })).toHaveCount(0);
+  await expect(create.getByText('XRPUSDT', { exact: true })).toBeVisible();
+  await expect(create.getByText('Trendline', { exact: true })).toBeVisible();
   await expect(create.getByRole('button', { name: 'Condition' })).toHaveText('Crossing');
-  await expect(create.getByRole('button', { name: 'Target' })).toHaveText('Trendline');
   expect(await optionsOf(page, 'Condition')).toEqual([
     'Crossing',
     'Crossing Up',
@@ -212,18 +215,20 @@ test('Add Alert on a trend line: the price crossing the line triggers it, and it
     'Less Than',
   ]);
   expect(await optionsOf(page, 'Trigger')).toEqual([
-    'Only once',
+    'Once only',
     'Once per bar',
     'Once per bar close',
     'Once per minute',
   ]);
-  expect(await optionsOf(page, 'Target')).toEqual(['Value', 'Trendline']);
   // No value: the drawing is the level. The message names the place and the condition.
   await expect(create.getByLabel('Value')).toHaveCount(0);
   await expect(create).toContainText('XRPUSDT, 1D');
   await expect(create.getByLabel('Message')).toHaveValue('XRPUSDT, 1D Crossing trendline');
   await choose(page, 'Condition', 'Crossing Up');
-  await expect(create.getByLabel('Message')).toHaveValue('XRPUSDT, 1D Crossing Up trendline');
+  const message = 'XRPUSDT, 1D Crossing Up trendline';
+  await expect(create.getByLabel('Message')).toHaveValue(message);
+  // Hovered, all of it, however long.
+  await expect(create.getByLabel('Message')).toHaveAttribute('title', message);
   await create.getByRole('button', { name: 'Create' }).click();
   await expect(create).toBeHidden();
 
@@ -249,17 +254,23 @@ test('Add Alert on a trend line: the price crossing the line triggers it, and it
   await expect.poll(() => marksOf(page)).toEqual([{ id: 't', state: 'stopped' }]);
   await page.getByRole('button', { name: 'Close notification' }).click();
 
-  // A click on the mark opens its alert, and leaves the line as it was (unselected now).
+  // Hovered, the mark describes its alert; a click selects its line, as one on the line does; a
+  // double-click opens the alert, not the line's settings.
   await select(page, []);
   const mark = await markOf(page, 't');
   await page.mouse.move(mark.x, mark.y, { steps: 3 });
   await expect.poll(async () => (await debugOf(page)).cursor).toBe('pointer');
-  await page.mouse.click(mark.x, mark.y);
+  await expect(page.getByTitle('XRPUSDT, 1D Crossing Up trendline')).toBeVisible();
   const edit = page.getByRole('dialog', { name: 'Edit alert on XRPUSDT' });
+  await page.mouse.click(mark.x, mark.y);
+  await expect.poll(async () => (await debugOf(page)).selection).toEqual(['t']);
+  await page.waitForTimeout(600);
+  await expect(edit).toBeHidden();
+  await page.mouse.dblclick(mark.x, mark.y);
   await expect(edit).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
   await expect(edit.getByRole('button', { name: 'Condition' })).toHaveText('Crossing Up');
-  await expect(edit).toContainText('Trendline');
-  expect((await debugOf(page)).selection).toEqual([]);
+  await expect(edit.getByText('Trendline', { exact: true })).toBeVisible();
   // Saved, it starts again: active, its mark in the line's color.
   await edit.getByRole('button', { name: 'Save' }).click();
   await expect(row).toContainText('Active');
@@ -295,7 +306,8 @@ test('the right-click menu, ⌥A and the Object tree open an alert on a channel,
   await expect(first).toHaveText(/^Add alert on rectangle…(⌥ A|Alt \+ A)$/);
   await first.click();
   const create = dialog(page);
-  await expect(create.getByRole('button', { name: 'Target' })).toHaveText('Rectangle');
+  await expect(create.getByText('Rectangle', { exact: true })).toBeVisible();
+  await expect(create.getByRole('button', { name: 'Target' })).toHaveCount(0);
   await expect(create.getByRole('button', { name: 'Condition' })).toHaveText('Entering rectangle');
   expect(await optionsOf(page, 'Condition')).toEqual([
     'Entering rectangle',
@@ -305,7 +317,20 @@ test('the right-click menu, ⌥A and the Object tree open an alert on a channel,
     'Greater Than',
     'Less Than',
   ]);
-  // The chart's drawings that take an alert: not the Text.
+  // Its mark: outside its top left corner, 14 px left of it and 13 above (TradingView's video of
+  // August 2026).
+  await create.getByRole('button', { name: 'Create' }).click();
+  await expect.poll(() => marksOf(page)).toEqual([{ id: 'r', state: 'active' }]);
+  const corner = await pointOf(page, last - 30, level);
+  const rectangle = await markOf(page, 'r');
+  expect(rectangle.x).toBeCloseTo(corner.x - 14, 1);
+  expect(rectangle.y).toBeCloseTo(corner.y - 13, 1);
+
+  // From the top bar, the dialog is on the price, its third drop-down the chart's drawings that
+  // take an alert: not the Text.
+  await select(page, []);
+  await openFromTopBar(page);
+  await expect(create.getByRole('button', { name: 'Target' })).toHaveText('Value');
   expect(await optionsOf(page, 'Target')).toEqual([
     'Value',
     'Parallel channel',
@@ -328,7 +353,7 @@ test('the right-click menu, ⌥A and the Object tree open an alert on a channel,
   // ⌥A with the channel selected: its alert, Entering channel first.
   await select(page, ['c']);
   await page.keyboard.press('Alt+KeyA');
-  await expect(create.getByRole('button', { name: 'Target' })).toHaveText('Parallel channel');
+  await expect(create.getByText('Parallel channel', { exact: true })).toBeVisible();
   expect(await optionsOf(page, 'Condition')).toEqual([
     'Entering channel',
     'Exiting channel',
@@ -356,11 +381,16 @@ test('the right-click menu, ⌥A and the Object tree open an alert on a channel,
     /^Add alert on vertical line…(⌥ A|Alt \+ A)$/,
   );
   await menuItems(treeMenu).first().click();
-  await expect(create.getByRole('button', { name: 'Target' })).toHaveText('Vertical line');
+  await expect(create.getByText('Vertical line', { exact: true })).toBeVisible();
   await create.getByRole('button', { name: 'Create' }).click();
   await expect(create).toBeHidden();
   // Its mark: left of it, halfway down the pane.
-  await expect.poll(() => marksOf(page)).toEqual([{ id: 'v', state: 'active' }]);
+  await expect
+    .poll(() => marksOf(page))
+    .toEqual([
+      { id: 'r', state: 'active' },
+      { id: 'v', state: 'active' },
+    ]);
   const line = await pointOf(page, last - 5, level);
   const mark = await markOf(page, 'v');
   expect(mark.x).toBeCloseTo(line.x - 17, 0);
@@ -386,7 +416,7 @@ test('a drawing’s alerts follow it when it’s moved, go when it’s removed, 
   await select(page, ['h']);
   await page.keyboard.press('Alt+KeyA');
   const create = dialog(page);
-  await expect(create.getByRole('button', { name: 'Target' })).toHaveText('Horizontal line');
+  await expect(create.getByText('Horizontal line', { exact: true })).toBeVisible();
   await create.getByLabel('Alert name').fill('Resistance');
   await create.getByRole('button', { name: 'Create' }).click();
   await expect(create).toBeHidden();
@@ -427,64 +457,289 @@ test('a drawing’s alerts follow it when it’s moved, go when it’s removed, 
     .toEqual(['h', 'k']);
   await expect(row).toContainText('XRPUSDT, 1D · Crossing horizontal line');
   await expect.poll(() => marksOf(page)).toEqual([{ id: 'h', state: 'active' }]);
-  // An indicator's pane's line or several drawings: no Add Alert on the floating toolbar.
+  // An indicator's pane's line or several drawings: no Add alert on the floating toolbar.
   await select(page, ['h', 'k']);
   await expect(floating(page)).toBeVisible();
-  await expect(floating(page).getByRole('button', { name: 'Add Alert' })).toHaveCount(0);
+  await expect(floating(page).getByRole('button', { name: /alert/i })).toHaveCount(0);
 });
 
-test('paints the clock mark as a disc in the drawing’s color with a white clock, grey once stopped', async ({
+/** Rows of a Fib tool's levels by coefficient, in the order its settings list them. */
+const rowOf = (drawing: Drawing, coeff: number) =>
+  drawing.style.levels.findIndex((level) => level.coeff === coeff);
+
+test('a Fib retracement’s alert is on one of its levels, chosen beside it, and its text is the message (D7b)', async ({
   page,
   market,
 }) => {
   await openChart(page);
   const { last, level } = await view(page);
-  await seed(page, market, [
-    await stored(page, 't', 'trend-line', [
-      [last - 30, level],
-      [last - 10, level],
-    ]),
+  // Its 0.5 at the level, over the price; its levels 0.02 apart for each tenth.
+  const fib = await stored(page, 'f', 'fib-retracement', [
+    [last - 40, level + 0.1],
+    [last - 20, level - 0.1],
   ]);
-  const before = await snapshot(page);
-  await select(page, ['t']);
+  const half = rowOf(fib, 0.5);
+  (fib.style.levels[half] as Drawing['style']['levels'][number]).text = 'Strong resistance';
+  await seed(page, market, [fib]);
+  await select(page, ['f']);
+  await floating(page).getByRole('button', { name: 'Add alert' }).click();
+  const create = dialog(page);
+  // TradingView's image of May 2026: the price can still be changed for a script, the drawing
+  // can't, and its level is beside it.
+  await expect(create.getByRole('button', { name: 'Source' })).toHaveText('XRPUSDT');
+  await expect(create.getByRole('button', { name: 'Target' })).toHaveCount(0);
+  const fixed = create.getByText('Fib retracement', { exact: true });
+  await expect(fixed).toBeVisible();
+  const levels = create.getByRole('button', { name: 'Level' });
+  await expect(levels).toHaveText(`0.5 (${level.toFixed(4)})`);
+  const boxes = [await fixed.boundingBox(), await levels.boundingBox()];
+  expect(boxes[1]?.y).toBe(boxes[0]?.y);
+  expect(boxes[1]?.width).toBeCloseTo(boxes[0]?.width ?? 0, 1);
+  expect((boxes[1]?.x ?? 0) - ((boxes[0]?.x ?? 0) + (boxes[0]?.width ?? 0))).toBeCloseTo(8, 1);
+  // Its shown levels in its settings' order, each with its price: level 0 at its second point.
+  const shown = fib.style.levels.filter((l) => l.visible).map((l) => l.coeff);
+  const offered = await optionsOf(page, 'Level');
+  expect(offered.map((text) => Number(text.split(' ')[0]))).toEqual(shown);
+  expect(offered[0]).toBe(`0 (${(level - 0.1).toFixed(4)})`);
+  expect(offered).toContain(`1 (${(level + 0.1).toFixed(4)})`);
+  expect(await optionsOf(page, 'Condition')).toEqual([
+    'Crossing',
+    'Crossing Up',
+    'Crossing Down',
+    'Greater Than',
+    'Less Than',
+    'Entering Channel',
+    'Exiting Channel',
+    'Inside Channel',
+    'Outside Channel',
+  ]);
+  // Its level's text is the message; one without names the level.
+  await expect(create.getByLabel('Message')).toHaveValue('Strong resistance');
+  await choose(page, 'Level', `0.618 (${(level + 0.0236).toFixed(4)})`);
+  await expect(create.getByLabel('Message')).toHaveValue(
+    'XRPUSDT, 1D Crossing Fib retracement level 0.618',
+  );
+  await choose(page, 'Level', `0.5 (${level.toFixed(4)})`);
+  await create.getByRole('button', { name: 'Create' }).click();
+  await expect(create).toBeHidden();
+
+  // Its mark: on the level, 14 px past its right end, in the level's color.
+  await expect.poll(() => marksOf(page)).toEqual([{ id: 'f', state: 'active' }]);
+  const end = await pointOf(page, last - 20, level);
+  const mark = await markOf(page, 'f');
+  expect(mark.x).toBeCloseTo(end.x + 14, 1);
+  expect(mark.y).toBeCloseTo(end.y, 1);
+  expect((await debugOf(page)).alertMarks[0]).toMatchObject({
+    level: half,
+    color: fib.style.levels[half]?.color,
+    title: 'XRPUSDT, 1D Crossing Fib retracement level 0.5',
+  });
+
+  // The toolbar's button is lit now, and opens the alert.
+  const lit = floating(page).getByRole('button', { name: 'Edit alert' });
+  await expect(lit).toBeVisible();
+  await expect(floating(page).getByRole('button', { name: 'Add alert' })).toHaveCount(0);
+  await lit.click();
+  const edit = page.getByRole('dialog', { name: 'Edit alert on XRPUSDT' });
+  await expect(edit.getByText('Fib retracement', { exact: true })).toBeVisible();
+  await expect(edit.getByRole('button', { name: 'Level' })).toHaveText(`0.5 (${level.toFixed(4)})`);
+  await edit.getByRole('button', { name: 'Cancel' }).click();
+
+  // The price crossing the level triggers it with the level's text; the button is as before.
+  await expect.poll(() => market.streams('bars')).toBe(2);
+  await market.sendBar(live(level - 0.005));
+  await page.waitForTimeout(300);
+  await expect(toasts(page)).toHaveCount(0);
+  await market.sendBar(live(level + 0.005));
+  await expect(toasts(page)).toHaveCount(1);
+  await expect(toasts(page).first()).toContainText('Strong resistance');
+  await expect.poll(() => marksOf(page)).toEqual([{ id: 'f', state: 'stopped' }]);
+  await expect(floating(page).getByRole('button', { name: 'Add alert' })).toBeVisible();
+});
+
+test('a Fib tool’s zone alert has an Upper and a Lower bound, and follows its levels (D7b)', async ({
+  page,
+  market,
+}) => {
+  await openChart(page);
+  const { last, level } = await view(page);
+  const fib = await stored(page, 'e', 'trend-based-fib-extension', [
+    [last - 60, level - 0.2],
+    [last - 50, level - 0.1],
+    [last - 30, level - 0.05],
+  ]);
+  await seed(page, market, [fib]);
+  await select(page, ['e']);
+  await page.keyboard.press('Alt+KeyA');
+  const create = dialog(page);
+  await expect(create.getByText('Trend-based fib extension', { exact: true })).toBeVisible();
+  await choose(page, 'Condition', 'Entering Channel');
+  // Its two rows, "Fib level" and a level each (TradingView's image of May 2026), the drawing's
+  // name nowhere: the higher price is the Upper bound.
+  await expect(create.getByText('Trend-based fib extension', { exact: true })).toHaveCount(0);
+  await expect(create.getByRole('button', { name: 'Level', exact: true })).toHaveCount(0);
+  await expect(create.getByText('Fib level', { exact: true })).toHaveCount(2);
+  const priceOf = (coeff: number) => (level - 0.05 + 0.1 * coeff).toFixed(4);
+  const bound = (name: string) => create.getByRole('button', { name });
+  await expect(bound('Upper bound')).toHaveText(`0.618 (${priceOf(0.618)})`);
+  await expect(bound('Lower bound')).toHaveText(`0.382 (${priceOf(0.382)})`);
+  await expect(create.getByLabel('Message')).toHaveValue(
+    'XRPUSDT, 1D Entering Channel trend-based fib extension levels 0.618 and 0.382',
+  );
+  // The rows are as far apart as the Condition's own, 42 px.
+  const tops = await Promise.all(
+    [bound('Condition'), bound('Upper bound'), bound('Lower bound')].map(
+      async (field) => (await field.boundingBox())?.y ?? 0,
+    ),
+  );
+  expect(tops.map((top) => top - (tops[0] ?? 0))).toEqual([0, 42, 84]);
+  // Neither bound offers the other's level.
+  const uppers = (await optionsOf(page, 'Upper bound')).map((text) => text.split(' ')[0]);
+  expect(uppers).toContain('0.618');
+  expect(uppers).not.toContain('0.382');
+  await choose(page, 'Upper bound', `1 (${priceOf(1)})`);
+  await expect(bound('Lower bound')).toHaveText(`0.382 (${priceOf(0.382)})`);
+  // A bound chosen first stays while the other is chosen.
+  await choose(page, 'Lower bound', `0.5 (${priceOf(0.5)})`);
+  await expect(bound('Upper bound')).toHaveText(`1 (${priceOf(1)})`);
+  await expect(bound('Lower bound')).toHaveText(`0.5 (${priceOf(0.5)})`);
+  await create.getByRole('button', { name: 'Create' }).click();
+  await expect(create).toBeHidden();
+
+  // One mark, on its higher level; it goes with the level when it's hidden, the alert staying.
+  const marks = async () =>
+    (await debugOf(page)).alertMarks.map(({ level: row, title }) => [
+      row === null ? null : fib.style.levels[row]?.coeff,
+      title,
+    ]);
+  const title = 'XRPUSDT, 1D Entering Channel trend-based fib extension levels 1 and 0.5';
+  await expect.poll(marks).toEqual([[1, title]]);
+  await openPanel(page);
+  const row = panel(page).getByRole('listitem').filter({ hasText: 'extension' });
+  await expect(row).toContainText('Active');
+  const y = (await pointOf(page, last - 25, Number(priceOf(1)))).y;
+  const x = (await pointOf(page, last - 32, level)).x;
+  await page.mouse.move(x, y, { steps: 2 });
+  await page.keyboard.down('ControlOrMeta');
+  await page.mouse.click(x, y, { button: 'middle' });
+  await page.keyboard.up('ControlOrMeta');
+  await expect.poll(marks).toEqual([]);
+  await expect(row).toContainText('Active');
+  // Edited, the hidden level is still offered, as the alert is on it.
+  await row.hover();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await expect(bound('Upper bound')).toHaveText(`1 (${priceOf(1)})`);
+  await create.getByRole('button', { name: 'Cancel' }).click();
+  // Undone, it's back.
+  await page.keyboard.press('ControlOrMeta+KeyZ');
+  await expect.poll(marks).toEqual([[1, title]]);
+});
+
+/** A 2x shot of a square round a page point: each device px's color, from the point's own. */
+async function closeUp(page: Page, at: Pt, radius: number) {
+  await settle(page);
+  const left = Math.floor(at.x - radius);
+  const top = Math.floor(at.y - radius);
+  const size = Math.ceil(radius * 2) + 1;
+  const png = PNG.sync.read(
+    await page.screenshot({ clip: { x: left, y: top, width: size, height: size } }),
+  );
+  /** Device px (i, j) from the point's, which is where the mark is painted from. */
+  const origin = { x: Math.round(at.x * 2) - left * 2, y: Math.round(at.y * 2) - top * 2 };
+  return (i: number, j: number): [number, number, number] => {
+    const k = ((origin.y + j) * png.width + origin.x + i) * 4;
+    return [png.data[k] ?? 0, png.data[k + 1] ?? 0, png.data[k + 2] ?? 0];
+  };
+}
+
+/**
+ * How much of the device px whose middle is (x, y), CSS px from the mark's middle, TradingView's
+ * clock covers (docs/SPEC.md §7.8): a disc of radius 6, its hands cut out, two bells 1 px thick
+ * from (∓7.15, −4.35) to (∓3.925, −7.65). 1 well inside it, 0 well outside, null near an edge.
+ * The hands are 1 px thick, their edges on whole device px at 2x, so every px of theirs is off it.
+ */
+function clockCovers(x: number, y: number): 0 | 1 | null {
+  const margin = 0.36; // half a device px's diagonal at 2x
+  // How far outside a box or a disc the px is, below 0 inside it.
+  const box = (l: number, t: number, r: number, b: number) => Math.max(l - x, x - r, t - y, y - b);
+  const disc = Math.hypot(x, y) - 6;
+  const hands = Math.min(box(0, -3, 1, 1), box(-2, 0, 1, 1));
+  if (hands < 0) return 0;
+  const [ax, ay, bx, by] = [7.15, -4.35, 3.925, -7.65];
+  const length = Math.hypot(bx - ax, by - ay);
+  const [ux, uy] = [(bx - ax) / length, (by - ay) / length];
+  const along = (Math.abs(x) - ax) * ux + (y - ay) * uy;
+  const across = (Math.abs(x) - ax) * -uy + (y - ay) * ux;
+  const bell = Math.max(-along, along - length, Math.abs(across) - 0.5);
+  const clock = Math.min(Math.max(disc, -hands), bell);
+  if (Math.abs(clock) < margin) return null;
+  return clock < 0 ? 1 : 0;
+}
+
+test('paints the clock mark as TradingView’s, its hands cut out and its bells outside it, on a gap in its level (D7b)', async ({
+  page,
+  market,
+}) => {
+  await openChart(page);
+  const { last, level } = await view(page);
+  const fib = await stored(page, 'f', 'fib-retracement', [
+    [last - 40, level + 0.1],
+    [last - 20, level - 0.1],
+  ]);
+  // No bands, so the chart's own color is behind the mark, and its levels run on to the edge.
+  await seed(page, market, [
+    {
+      ...fib,
+      style: { ...fib.style, extendRight: true, fill: { ...fib.style.fill, on: false } },
+    },
+  ]);
+  await select(page, ['f']);
   await page.keyboard.press('Alt+KeyA');
   await dialog(page).getByRole('button', { name: 'Create' }).click();
   await select(page, []);
-  await expect.poll(() => marksOf(page)).toEqual([{ id: 't', state: 'active' }]);
-  const mark = await markOf(page, 't');
-  const color = (await debugOf(page)).drawings[0]?.style.color ?? '';
-  const rgb = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16)) as [
-    number,
-    number,
-    number,
-  ];
-  let shot = await snapshot(page);
-  // The disc, between the clock's face and its edge, left of the middle.
-  expect(near(shot(mark.x - 4.75, mark.y + 0.5), rgb)).toBe(true);
-  expect(near(shot(mark.x, mark.y + 4.75), rgb)).toBe(true);
-  // The face's ring and the hand, white (the whitest of the device px round each place, its
-  // stroke 1 px wide); nothing there before the alert.
-  const whitest = (x: number, y: number) =>
-    Math.max(
-      ...[-0.5, 0, 0.5].flatMap((dx) =>
-        [-0.5, 0, 0.5].map((dy) => Math.min(...shot(x + dx, y + dy))),
-      ),
-    );
-  expect(whitest(mark.x + 3.25, mark.y + 0.5)).toBeGreaterThan(200);
-  expect(whitest(mark.x, mark.y - 0.5)).toBeGreaterThan(200);
-  expect(near(before(mark.x - 4.75, mark.y + 0.5), rgb)).toBe(false);
-  // Outside the disc, the chart.
-  expect(near(shot(mark.x - 8, mark.y), rgb)).toBe(false);
+  await expect.poll(() => marksOf(page)).toEqual([{ id: 'f', state: 'active' }]);
+  const rgbOf = (color: string) =>
+    [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16)) as [number, number, number];
+  const mark = await markOf(page, 'f');
+  await page.mouse.move(2, 2);
+  const check = async (color: [number, number, number], what: string) => {
+    const at = await closeUp(page, mark, 20);
+    const line = rgbOf(fib.style.levels[rowOf(fib, 0.5)]?.color ?? '');
+    const background = at(-20, 24);
+    const wrong: string[] = [];
+    let seen = 0;
+    for (let j = -20; j <= 16; j++) {
+      for (let i = -24; i <= 24; i++) {
+        const covers = clockCovers((i + 0.5) / 2, (j + 0.5) / 2);
+        if (covers === null) continue;
+        seen++;
+        const px = at(i, j);
+        // Off the clock, the chart: its background, or a grid line a little brighter.
+        const right = covers ? near(px, color, 6) : near(px, background, 32);
+        if (!right) wrong.push(`(${i}, ${j}) is ${px.join(' ')}, ${covers ? 'on' : 'off'} it`);
+      }
+    }
+    expect(seen, what).toBeGreaterThan(1200);
+    expect(wrong.length, `${what}: ${wrong.length} wrong px, ${wrong.slice(0, 5)}`).toBe(0);
+    // The level's line stops 14 px each side of the middle.
+    expect(near(at(-29, 0), line), `${what}: the line before the gap`).toBe(true);
+    expect(near(at(-27, 0), line), `${what}: the gap`).toBe(false);
+    expect(near(at(27, 0), line), `${what}: the gap`).toBe(false);
+    expect(near(at(29, 0), line), `${what}: the line after the gap`).toBe(true);
+  };
+  await check(rgbOf(fib.style.levels[rowOf(fib, 0.5)]?.color ?? ''), 'active');
 
-  // Stopped from the Alerts panel, it's TradingView's grey.
+  // Stopped from the Alerts panel, it's grey, the level in its color still.
   await openPanel(page);
-  const row = panel(page).getByRole('listitem').filter({ hasText: 'trendline' });
+  const row = panel(page).getByRole('listitem').filter({ hasText: 'retracement' });
   await row.hover();
   await row.getByRole('button', { name: 'Stop' }).click();
-  await expect.poll(() => marksOf(page)).toEqual([{ id: 't', state: 'stopped' }]);
-  const grey = await markOf(page, 't');
-  shot = await snapshot(page);
-  expect(near(shot(grey.x - 4.75, grey.y + 0.5), [0x78, 0x7b, 0x86])).toBe(true);
+  await expect.poll(() => marksOf(page)).toEqual([{ id: 'f', state: 'stopped' }]);
+  await openPanel(page);
+  await expect(panel(page)).toBeHidden();
+  expect(await markOf(page, 'f')).toEqual(mark);
+  await page.mouse.move(2, 2);
+  await check([0x78, 0x7b, 0x86], 'stopped');
 });
 
 test('fifty drawings with alerts: dragging one keeps every task short', {
@@ -517,7 +772,6 @@ test('fifty drawings with alerts: dragging one keeps every task short', {
       drawing: drawing.id,
       tool: drawing.tool,
       operator: 'crossing',
-      name: '',
       points: drawing.points,
     },
     trigger: 'once',

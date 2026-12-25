@@ -1,4 +1,4 @@
-import { type AlertMarkState, formatPrice } from '@tradingnerd/chart';
+import { type AlertMark, coeffText, fibPrice, formatPrice } from '@tradingnerd/chart';
 import {
   type Bar,
   type Drawing,
@@ -27,13 +27,15 @@ import type { AlertEvent, AlertFreq } from '@tradingnerd/pine';
 
 /**
  * How often an alert triggers: the Create Alert dialog's Trigger (Help Center, Differences between
- * alert frequencies). An alertcondition() alert has the first four; a price alert has "Only once"
- * and "Every time". alert() calls set their own (`freq`).
+ * alert frequencies). An alertcondition() alert has the first four; a price alert has "Once only"
+ * and "Every time". alert() calls set their own (`freq`). The first is written "Once only", as
+ * TradingView's dialogs of January to August 2026 do (its blog and Help Center images); its page
+ * on frequencies still says "Only Once".
  */
 export type AlertTrigger = 'once' | 'bar' | 'close' | 'minute' | 'every';
 
 export const TRIGGERS: readonly { value: AlertTrigger; label: string }[] = [
-  { value: 'once', label: 'Only once' },
+  { value: 'once', label: 'Once only' },
   { value: 'bar', label: 'Once per bar' },
   { value: 'close', label: 'Once per bar close' },
   { value: 'minute', label: 'Once per minute' },
@@ -45,7 +47,7 @@ export const TRIGGERS: readonly { value: AlertTrigger; label: string }[] = [
  * the interval" (Help Center, Why is the Once Per Bar option missing?).
  */
 export const PRICE_TRIGGERS: readonly { value: AlertTrigger; label: string }[] = [
-  { value: 'once', label: 'Only once' },
+  { value: 'once', label: 'Once only' },
   { value: 'every', label: 'Every time' },
 ];
 
@@ -94,8 +96,9 @@ export interface PriceCondition {
  * The drawings an alert can be set on (D6b): TradingView's lines, its parallel channel and its
  * rectangle ("Currently, we support alerts for lines, channels, rectangles, and the Anchored
  * VWAP", Help Center, Getting started with technical alerts; each of these tools' own page has
- * an Alert section). The Anchored VWAP isn't drawn here yet, and alerts on the Fib retracement
- * and extension, TradingView's since 27 May 2026, are a step of their own (docs/SPEC.md §8, D7b).
+ * an Alert section), and since 27 May 2026 its Fib retracement and Trend-based fib extension
+ * (TradingView's blog, Introducing alerts on Fibonacci drawings; D7b). Its Fib channel takes none.
+ * The Anchored VWAP isn't drawn here yet.
  */
 export const ALERT_TOOLS = [
   'trend-line',
@@ -106,12 +109,20 @@ export const ALERT_TOOLS = [
   'vertical-line',
   'parallel-channel',
   'rectangle',
+  'fib-retracement',
+  'trend-based-fib-extension',
 ] as const satisfies readonly DrawingTool[];
 
 export type AlertTool = (typeof ALERT_TOOLS)[number];
 
 export const isAlertTool = (tool: unknown): tool is AlertTool =>
   (ALERT_TOOLS as readonly unknown[]).includes(tool);
+
+/** The two Fib tools an alert can be set on: on one of their levels, or on the zone between two. */
+export type FibAlertTool = 'fib-retracement' | 'trend-based-fib-extension';
+
+export const isFibAlertTool = (tool: unknown): tool is FibAlertTool =>
+  tool === 'fib-retracement' || tool === 'trend-based-fib-extension';
 
 /**
  * A drawing alert's operator: a line's five, as a price alert's, and a channel's or rectangle's
@@ -148,6 +159,22 @@ const RECTANGLE_OPERATORS: readonly { value: DrawingOperator; label: string }[] 
 ];
 
 /**
+ * A Fib retracement's and a Trend-based fib extension's nine, in their dialog's order and title
+ * case (TradingView's announcement video, 27 May 2026, its list open): the first five are on one
+ * level, the last four on the zone between two.
+ */
+const FIB_OPERATORS: readonly { value: DrawingOperator; label: string }[] = [
+  ...PRICE_OPERATORS,
+  { value: 'entering', label: 'Entering Channel' },
+  { value: 'exiting', label: 'Exiting Channel' },
+  { value: 'inside', label: 'Inside Channel' },
+  { value: 'outside', label: 'Outside Channel' },
+];
+
+/** Whether a Fib tool's operator is on the zone between two levels, not on one level. */
+export const isZoneOperator = (operator: DrawingOperator): boolean => !isPriceOperator(operator);
+
+/**
  * A vertical line's one operator, shown fixed: "Symbol crosses Vertical Line … Once the line is
  * crossed, the alert will trigger" (Help Center, How do I set an alert at a preset time?).
  */
@@ -162,18 +189,39 @@ export function drawingOperators(
   if (tool === 'vertical-line') return VERTICAL_OPERATORS;
   if (tool === 'parallel-channel') return CHANNEL_OPERATORS;
   if (tool === 'rectangle') return RECTANGLE_OPERATORS;
+  if (isFibAlertTool(tool)) return FIB_OPERATORS;
   return PRICE_OPERATORS;
 }
 
 export const isDrawingOperator = (tool: AlertTool, value: unknown): value is DrawingOperator =>
   drawingOperators(tool).some((op) => op.value === value);
 
+/** One of a Fib tool's levels as an alert keeps it: as last seen, following the drawing's edits. */
+export interface AlertLevel {
+  /**
+   * Its row among the drawing's levels (its style's `levels`): the alert is on the row, so it
+   * follows a level whose coefficient changes ("they move with the tool whenever you reposition
+   * it or change its settings", TradingView's blog, 27 May 2026).
+   */
+  row: number;
+  coeff: number;
+  /** The level's own text, which the alert's message starts with; '' for none. */
+  text: string;
+}
+
+/** What a Fib tool's alert is on: one level, or the two that bound a zone, Upper bound first. */
+export interface FibAlert {
+  levels: AlertLevel[];
+  /** The drawing's Reverse setting, which turns its levels' prices round. */
+  reverse: boolean;
+}
+
 /**
- * An alert on a drawing: the price against the drawing's line, or its channel or rectangle. It
- * keeps the drawing's points and name as last seen, and follows its edits: "Adjust the box, and
- * the alert follows" (TradingView's blog, August 2026); its drawing's removal removes it ("Alerts
- * set on the drawings will be removed too", Help Center, How can I remove all drawings & indicators
- * from the chart?).
+ * An alert on a drawing: the price against the drawing's line, its channel or rectangle, or a Fib
+ * tool's level or zone. It keeps the drawing's points and levels as last seen, and follows its
+ * edits: "Adjust the box, and the alert follows" (TradingView's blog, August 2026); its drawing's
+ * removal removes it ("Alerts set on the drawings will be removed too", Help Center, How can I
+ * remove all drawings & indicators from the chart?).
  */
 export interface DrawingCondition {
   kind: 'drawing';
@@ -181,30 +229,31 @@ export interface DrawingCondition {
   drawing: string;
   tool: AlertTool;
   operator: DrawingOperator;
-  /** The drawing's own name (Rename), or '' for its tool's. */
-  name: string;
   /** Its points, as many as its tool has. */
   points: DrawingPoint[];
+  /** A Fib tool's level or zone (D7b); absent for every other tool. */
+  fib?: FibAlert;
 }
 
 /**
- * The drawing as the alert dialog's list of drawings names it: its own name, else its tool's, as
- * the Object tree does ("Trendline"). TradingView's dialogs of September and October 2025 wrote
- * "Trend Line" and "Vertical Line" there; its menus have since moved to the tools' new names
- * (provisional, docs/SPEC.md §11).
+ * The drawing as the alert dialog names it: its tool's name, whatever the drawing itself is
+ * called. TradingView's video of a rectangle renamed "resistance zone" shows "Rectangle" there,
+ * "Add alert on rectangle…" in its menu and "rectangle" in the message (its blog, Rectangle alerts
+ * now support Greater than and Less than conditions, 21 August 2026).
  */
-export const drawingTitle = (drawing: { name: string; tool: DrawingTool }): string =>
-  drawing.name || TOOL_NAMES[drawing.tool];
+export const drawingTitle = (drawing: { tool: DrawingTool }): string => TOOL_NAMES[drawing.tool];
 
 /**
- * The drawing as an alert's words name it: its own name as written, else its tool's in lower
- * case, as TradingView's menu item "Add alert on trendline…" does (Help Center, How to create
- * nested groups of drawings?, its image of October 2026; "Add alert on Fib retracement…" keeps
- * the Fib's capital, Getting started with technical alerts, its image of May 2026). A drawing's
- * own name there is ours (§11).
+ * The drawing as an alert's words name it: its tool's name in lower case, as TradingView's menu
+ * item "Add alert on trendline…" does (Help Center, How to create nested groups of drawings?, its
+ * image of October 2026). A name that starts with "Fib" keeps its capital: "Add alert on Fib
+ * retracement…", and "Add alert on trend-based fib extension…" (Help Center, Fib retracement and
+ * Trend-based fib extension, their images of May 2026).
  */
-export const drawingWord = (drawing: { name: string; tool: DrawingTool }): string =>
-  drawing.name || TOOL_NAMES[drawing.tool].toLowerCase();
+export const drawingWord = (drawing: { tool: DrawingTool }): string => {
+  const name = TOOL_NAMES[drawing.tool];
+  return name.startsWith('Fib') ? name : name.toLowerCase();
+};
 
 /** Whether points fit a tool: as many as it has, each finite. */
 export const fitsTool = (tool: AlertTool, points: readonly DrawingPoint[]): boolean =>
@@ -213,61 +262,234 @@ export const fitsTool = (tool: AlertTool, points: readonly DrawingPoint[]): bool
 
 /**
  * Whether a drawing can take an alert: one of ALERT_TOOLS, on the price pane (an indicator's pane
- * has no price of the symbol's), its points whole.
+ * has no price of the symbol's), its points whole; a Fib tool, with a level showing (its dialog
+ * lists only those).
  */
-export const takesAlert = (drawing: Pick<Drawing, 'tool' | 'pane' | 'points'>): boolean =>
-  drawing.pane === null && isAlertTool(drawing.tool) && fitsTool(drawing.tool, drawing.points);
+export const takesAlert = (
+  drawing: Pick<Drawing, 'tool' | 'pane' | 'points'> & { style: Pick<Drawing['style'], 'levels'> },
+): boolean =>
+  drawing.pane === null &&
+  isAlertTool(drawing.tool) &&
+  fitsTool(drawing.tool, drawing.points) &&
+  (!isFibAlertTool(drawing.tool) || drawing.style.levels.some((level) => level.visible));
 
-/** An alert's condition on a drawing that takes one: its shape and name as they are now. */
-export const drawingConditionOf = (
-  drawing: Drawing,
-  operator: DrawingOperator,
-): DrawingCondition => ({
-  kind: 'drawing',
-  drawing: drawing.id,
-  tool: drawing.tool as AlertTool,
-  operator,
-  name: drawing.name,
-  points: drawing.points.map((p) => ({ time: p.time, price: p.price })),
-});
-
-/**
- * The drawings of a chart's symbol with alerts on them, for their clock marks (D6b): each one
- * active while one of its alerts is, else stopped (its alerts triggered or stopped).
- */
-export function drawingAlertMarks(
-  alerts: readonly AlertDef[],
-  symbol: string,
-): Map<string, AlertMarkState> {
-  const key = drawingsKey(symbol);
-  const marks = new Map<string, AlertMarkState>();
-  for (const alert of alerts) {
-    if (alert.condition.kind !== 'drawing' || drawingsKey(alert.symbol) !== key) continue;
-    const id = alert.condition.drawing;
-    if (alert.status === 'active') marks.set(id, 'active');
-    else if (!marks.has(id)) marks.set(id, 'stopped');
-  }
-  return marks;
+/** A Fib tool's level at a row, as an alert keeps it; null when the drawing has no such row. */
+function alertLevel(drawing: Pick<Drawing, 'style'>, row: number): AlertLevel | null {
+  const level = drawing.style.levels[row];
+  return level ? { row, coeff: level.coeff, text: level.text } : null;
 }
 
 /**
- * The alert a drawing's clock mark opens (D6b): the first active one on it among the chart
- * symbol's alerts, else the first.
+ * The levels a Fib alert's dialog offers: the drawing's shown ones, in its settings' order as
+ * TradingView's list has them, and those an edited alert is on already, hidden since or not. With
+ * the drawing not loaded (another symbol's, edited from the Alerts panel), only the alert's own.
  */
+export function offeredLevels(
+  drawing: Pick<Drawing, 'style'> | null,
+  kept: readonly AlertLevel[] = [],
+): AlertLevel[] {
+  if (!drawing) return [...kept];
+  const rows = new Set([...shownLevels(drawing), ...kept.map((level) => level.row)]);
+  return [...rows].sort((a, b) => a - b).flatMap((row) => alertLevel(drawing, row) ?? []);
+}
+
+/** The rows of a Fib tool's shown levels, in its settings' order. */
+export const shownLevels = (drawing: Pick<Drawing, 'style'>): number[] =>
+  drawing.style.levels.flatMap((level, row) => (level.visible ? [row] : []));
+
+/** A level's price on a Fib alert's drawing, as the chart works it out (fibs.ts, fibPrice). */
+export const levelPrice = (
+  on: { tool: FibAlertTool; points: readonly DrawingPoint[]; reverse: boolean },
+  coeff: number,
+): number =>
+  fibPrice(
+    on.tool,
+    on.points.map((p) => p.price),
+    coeff,
+    on.reverse,
+  );
+
+/** The shown row whose coefficient is nearest to one, among those allowed; −1 for none. */
+function nearestRow(drawing: Pick<Drawing, 'style'>, coeff: number, rows: readonly number[]) {
+  let best = -1;
+  let gap = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    const away = Math.abs((drawing.style.levels[row]?.coeff ?? Number.NaN) - coeff);
+    if (away < gap) {
+      best = row;
+      gap = away;
+    }
+  }
+  return best;
+}
+
+/**
+ * The levels a new Fib alert starts on: for one level 0.5, as both of TradingView's images show,
+ * or the middle one shown when 0.5 isn't; for a zone 0.618 and 0.382, as its image does, or the
+ * shown ones nearest to them, the higher price the Upper bound. Its other cases aren't shown
+ * anywhere (provisional, docs/SPEC.md §11). Empty when too few levels show.
+ */
+export function firstLevels(
+  drawing: Pick<Drawing, 'tool' | 'points' | 'style'>,
+  operator: DrawingOperator,
+): number[] {
+  const rows = shownLevels(drawing);
+  if (!isZoneOperator(operator)) {
+    const half = rows.find((row) => drawing.style.levels[row]?.coeff === 0.5);
+    const row = half ?? rows[Math.floor((rows.length - 1) / 2)];
+    return row === undefined ? [] : [row];
+  }
+  if (rows.length < 2) return [];
+  const one = nearestRow(drawing, 0.618, rows);
+  const other = nearestRow(
+    drawing,
+    0.382,
+    rows.filter((row) => row !== one),
+  );
+  const { tool, points } = drawing;
+  if (!isFibAlertTool(tool)) return [];
+  const priceOf = (row: number) =>
+    levelPrice(
+      { tool, points, reverse: drawing.style.fib.reverse },
+      drawing.style.levels[row]?.coeff ?? Number.NaN,
+    );
+  return priceOf(one) >= priceOf(other) ? [one, other] : [other, one];
+}
+
+/** A Fib alert's levels as chosen in its dialog, by row; null where its first one stands. */
+export interface ChosenLevels {
+  single: number | null;
+  upper: number | null;
+  lower: number | null;
+}
+
+export const NO_LEVELS: ChosenLevels = { single: null, upper: null, lower: null };
+
+/**
+ * The rows a Fib alert's dialog is on: those chosen, while they're offered, else its first ones; a
+ * zone's two, Upper bound first, are never one level. Empty when too few are offered.
+ */
+export function levelRows(
+  drawing: Pick<Drawing, 'tool' | 'points' | 'style'> | null,
+  offered: readonly AlertLevel[],
+  operator: DrawingOperator,
+  chosen: ChosenLevels,
+): number[] {
+  const rows = offered.map((level) => level.row);
+  const start = [...(drawing ? firstLevels(drawing, operator) : []), ...rows];
+  const known = (row: number | null) => (row !== null && rows.includes(row) ? row : undefined);
+  if (!isZoneOperator(operator)) {
+    const row = known(chosen.single) ?? start[0];
+    return row === undefined ? [] : [row];
+  }
+  const upper = known(chosen.upper);
+  const lower = known(chosen.lower === chosen.upper ? null : chosen.lower);
+  const first = upper ?? start.find((row) => row !== lower);
+  const second = lower ?? [start[1], ...start].find((row) => row !== undefined && row !== first);
+  return first === undefined || second === undefined ? [] : [first, second];
+}
+
+/**
+ * An alert's condition on a drawing that takes one: its shape as it is now, and for a Fib tool the
+ * levels at these rows (its first ones without any). Null for a Fib tool without the levels its
+ * operator needs.
+ */
+export function drawingConditionOf(
+  drawing: Drawing,
+  operator: DrawingOperator,
+  rows?: readonly number[],
+): DrawingCondition | null {
+  const condition: DrawingCondition = {
+    kind: 'drawing',
+    drawing: drawing.id,
+    tool: drawing.tool as AlertTool,
+    operator,
+    points: drawing.points.map((p) => ({ time: p.time, price: p.price })),
+  };
+  if (!isFibAlertTool(drawing.tool)) return condition;
+  const levels = (rows ?? firstLevels(drawing, operator)).flatMap(
+    (row) => alertLevel(drawing, row) ?? [],
+  );
+  if (levels.length !== (isZoneOperator(operator) ? 2 : 1)) return null;
+  return { ...condition, fib: { levels, reverse: drawing.style.fib.reverse } };
+}
+
+/**
+ * The level a Fib alert's clock mark sits on, by its row: its one level, or a zone's higher one
+ * (TradingView's rectangle and long position have one mark, at the top: its videos of 2026;
+ * provisional for a Fib's zone, docs/SPEC.md §11). Null for every other tool.
+ */
+export function markRow(condition: DrawingCondition): number | null {
+  const { tool, points, fib } = condition;
+  if (!fib || !isFibAlertTool(tool)) return null;
+  const [first, second] = fib.levels;
+  if (!first) return null;
+  if (!second) return first.row;
+  const on = { tool, points, reverse: fib.reverse };
+  return levelPrice(on, second.coeff) > levelPrice(on, first.coeff) ? second.row : first.row;
+}
+
+/** The alerts on one place that takes a mark: a drawing, or a Fib tool's level (`level`). */
+const markedAlerts = (
+  alerts: readonly AlertDef[],
+  symbol: string,
+): { alert: AlertDef; drawing: string; level: number | null }[] => {
+  const key = drawingsKey(symbol);
+  return alerts.flatMap((alert) =>
+    alert.condition.kind === 'drawing' && drawingsKey(alert.symbol) === key
+      ? [{ alert, drawing: alert.condition.drawing, level: markRow(alert.condition) }]
+      : [],
+  );
+};
+
+/**
+ * The clock marks of a chart's symbol (D6b): one for each drawing with alerts, one for each level
+ * of a Fib tool with some (D7b), active while one of its alerts is, else stopped (its alerts
+ * triggered or stopped). Its tooltip names each of its alerts, one a line ("Hover your cursor over
+ * the mark to see a tooltip with a description", Help Center, Manage alerts; what the description
+ * says isn't shown: provisional, docs/SPEC.md §11).
+ */
+export function drawingAlertMarks(alerts: readonly AlertDef[], symbol: string): AlertMark[] {
+  const marks = new Map<string, AlertMark>();
+  for (const { alert, drawing, level } of markedAlerts(alerts, symbol)) {
+    const place = `${drawing}:${level ?? ''}`;
+    const mark = marks.get(place);
+    const title = alertTitle(alert);
+    const active = alert.status === 'active' || mark?.state === 'active';
+    marks.set(place, {
+      drawing,
+      level,
+      state: active ? 'active' : 'stopped',
+      title: mark ? `${mark.title}\n${title}` : title,
+    });
+  }
+  return [...marks.values()];
+}
+
+/** The alert a double click on a clock mark edits: the first active one there, else the first. */
 export function markAlert(
   alerts: readonly AlertDef[],
   symbol: string,
   drawing: string,
+  level: number | null,
 ): AlertDef | null {
-  const key = drawingsKey(symbol);
-  const on = alerts.filter(
-    (alert) =>
-      alert.condition.kind === 'drawing' &&
-      alert.condition.drawing === drawing &&
-      drawingsKey(alert.symbol) === key,
+  const here = markedAlerts(alerts, symbol).filter(
+    (on) => on.drawing === drawing && on.level === level,
   );
-  return on.find((alert) => alert.status === 'active') ?? on[0] ?? null;
+  return (here.find((on) => on.alert.status === 'active') ?? here[0])?.alert ?? null;
 }
+
+/**
+ * The first active alert on a drawing, on any of its levels: its toolbar's alert button is lit
+ * while there is one, and opens it (D7b).
+ */
+export const alertOn = (
+  alerts: readonly AlertDef[],
+  symbol: string,
+  drawing: string,
+): AlertDef | null =>
+  markedAlerts(alerts, symbol).find((on) => on.drawing === drawing && on.alert.status === 'active')
+    ?.alert ?? null;
 
 /** The one drawing selected, when it can take an alert (Add alert, ⌥A); null otherwise. */
 export function alertDrawing(
@@ -328,16 +550,21 @@ const SHAPE_VERBS: Partial<Record<DrawingOperator, string>> = {
 
 /**
  * A drawing alert's condition in words: its operator, then the drawing ("Crossing trendline",
- * "Greater Than rectangle", "Entering parallel channel", "Crossing Neckline" for one renamed).
- * TradingView's own isn't documented (provisional, docs/SPEC.md §11).
+ * "Greater Than rectangle", "Entering rectangle", as TradingView's videos of 2026 write them;
+ * "Entering parallel channel" is ours, provisional §11). A Fib tool's operator is written in full,
+ * then its level: "Crossing Fib retracement level 0.5", "Entering Channel Fib retracement levels
+ * 0.618 and 0.382". TradingView's images cut both off, at "Crossing Fib retracement lev…" and
+ * "Entering Channel Fib retraceme…": what follows is ours (provisional, docs/SPEC.md §11).
  */
 function drawingConditionLabel(condition: DrawingCondition): string {
-  const verb = SHAPE_VERBS[condition.operator];
+  const { tool, operator, fib } = condition;
+  const verb = fib ? undefined : SHAPE_VERBS[operator];
   const label =
-    verb ??
-    drawingOperators(condition.tool).find((op) => op.value === condition.operator)?.label ??
-    condition.operator;
-  return `${label} ${drawingWord(condition)}`;
+    verb ?? drawingOperators(tool).find((op) => op.value === operator)?.label ?? operator;
+  const words = `${label} ${drawingWord(condition)}`;
+  if (!fib) return words;
+  const levels = fib.levels.map((level) => coeffText(level.coeff, false));
+  return `${words} ${levels.length > 1 ? 'levels' : 'level'} ${levels.join(' and ')}`;
 }
 
 export const takesCalls = (condition: AlertCondition): boolean =>
@@ -388,7 +615,7 @@ export interface AlertDef {
   /** Notifications: a pop-up in the app, and a sound. */
   popup: boolean;
   sound: boolean;
-  /** Active; stopped after triggering ("Only once"); or stopped by hand. */
+  /** Active; stopped after triggering ("Once only"); or stopped by hand. */
   status: AlertStatus;
   created: number;
 }
@@ -425,15 +652,31 @@ export const priceAlertText = (symbol: string, condition: PriceCondition): strin
   `${symbolName(symbol)} ${conditionLabel(condition)}`;
 
 /**
- * A drawing alert's own name and message: its symbol and timeframe, then its condition, "XRPUSDT,
- * 1D Crossing trendline", as it works on the timeframe it was made on (provisional: TradingView's
- * default message isn't documented, §11).
+ * A drawing alert's own name and message: its symbol and timeframe, then its condition, as it works
+ * on the timeframe it was made on: "UBER, 1D Entering rectangle" (TradingView's blog, 21 August
+ * 2026, its video).
  */
 export const drawingAlertText = (
   symbol: string,
   interval: string,
   condition: DrawingCondition,
 ): string => `${alertPlace(symbol, interval)} ${conditionLabel(condition)}`;
+
+/**
+ * A drawing alert's message until one is typed: the level's own text, when it's on one level that
+ * has some ("Strong resistance", Help Center, Fib retracement and Trend-based fib extension, their
+ * images), else its own text. What a zone's levels' texts do there isn't shown: they do nothing
+ * (provisional, docs/SPEC.md §11).
+ */
+export const drawingMessage = (
+  symbol: string,
+  interval: string,
+  condition: DrawingCondition,
+): string => {
+  const levels = condition.fib?.levels ?? [];
+  const text = levels.length === 1 ? levels[0]?.text.trim() : '';
+  return text || drawingAlertText(symbol, interval, condition);
+};
 
 /**
  * An alert's title as the panel and the pop-up write it: its name, else the price or drawing
@@ -479,7 +722,7 @@ export class TriggerState {
 
   /**
    * Whether an alertcondition() alert triggers on one run of a realtime bar where its condition is
-   * `value` (Help Center, Differences between alert frequencies): Only once, the first time;
+   * `value` (Help Center, Differences between alert frequencies): Once only, the first time;
    * Once per bar, the first time on each bar; Once per bar close, on the bar's closing run; Once
    * per minute, at most once a minute. Every time is a price alert's; on a condition it reads as
    * Once per minute, which TradingView's page puts it with.
@@ -608,7 +851,7 @@ export class PriceWatch {
 }
 
 /**
- * When a price alert triggers, kept between the updates of its live price: Only once, the first
+ * When a price alert triggers, kept between the updates of its live price: Once only, the first
  * time its condition is met (the runner then stops it); Every time, each time it's met, at most
  * once a minute (EVERY_TIME_GAP_MS).
  */

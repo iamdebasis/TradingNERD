@@ -91,8 +91,9 @@ export function AlertsPanel({
         <ul className={styles.list} aria-label="Alert list">
           {alerts.length === 0 && (
             <li className={styles.empty}>
-              No alerts yet. Create one on a symbol’s price, on a line, channel or rectangle drawn
-              on its chart, on a script with alert() or alertcondition() calls, or on a strategy.
+              No alerts yet. Create one on a symbol’s price, on a line, channel, rectangle or Fib
+              level drawn on its chart, on a script with alert() or alertcondition() calls, or on a
+              strategy.
             </li>
           )}
           {alerts.map((alert) => (

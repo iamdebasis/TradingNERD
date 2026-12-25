@@ -8,7 +8,7 @@ import type {
   Time,
 } from 'lightweight-charts';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
-import { ALERT_MARK_RADIUS } from './alertMark';
+import { ALERT_MARK_BELL, ALERT_MARK_HANDS, ALERT_MARK_RADIUS, levelMarkGap } from './alertMark';
 import type {
   AxisPoint,
   DrawingEngine,
@@ -577,11 +577,12 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
   }
 
   /**
-   * A Fib tool (D7a): its bands, its levels' lines, left out round what's written on them, its
-   * trend line over them, then each level's label and text (TradingView's images: the trend line
-   * crosses over the levels, a label over the trend line). The level typed in leaves its text to
-   * the app's field, its label staying; "+ Add text" is in the level's full color, as its GIF of
-   * typing on a level shows it, not half see-through as a line's.
+   * A Fib tool (D7a): its bands, its levels' lines, left out round what's written on them and
+   * round an alert's clock mark (D7b), its trend line over them, then each level's label and text
+   * (TradingView's images: the trend line crosses over the levels, a label over the trend line).
+   * The level typed in leaves its text to the app's field, its label staying; "+ Add text" is in
+   * the level's full color, as its GIF of typing on a level shows it, not half see-through as a
+   * line's.
    */
   private drawFib(ctx: CanvasRenderingContext2D, shape: PlacedShape): void {
     const { drawing } = shape;
@@ -591,7 +592,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
       (shape.levels ?? []).map((level) => [level.index, engine.levelTexts(shape, level)]),
     );
     for (const look of shape.looks) {
-      const gaps = look.level === undefined ? [] : (written.get(look.level)?.gaps ?? []);
+      const texts = look.level === undefined ? [] : (written.get(look.level)?.gaps ?? []);
+      const mark = look.level === undefined ? null : engine.levelMark(shape, look.level);
+      const gaps = mark ? [...texts, levelMarkGap(mark)] : texts;
       strokeLevel(ctx, [look.a, look.b], { ...look, dash: FIB_DASH }, gaps);
     }
     strokeSegments(ctx, shape.lines, { ...drawing.style, dash: FIB_DASH });
@@ -970,31 +973,31 @@ export class DrawingLayer implements ISeriesPrimitive<Time> {
 }
 
 /**
- * A drawing's alert mark (D6b): a disc in the drawing's color, or grey while its alerts are all
- * stopped, with an alarm clock drawn on it in white, its face, hands and two bells. Ours, in
- * TradingView's line style: its own mark isn't documented (provisional, docs/SPEC.md §11).
+ * A drawing's alert mark (D6b): an alarm clock in the drawing's color, or grey while its alerts are
+ * all stopped, its hands cut out of its disc and its bells outside it, as TradingView's (D7b;
+ * alertMark.ts has the measurements). On whole device pixels, so its hands are sharp.
  */
 export function drawAlertMark(ctx: CanvasRenderingContext2D, mark: PlacedAlertMark): void {
-  const { x, y } = mark;
+  const { a: sx, d: sy } = ctx.getTransform();
   ctx.save();
+  ctx.translate(Math.round(mark.x * sx) / sx, Math.round(mark.y * sy) / sy);
   ctx.fillStyle = mark.color;
+  ctx.strokeStyle = mark.color;
   ctx.beginPath();
-  ctx.arc(x, y, ALERT_MARK_RADIUS, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.arc(0, 0, ALERT_MARK_RADIUS, 0, Math.PI * 2);
+  for (const [i, { x, y }] of ALERT_MARK_HANDS.entries()) {
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill('evenodd');
+  const [foot, top] = ALERT_MARK_BELL;
   ctx.lineWidth = 1;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
   ctx.beginPath();
-  // The face, a little low in the disc, under its bells.
-  ctx.arc(x, y + 0.5, 3.25, 0, Math.PI * 2);
-  ctx.moveTo(x, y - 1.25);
-  ctx.lineTo(x, y + 0.5);
-  ctx.lineTo(x + 1.5, y + 0.5);
-  ctx.moveTo(x - 4, y - 3);
-  ctx.lineTo(x - 2.75, y - 4.25);
-  ctx.moveTo(x + 4, y - 3);
-  ctx.lineTo(x + 2.75, y - 4.25);
+  for (const side of [1, -1]) {
+    ctx.moveTo(side * foot.x, foot.y);
+    ctx.lineTo(side * top.x, top.y);
+  }
   ctx.stroke();
   ctx.restore();
 }

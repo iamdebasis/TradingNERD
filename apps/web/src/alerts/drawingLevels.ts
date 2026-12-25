@@ -5,13 +5,16 @@ import {
   crossedUp,
   type DrawingCondition,
   type DrawingOperator,
+  isFibAlertTool,
+  levelPrice,
   type PriceMove,
   priceConditionMet,
 } from './alertModel';
 
 /**
  * Where a drawing alert's drawing is at a bar (D6b): a line's price there, a parallel channel's
- * two lines, a rectangle's bottom and top. A line's `lower` and `upper` are its one price.
+ * two lines, a rectangle's bottom and top, a Fib tool's zone between two levels (D7b). A line's,
+ * and a Fib tool's one level's, `lower` and `upper` are its one price.
  */
 export interface Band {
   lower: number;
@@ -36,9 +39,10 @@ export const isSloped = (tool: DrawingCondition['tool']): boolean =>
  * hours a market is closed left out. The line goes on past its points, as TradingView's alert on a
  * trend line that ended months before shows (Help Center, Trendline, its image of September 2025):
  * a ray and a segment take the whole line, and a channel both of its lines (provisional, §11). A
- * rectangle is its two prices at any time, a horizontal line its price. A vertical line has no
- * price: its alert is a time (verticalCrossed), and so has a line whose two points share a bar's
- * place, which stands on end (null).
+ * rectangle is its two prices at any time, a horizontal line its price, and a Fib retracement's
+ * or Trend-based fib extension's level its price, past its ends too, as a horizontal ray's
+ * (provisional, §11). A vertical line has no price: its alert is a time (verticalCrossed), and so
+ * has a line whose two points share a bar's place, which stands on end (null).
  */
 export class DrawingLevels {
   private readonly map: TimeMap;
@@ -61,8 +65,18 @@ function bandOf(
   condition: DrawingCondition,
   logicalOf: (time: number) => number,
 ): (logical: number) => Band | null {
-  const [a, b, c] = condition.points as [DrawingPoint, DrawingPoint, DrawingPoint];
-  switch (condition.tool) {
+  const { tool, points, fib } = condition;
+  if (isFibAlertTool(tool)) {
+    // The zone's bounds whichever is the higher: moving the drawing can turn them round.
+    const prices = (fib?.levels ?? []).map((level) =>
+      levelPrice({ tool, points, reverse: fib?.reverse ?? false }, level.coeff),
+    );
+    if (prices.length === 0 || !prices.every(Number.isFinite)) return () => null;
+    const band = { lower: Math.min(...prices), upper: Math.max(...prices) };
+    return () => band;
+  }
+  const [a, b, c] = points as [DrawingPoint, DrawingPoint, DrawingPoint];
+  switch (tool) {
     case 'horizontal-line':
     case 'horizontal-ray': {
       const band = { lower: a.price, upper: a.price };

@@ -62,7 +62,8 @@ export interface ToolbarButtons {
   anchor: { pressed: boolean } | null;
   /**
    * Add alert, between Settings and Lock (D6b): one drawing selected alone that can take an alert,
-   * a line, a parallel channel or a rectangle on the price pane (alertModel's takesAlert).
+   * a line, a parallel channel, a rectangle, a Fib retracement or a Trend-based fib extension on
+   * the price pane (alertModel's takesAlert; D7b).
    */
   alert: boolean;
 }

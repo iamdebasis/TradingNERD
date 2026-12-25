@@ -119,7 +119,7 @@ test('an alert on a script’s alert() calls pops up on a live bar, once per bar
   await expect(toasts(page)).toHaveCount(0);
 });
 
-test('an "Only once" alertcondition() alert fills in its message and stops after triggering', async ({
+test('a "Once only" alertcondition() alert fills in its message and stops after triggering', async ({
   page,
   market,
 }) => {
@@ -144,7 +144,7 @@ test('an "Only once" alertcondition() alert fills in its message and stops after
   await expect(create.getByLabel('Message')).toHaveValue(
     '{{ticker}} is above 2 at {{close}} ({{plot_0}})',
   );
-  await expect(create.getByRole('button', { name: 'Trigger' })).toHaveText('Only once');
+  await expect(create.getByRole('button', { name: 'Trigger' })).toHaveText('Once only');
   await create.getByLabel('Alert name').fill('XRP over 2');
   await create.getByRole('button', { name: 'Create' }).click();
 
@@ -178,13 +178,13 @@ test('a price alert starts at the current price, triggers when the live price cr
   await openChart(page);
   await page.getByRole('banner').getByRole('button', { name: 'Alert', exact: true }).click();
   const create = dialog(page);
-  // TradingView's dialog starts on the symbol's price: Crossing, its current price, Only once.
+  // TradingView's dialog starts on the symbol's price: Crossing, its current price, Once only.
   await expect(create.getByRole('button', { name: 'Source' })).toHaveText('XRPUSDT');
   await expect(create.getByRole('button', { name: 'Condition' })).toHaveText('Crossing');
   await expect(create.getByLabel('Value')).toHaveValue('1.2955');
   await expect(create.getByLabel('Message')).toHaveValue('XRPUSDT Crossing 1.2955');
   await choose(page, 'Trigger', 'Every time');
-  await choose(page, 'Trigger', 'Only once');
+  await choose(page, 'Trigger', 'Once only');
   await choose(page, 'Condition', 'Crossing Up');
   await create.getByLabel('Value').fill('1.35');
   // The message follows the condition until it's typed in.
@@ -211,7 +211,7 @@ test('a price alert starts at the current price, triggers when the live price cr
   await expect(toasts(page)).toHaveCount(1);
   await expect(toasts(page).first()).toContainText('Alert on XRPUSDT');
   await expect(toasts(page).first()).toContainText('XRPUSDT Crossing Up 1.3500');
-  // Only once: it stops, and its stream closes.
+  // Once only: it stops, and its stream closes.
   await expect(row).toContainText('Stopped — Triggered');
   await expect.poll(() => market.streams('bars')).toBe(1);
   await panel(page).getByRole('tab', { name: 'Log' }).click();

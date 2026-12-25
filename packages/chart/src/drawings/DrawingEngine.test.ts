@@ -15,7 +15,7 @@ import {
   withCellText,
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { STOPPED_MARK_COLOR } from './alertMark';
+import { type AlertMark, STOPPED_MARK_COLOR } from './alertMark';
 import {
   DrawingEngine,
   type DrawingHost,
@@ -102,6 +102,10 @@ class FakeHost implements DrawingHost {
   }
   setCursor(cursor: string | null) {
     this.cursor = cursor;
+  }
+  tooltip: string | null = null;
+  setTooltip(text: string | null) {
+    this.tooltip = text;
   }
 }
 
@@ -3556,15 +3560,19 @@ describe('Measure and Zoom in (D6a)', () => {
 });
 
 describe('alert marks (D6b)', () => {
-  let opened: string[];
   beforeEach(() => {
-    opened = [];
     engine = new DrawingEngine(host, {
       onEdit: (drawings) => edits.push(drawings),
       onSelect: (selected) => selections.push([...selected]),
-      onAlertMark: (id) => opened.push(id),
       newId: () => `n${++ids}`,
     });
+  });
+
+  const alertOn = (drawing: string, state: AlertMark['state'], level: number | null = null) => ({
+    drawing,
+    level,
+    state,
+    title: `Crossing ${drawing}`,
   });
 
   // A trend line from (105, 300) to (205, 250): its mark 17 px above its middle, (155, 275).
@@ -3591,7 +3599,7 @@ describe('alert marks (D6b)', () => {
       { pane: 'rsi' },
     );
     engine.setDrawings([a, { ...line(), id: 'b' }, rsi]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
     const [mark, ...others] = engine.alertMarksOn(0);
     expect(others).toEqual([]);
     expect(mark?.id).toBe('a');
@@ -3599,119 +3607,136 @@ describe('alert marks (D6b)', () => {
     expect(mark?.y).toBeCloseTo(MARK.y, 6);
     expect(mark?.color).toBe(a.style.color.slice(0, 7));
     expect(mark?.state).toBe('active');
-    engine.setAlertMarks(new Map([['a', 'stopped']]));
+    engine.setAlertMarks([alertOn('a', 'stopped')]);
     expect(engine.alertMarksOn(0)[0]?.color).toBe(STOPPED_MARK_COLOR);
     // An indicator pane's drawing is marked on its own pane alone.
-    engine.setAlertMarks(new Map([['c', 'active']]));
+    engine.setAlertMarks([alertOn('c', 'active')]);
     expect(engine.alertMarksOn(0)).toEqual([]);
     expect(engine.alertMarksOn(1).map((m) => m.id)).toEqual(['c']);
   });
 
   it('shows no mark while its drawing is hidden, or every drawing is', () => {
     engine.setDrawings([{ ...line(), hidden: true }]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
     expect(engine.alertMarksOn(0)).toEqual([]);
     engine.setDrawings([line()]);
     expect(engine.alertMarksOn(0)).toHaveLength(1);
     engine.setSettings({ hideAll: true });
     expect(engine.alertMarksOn(0)).toEqual([]);
-    click(MARK.x, MARK.y);
-    expect(opened).toEqual([]);
+    expect(engine.alertMarkAt(input(MARK.x, MARK.y))).toBeNull();
   });
 
   it('repaints when the marks change, not when the same ones come again', () => {
     engine.setDrawings([line()]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
     const updates = host.updates;
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
     expect(host.updates).toBe(updates);
-    engine.setAlertMarks(new Map([['a', 'stopped']]));
+    engine.setAlertMarks([alertOn('a', 'stopped')]);
     expect(host.updates).toBe(updates + 1);
-    engine.setAlertMarks(new Map());
+    engine.setAlertMarks([{ ...alertOn('a', 'stopped'), title: 'Another' }]);
     expect(host.updates).toBe(updates + 2);
+    engine.setAlertMarks([]);
+    expect(host.updates).toBe(updates + 3);
   });
 
-  it('opens its alert with a click on it, over the drawing under it, which stays unselected', () => {
+  it('takes the pointer within 9 px of its middle, but not where a handle is', () => {
+    engine.setDrawings([line()]);
+    engine.setAlertMarks([alertOn('a', 'active')]);
+    const at = (dx: number, dy: number) => engine.alertMarkAt(input(MARK.x + dx, MARK.y + dy));
+    expect(at(0, 0)?.id).toBe('a');
+    expect(at(0, 0)?.level).toBeNull();
+    expect(at(-8.9, 0)?.id).toBe('a');
+    expect(at(-9.1, 0)).toBeNull();
+    // A short line's mark is beside its end's handle, which a press there takes once it shows.
+    const short = given('a', 'trend-line', [
+      [10, 200],
+      [12, 200],
+    ]);
+    engine.setDrawings([short]);
+    const place = engine.alertMarksOn(0)[0] as { x: number; y: number };
+    const near = input(place.x - 6, place.y + 6);
+    expect(engine.alertMarkAt(near)?.id).toBe('a');
+    click(place.x, 300);
+    expect(engine.selection()).toEqual(['a']);
+    expect(engine.hitTest(0, near.x, near.y)?.handle).toBe(0);
+    expect(engine.alertMarkAt(near)).toBeNull();
+  });
+
+  it('is part of its drawing for a press: it selects and drags it, over the line under it', () => {
     // A horizontal line at 240 runs through the mark's middle (y 260).
     const level = given('h', 'horizontal-line', [[0, 500 - MARK.y]]);
     engine.setDrawings([line(), level]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
-    expect(engine.pointerDown(input(MARK.x + 3, MARK.y - 3))).toBe(true);
-    expect(host.panning).toEqual([false]);
-    engine.pointerUp(input(MARK.x + 3, MARK.y - 3));
-    expect(opened).toEqual(['a']);
-    expect(host.panning).toEqual([false, true]);
-    expect(engine.selection()).toEqual([]);
-    expect(selections).toEqual([]);
+    engine.setAlertMarks([alertOn('a', 'active')]);
+    click(MARK.x + 3, MARK.y - 3);
+    expect(engine.selection()).toEqual(['a']);
     expect(edits).toEqual([]);
+    engine.pointerDown(input(MARK.x, MARK.y));
+    engine.pointerMove(input(MARK.x + 50, MARK.y), true);
+    engine.pointerUp(input(MARK.x + 50, MARK.y));
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.find((d) => d.id === 'a')?.points.map((p) => p.time)).toEqual(
+      line().points.map((p) => p.time + 5 * 60),
+    );
     // Off the mark, the line under it is selected as before.
-    click(MARK.x + 40, MARK.y);
+    click(MARK.x - 40, MARK.y);
     expect(engine.selection()).toEqual(['h']);
-    expect(opened).toEqual(['a']);
-  });
-
-  it('opens nothing when the press is let go off it, or cancelled, and the chart pans again', () => {
-    engine.setDrawings([line()]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
-    engine.pointerDown(input(MARK.x, MARK.y));
-    engine.pointerMove(input(MARK.x + 30, MARK.y), true);
-    engine.pointerUp(input(MARK.x + 30, MARK.y));
-    expect(opened).toEqual([]);
-    expect(host.panning).toEqual([false, true]);
-    engine.pointerDown(input(MARK.x, MARK.y));
-    engine.pointerCancel();
-    engine.pointerUp(input(MARK.x, MARK.y));
-    expect(opened).toEqual([]);
-    expect(host.panning).toEqual([false, true, false, true]);
-    expect(edits).toEqual([]);
   });
 
   it('leaves a press to a tool held, the eraser, and Measure', () => {
     engine.setDrawings([line()]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
+    const at = () => engine.alertMarkAt(input(MARK.x, MARK.y));
     engine.setSettings({ cursor: 'eraser' });
-    click(MARK.x, MARK.y);
+    expect(at()).toBeNull();
     engine.setSettings({ cursor: 'arrow', mode: 'measure' });
-    click(MARK.x, MARK.y);
+    expect(at()).toBeNull();
     engine.setSettings({ mode: null, tool: 'ray' });
-    click(MARK.x, MARK.y);
-    expect(opened).toEqual([]);
-    expect(engine.debug().placing?.tool).toBe('ray');
+    expect(at()).toBeNull();
+    engine.setSettings({ tool: null });
+    expect(at()?.id).toBe('a');
   });
 
-  it('shows a pointer over it, not the drawing’s hover, and the cursor mode’s off it', () => {
+  it('hovered, hovers its drawing and shows its description, until off it or its drawing is dragged', () => {
     // A horizontal line under the mark: hovered off the mark alone.
     engine.setDrawings([line(), given('h', 'horizontal-line', [[0, 500 - MARK.y]])]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
     engine.setSettings({ cursor: 'cross' });
     engine.pointerMove(input(MARK.x, MARK.y), false);
     expect(host.cursor).toBe('pointer');
-    expect(engine.debug().hover).toBeNull();
+    expect(host.tooltip).toBe('Crossing a');
+    expect(engine.debug().hover).toBe('a');
+    // Its words change with its alert's.
+    engine.setAlertMarks([{ ...alertOn('a', 'active'), title: 'Less Than a' }]);
+    expect(host.tooltip).toBe('Less Than a');
     engine.pointerMove(input(MARK.x + 40, MARK.y), false);
     expect(engine.debug().hover).toBe('h');
+    expect(host.tooltip).toBeNull();
     engine.pointerMove(input(600, 50), false);
     expect(host.cursor).toBe('crosshair');
-    // Its alerts gone, the mark's pointer goes with it.
+    // Its alerts gone, its description goes with it.
     engine.pointerMove(input(MARK.x, MARK.y), false);
-    engine.setAlertMarks(new Map());
-    expect(host.cursor).toBe('crosshair');
+    engine.setAlertMarks([]);
+    expect(host.tooltip).toBeNull();
+    // Dragging the drawing by it: none.
+    engine.setAlertMarks([alertOn('a', 'active')]);
+    engine.pointerMove(input(MARK.x, MARK.y), false);
+    expect(host.tooltip).toBe('Crossing a');
+    engine.pointerDown(input(MARK.x, MARK.y));
+    engine.pointerMove(input(MARK.x + 10, MARK.y), true);
+    expect(host.tooltip).toBeNull();
+    engine.pointerUp(input(MARK.x + 10, MARK.y));
   });
 
-  it('opens the topmost of two marks in one place', () => {
+  it('takes the topmost of two marks in one place', () => {
     engine.setDrawings([line(), { ...line(), id: 'b' }]);
-    engine.setAlertMarks(
-      new Map([
-        ['a', 'active'],
-        ['b', 'active'],
-      ]),
-    );
-    click(MARK.x, MARK.y);
-    expect(opened).toEqual(['b']);
+    engine.setAlertMarks([alertOn('a', 'active'), alertOn('b', 'active')]);
+    expect(engine.alertMarkAt(input(MARK.x, MARK.y))?.id).toBe('b');
   });
 
   it('marks a vertical line on its own pane alone, though it crosses every pane', () => {
     engine.setDrawings([given('v', 'vertical-line', [[30, 200]])]);
-    engine.setAlertMarks(new Map([['v', 'active']]));
+    engine.setAlertMarks([alertOn('v', 'active')]);
     // Left of it, halfway down its pane: x 305 − 17.
     expect(engine.alertMarksOn(0).map(({ id, x, y }) => ({ id, x, y }))).toEqual([
       { id: 'v', x: 288, y: 250 },
@@ -3722,7 +3747,7 @@ describe('alert marks (D6b)', () => {
 
   it('follows its drawing while the drawing is dragged', () => {
     engine.setDrawings([line()]);
-    engine.setAlertMarks(new Map([['a', 'active']]));
+    engine.setAlertMarks([alertOn('a', 'active')]);
     engine.pointerDown(input(155, 275));
     engine.pointerMove(input(205, 275), true);
     const [mark] = engine.alertMarksOn(0);
@@ -3789,6 +3814,164 @@ describe('the Fib retracement, extension and channel (D7a)', () => {
     if (!level) throw new Error(`no level ${index}`);
     return engine.levelTexts(shape, level);
   };
+
+  describe('their alerts’ marks, one a level (D7b)', () => {
+    const alertOn = (coeff: number, state: AlertMark['state'] = 'active'): AlertMark => ({
+      drawing: 'f',
+      level: indexOf(coeff),
+      state,
+      title: `Crossing ${coeff}`,
+    });
+
+    it('sit past their levels’ right ends, each in its level’s color, grey while stopped', () => {
+      const drawing = fib();
+      engine.setDrawings([drawing]);
+      engine.setAlertMarks([alertOn(0.5), alertOn(1, 'stopped')]);
+      expect(engine.alertMarksOn(0)).toEqual([
+        {
+          id: 'f',
+          level: HALF,
+          x: 319,
+          y: 300,
+          color: drawing.style.levels[HALF]?.color,
+          state: 'active',
+          title: 'Crossing 0.5',
+        },
+        {
+          id: 'f',
+          level: indexOf(1),
+          x: 319,
+          y: 400,
+          color: STOPPED_MARK_COLOR,
+          state: 'stopped',
+          title: 'Crossing 1',
+        },
+      ]);
+      expect(engine.alertMarkAt(input(319, 300))?.level).toBe(HALF);
+      expect(engine.alertMarkAt(input(319, 400))?.level).toBe(indexOf(1));
+      expect(engine.alertMarkAt(input(319, 350))).toBeNull();
+      // The line is left out round each mark alone.
+      const shape = shapeOn('f');
+      expect(engine.levelMark(shape, HALF)).toEqual({ x: 319, y: 300 });
+      expect(engine.levelMark(shape, indexOf(0))).toBeNull();
+    });
+
+    it('go with their level: hidden, extended to the pane’s edge, or reversed', () => {
+      engine.setDrawings([fib(only(0, 1))]);
+      engine.setAlertMarks([alertOn(0.5)]);
+      expect(engine.alertMarksOn(0)).toEqual([]);
+      // Hidden among shown ones, it takes no other's place.
+      engine.setDrawings([fib()]);
+      engine.setAlertMarks([alertOn(0.236)]);
+      expect(engine.alertMarksOn(0)).toEqual([]);
+      engine.setAlertMarks([alertOn(0.5)]);
+      engine.setDrawings([
+        fib((style) => {
+          style.extendRight = true;
+        }),
+      ]);
+      // The pane is 800 px wide: 18 px inside its edge.
+      expect(engine.alertMarksOn(0)[0]).toMatchObject({ x: 782, y: 300 });
+      engine.setDrawings([
+        fib((style) => {
+          style.fib.reverse = true;
+        }),
+      ]);
+      engine.setAlertMarks([alertOn(1)]);
+      expect(engine.alertMarksOn(0)[0]).toMatchObject({ x: 319, y: 200 });
+    });
+
+    it('repaint when one goes to another level, its words the same', () => {
+      engine.setDrawings([fib()]);
+      engine.setAlertMarks([{ ...alertOn(0.5), title: 'Mine' }]);
+      const painted = host.updates;
+      engine.setAlertMarks([{ ...alertOn(0.5), title: 'Mine' }]);
+      expect(host.updates).toBe(painted);
+      engine.setAlertMarks([{ ...alertOn(1), title: 'Mine' }]);
+      expect(host.updates).toBe(painted + 1);
+    });
+
+    it('type nothing when clicked, though the level under them is typed on', () => {
+      engine.setDrawings([fib()]);
+      engine.setAlertMarks([alertOn(0.5)]);
+      click(205, 300);
+      expect(engine.selection()).toEqual(['f']);
+      typed = [];
+      click(319, 300);
+      expect(typed).toEqual([]);
+      expect(engine.selection()).toEqual(['f']);
+    });
+  });
+
+  describe('removing one level (D7b)', () => {
+    /** Each level's row that shows, in the last save's drawing. */
+    const shownIn = (drawings: readonly Drawing[], id = 'f') =>
+      drawings
+        .find((drawing) => drawing.id === id)
+        ?.style.levels.flatMap((level) => (level.visible ? [level.coeff] : []));
+
+    it('the Eraser with Ctrl or ⌘ on a level hides that level alone, in one change', () => {
+      engine.setDrawings([fib()]);
+      engine.setSettings({ cursor: 'eraser' });
+      engine.pointerDown(input(250, 301, { mod: true }));
+      engine.pointerUp(input(250, 301, { mod: true }));
+      expect(edits).toHaveLength(1);
+      expect(shownIn(lastEdit())).toEqual([0, 1]);
+      // Its handles too are on levels: on the first point, level 1.
+      engine.pointerDown(input(105, 400, { mod: true }));
+      engine.pointerUp(input(105, 400, { mod: true }));
+      expect(shownIn(lastEdit())).toEqual([0]);
+      // Without the key, the whole drawing goes, as before.
+      click(250, 200);
+      expect(lastEdit()).toEqual([]);
+    });
+
+    it('leaves the drawing whole off its levels: on its trend line, or on another tool', () => {
+      const line = given('l', 'horizontal-line', [[0, 50]]);
+      engine.setDrawings([fib(), line]);
+      engine.setSettings({ cursor: 'eraser' });
+      // Its trend line, halfway between two levels.
+      engine.pointerDown(input(155, 350, { mod: true }));
+      engine.pointerUp(input(155, 350, { mod: true }));
+      expect(edits).toEqual([]);
+      // Another tool has no levels: the Eraser takes it whole, with the key or not.
+      engine.pointerDown(input(600, 450, { mod: true }));
+      engine.pointerUp(input(600, 450, { mod: true }));
+      expect(lastEdit().map((drawing) => drawing.id)).toEqual(['f']);
+    });
+
+    it('works without the Eraser too, on every Fib tool, but not on a locked drawing', () => {
+      const at50 = input(250, 300);
+      engine.setDrawings([{ ...fib(), locked: true }]);
+      expect(engine.removeLevel(at50)).toBe(false);
+      engine.setDrawings([fib()]);
+      engine.setSettings({ lockAll: true });
+      expect(engine.removeLevel(at50)).toBe(false);
+      engine.setSettings({ lockAll: false, tool: 'ray' });
+      expect(engine.removeLevel(at50)).toBe(false);
+      engine.setSettings({ tool: null });
+      expect(edits).toEqual([]);
+      expect(engine.removeLevel(at50)).toBe(true);
+      expect(shownIn(lastEdit())).toEqual([0, 1]);
+      expect(engine.removeLevel(input(600, 100))).toBe(false);
+      for (const tool of ['trend-based-fib-extension', 'fib-channel'] as const) {
+        const three = styled(
+          given('t', tool, [
+            [10, 100],
+            [30, 300],
+            [40, 200],
+          ]),
+          only(0, 1),
+        );
+        engine.setDrawings([three]);
+        const look = shapeOn('t').looks.find((item) => item.level === 0) ?? shapeOn('t').looks[0];
+        const { a, b } = look as { a: { x: number; y: number }; b: { x: number; y: number } };
+        const middle = input((a.x * 3 + b.x) / 4, (a.y * 3 + b.y) / 4);
+        expect(engine.removeLevel(middle)).toBe(true);
+        expect(shownIn(lastEdit(), 't')).toHaveLength(1);
+      }
+    });
+  });
 
   describe('placing', () => {
     it('places a retracement with two clicks or a drag, and doesn’t start typing', () => {

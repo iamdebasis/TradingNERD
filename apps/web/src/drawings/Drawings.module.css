@@ -494,10 +494,12 @@
 /*
  * The anchor while its drawing is anchored (D5a): TradingView's light theme fills it #2E2E2E with
  * a white anchor (its image of a table's toolbar, 2025: a 34 px square, measured); ours is the
- * dark theme's same inverted look, as a checked menu row has it (provisional, §11).
+ * dark theme's same inverted look, as a checked menu row has it (provisional, §11). The alert
+ * button while its drawing has an alert, too (D7b): #282828 with a white clock in TradingView's
+ * light theme (its video of 27 May 2026).
  */
-.anchorTool[aria-pressed="true"],
-.anchorTool[aria-pressed="true"]:hover {
+.invertedTool:is([aria-pressed="true"], [data-set]),
+.invertedTool:is([aria-pressed="true"], [data-set]):hover {
   background: var(--color-bright);
   color: var(--color-bg);
 }

@@ -1,4 +1,10 @@
-import { type Bar, type DrawingPoint, newDrawing } from '@tradingnerd/core';
+import {
+  type Bar,
+  type Drawing,
+  type DrawingLevel,
+  type DrawingPoint,
+  newDrawing,
+} from '@tradingnerd/core';
 import {
   type ContextData,
   compileScript,
@@ -13,6 +19,7 @@ import {
   type AlertDef,
   type AlertTool,
   alertDrawing,
+  alertOn,
   alertTitle,
   conditionLabel,
   type DrawingCondition,
@@ -20,10 +27,18 @@ import {
   drawingAlertMarks,
   drawingAlertText,
   drawingConditionOf,
+  drawingMessage,
   drawingOperators,
   drawingTitle,
+  drawingWord,
+  firstLevels,
   isAlertTool,
+  isZoneOperator,
+  levelRows,
   markAlert,
+  markRow,
+  NO_LEVELS,
+  offeredLevels,
   takesAlert,
 } from './alertModel';
 import { ALERTS_KEY, AlertStore, type NewAlert } from './alertStore';
@@ -159,8 +174,7 @@ const condition = (
   tool: AlertTool,
   operator: DrawingOperator,
   points: DrawingPoint[],
-  name = '',
-): DrawingCondition => ({ kind: 'drawing', drawing: 'd1', tool, operator, name, points });
+): DrawingCondition => ({ kind: 'drawing', drawing: 'd1', tool, operator, points });
 
 const def = (c: DrawingCondition, overrides: Partial<AlertDef> = {}): AlertDef => ({
   id: 'a1',
@@ -368,15 +382,15 @@ describe('the alert runner, on a drawing alert', () => {
     const feed = fakeFeed(daily([90, 91, 92, 93, 99]));
     const { r, fired } = runner(feed);
     r.setAlerts([
-      def(condition('horizontal-line', 'crossing', [pt(0, 100)], 'Neckline'), {
+      def(condition('horizontal-line', 'crossing', [pt(0, 100)]), {
         message: '{{ticker}} at {{close}}',
       }),
-      def(condition('horizontal-line', 'crossing', [pt(0, 100)], 'Neckline'), { id: 'a2' }),
+      def(condition('horizontal-line', 'crossing', [pt(0, 100)]), { id: 'a2' }),
     ]);
     feed.tick(100.5);
     expect(fired.map((f) => f.message)).toEqual([
       'BTCUSDT at 100.5',
-      'BTCUSDT, 1D Crossing Neckline',
+      'BTCUSDT, 1D Crossing horizontal line',
     ]);
   });
 
@@ -386,11 +400,10 @@ describe('the alert runner, on a drawing alert', () => {
     const alert = def(condition('horizontal-line', 'crossing', [pt(0, 100)]), { trigger: 'bar' });
     r.setAlerts([alert]);
     expect(errors).toEqual([null]);
-    const renamed = condition('horizontal-line', 'crossing', [pt(0, 100)], 'Neckline');
-    r.setAlerts([{ ...alert, name: 'Mine', condition: renamed }]);
+    r.setAlerts([{ ...alert, name: 'Mine', message: 'Neckline' }]);
     expect(errors).toEqual([null]);
     feed.tick(100.5);
-    expect(fired.map((f) => f.message)).toEqual(['BTCUSDT, 1D Crossing Neckline']);
+    expect(fired.map((f) => f.message)).toEqual(['Neckline']);
     // Moved to 105: it restarts, its first price crossing nothing.
     r.setAlerts([{ ...alert, condition: condition('horizontal-line', 'crossing', [pt(0, 105)]) }]);
     expect(errors).toEqual([null, null]);
@@ -445,7 +458,7 @@ it('keeps older bars that came in while it ran, the line still on the same bars'
 });
 
 describe('a drawing alert’s words', () => {
-  it('takes the eight tools TradingView takes, each with its operators', () => {
+  it('takes the ten tools TradingView takes, each with its operators', () => {
     expect(ALERT_TOOLS).toEqual([
       'trend-line',
       'ray',
@@ -455,8 +468,10 @@ describe('a drawing alert’s words', () => {
       'vertical-line',
       'parallel-channel',
       'rectangle',
+      'fib-retracement',
+      'trend-based-fib-extension',
     ]);
-    expect(isAlertTool('fib-retracement')).toBe(false);
+    expect(isAlertTool('fib-channel')).toBe(false);
     const labels = (tool: AlertTool) => drawingOperators(tool).map((op) => op.label);
     expect(labels('trend-line')).toEqual([
       'Crossing',
@@ -482,17 +497,20 @@ describe('a drawing alert’s words', () => {
     ]);
   });
 
-  it('names its condition by the operator and the drawing, or the drawing’s own name', () => {
-    const on = (tool: AlertTool, operator: DrawingOperator, name = '') =>
-      conditionLabel(condition(tool, operator, [], name));
+  it('names its condition by the operator and the drawing’s tool', () => {
+    const on = (tool: AlertTool, operator: DrawingOperator) =>
+      conditionLabel(condition(tool, operator, []));
     expect(on('trend-line', 'crossing')).toBe('Crossing trendline');
     expect(on('extended-line', 'crossing_down')).toBe('Crossing Down extended line');
     expect(on('parallel-channel', 'entering')).toBe('Entering parallel channel');
     expect(on('rectangle', 'greater_than')).toBe('Greater Than rectangle');
     expect(on('rectangle', 'inside')).toBe('Inside rectangle');
-    expect(on('horizontal-line', 'crossing', 'Neckline')).toBe('Crossing Neckline');
     expect(drawingTitle(condition('ray', 'crossing', []))).toBe('Ray');
-    expect(drawingTitle(condition('ray', 'crossing', [], 'Support'))).toBe('Support');
+    // A drawing renamed keeps its tool's name in its alerts ("resistance zone" is "Rectangle" in
+    // TradingView's video of 21 August 2026).
+    const named = { ...newDrawing('r', 'rectangle', [pt(0, 1), pt(1, 2)]), name: 'resistance' };
+    expect(drawingTitle(named)).toBe('Rectangle');
+    expect(drawingWord(named)).toBe('rectangle');
     const alert = def(condition('trend-line', 'crossing_up', RISING), { interval: '60' });
     expect(alertTitle(alert)).toBe('BTCUSDT, 1h Crossing Up trendline');
   });
@@ -502,7 +520,7 @@ describe('the drawings an alert can be on', () => {
   const line = newDrawing('line-1', 'trend-line', [pt(0, 100), pt(2, 102)]);
   const level = newDrawing('level-1', 'horizontal-line', [pt(1, 101)]);
 
-  it('are the eight tools on the price pane, their points whole', () => {
+  it('are the ten tools on the price pane, their points whole', () => {
     expect(takesAlert(line)).toBe(true);
     expect(takesAlert(level)).toBe(true);
     expect(takesAlert({ ...line, pane: 'rsi-2' })).toBe(false);
@@ -525,19 +543,257 @@ describe('the drawings an alert can be on', () => {
     expect(alertDrawing([{ ...line, pane: 'rsi-2' }], ['line-1'])).toBeNull();
   });
 
-  it('give the alert their shape and name as they are, a copy of the points', () => {
-    const named = { ...line, name: 'Neckline' };
-    const made = drawingConditionOf(named, 'crossing_up');
+  it('give the alert their shape as it is, a copy of the points', () => {
+    const made = drawingConditionOf(line, 'crossing_up');
     expect(made).toEqual({
       kind: 'drawing',
       drawing: 'line-1',
       tool: 'trend-line',
       operator: 'crossing_up',
-      name: 'Neckline',
       points: [pt(0, 100), pt(2, 102)],
     });
-    expect(made.points).not.toBe(named.points);
-    expect(made.points[0]).not.toBe(named.points[0]);
+    expect(made?.points).not.toBe(line.points);
+    expect(made?.points[0]).not.toBe(line.points[0]);
+  });
+});
+
+describe('an alert on a Fib retracement or extension (D7b)', () => {
+  /** A retracement from 100 to 200, so level 0 is at 200 and level 1 at 100, 0.5 at 150. */
+  const fib = (edit: (levels: DrawingLevel[]) => void = () => {}, reverse = false): Drawing => {
+    const made = newDrawing('f', 'fib-retracement', [pt(0, 100), pt(4, 200)]);
+    const levels = structuredClone(made.style.levels);
+    edit(levels);
+    return {
+      ...made,
+      style: { ...made.style, levels, fib: { ...made.style.fib, reverse } },
+    };
+  };
+  const rowOf = (coeff: number) => fib().style.levels.findIndex((level) => level.coeff === coeff);
+  const coeffs = (drawing: Drawing, rows: readonly number[]) =>
+    rows.map((row) => drawing.style.levels[row]?.coeff);
+  const only =
+    (...shown: number[]) =>
+    (levels: DrawingLevel[]) => {
+      for (const level of levels) level.visible = shown.includes(level.coeff);
+    };
+  const made = (drawing: Drawing, operator: DrawingOperator, rows?: number[]) =>
+    drawingConditionOf(drawing, operator, rows) as DrawingCondition;
+
+  it('has nine operators in TradingView’s order and words, four of them on a zone', () => {
+    for (const tool of ['fib-retracement', 'trend-based-fib-extension'] as const) {
+      expect(drawingOperators(tool).map((op) => op.label)).toEqual([
+        'Crossing',
+        'Crossing Up',
+        'Crossing Down',
+        'Greater Than',
+        'Less Than',
+        'Entering Channel',
+        'Exiting Channel',
+        'Inside Channel',
+        'Outside Channel',
+      ]);
+    }
+    expect(drawingOperators('fib-retracement').map((op) => isZoneOperator(op.value))).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('starts on 0.5, or on the middle level shown; a zone on 0.618 and 0.382, the higher first', () => {
+    expect(coeffs(fib(), firstLevels(fib(), 'crossing'))).toEqual([0.5]);
+    // From 100 up to 200, 0.382 is the higher price (161.8), 0.618 the lower.
+    expect(coeffs(fib(), firstLevels(fib(), 'entering'))).toEqual([0.382, 0.618]);
+    // Drawn down, or reversed, it's the other way round, as TradingView's image has them.
+    const down = { ...fib(), points: [pt(0, 200), pt(4, 100)] };
+    expect(coeffs(down, firstLevels(down, 'inside'))).toEqual([0.618, 0.382]);
+    const reversed = fib(() => {}, true);
+    expect(coeffs(reversed, firstLevels(reversed, 'inside'))).toEqual([0.618, 0.382]);
+    const without = fib(only(0, 0.236, 0.786, 1));
+    expect(coeffs(without, firstLevels(without, 'crossing'))).toEqual([0.236]);
+    expect(coeffs(without, firstLevels(without, 'entering'))).toEqual([0.236, 0.786]);
+    const one = fib(only(0.786));
+    expect(coeffs(one, firstLevels(one, 'less_than'))).toEqual([0.786]);
+    expect(firstLevels(one, 'outside')).toEqual([]);
+    expect(drawingConditionOf(one, 'outside')).toBeNull();
+    expect(firstLevels(fib(only()), 'crossing')).toEqual([]);
+    expect(drawingConditionOf(fib(only()), 'crossing')).toBeNull();
+  });
+
+  it('keeps its level, or its zone’s two, with their texts and the drawing’s Reverse', () => {
+    const drawing = fib((levels) => {
+      (levels[rowOf(0.5)] as DrawingLevel).text = 'Strong resistance';
+    }, true);
+    expect(made(drawing, 'crossing').fib).toEqual({
+      levels: [{ row: rowOf(0.5), coeff: 0.5, text: 'Strong resistance' }],
+      reverse: true,
+    });
+    expect(made(drawing, 'exiting', [rowOf(1), rowOf(0.236)]).fib?.levels).toEqual([
+      { row: rowOf(1), coeff: 1, text: '' },
+      { row: rowOf(0.236), coeff: 0.236, text: '' },
+    ]);
+    // As many as its operator needs.
+    expect(drawingConditionOf(drawing, 'exiting', [rowOf(1)])).toBeNull();
+    expect(drawingConditionOf(drawing, 'crossing', [rowOf(1), rowOf(0)])).toBeNull();
+  });
+
+  it('offers the drawing’s shown levels in its settings’ order, and those the alert is on', () => {
+    const drawing = fib(only(1, 0.618, 0));
+    const listed = (levels: readonly { coeff: number }[]) => levels.map((level) => level.coeff);
+    expect(listed(offeredLevels(drawing))).toEqual([0, 0.618, 1]);
+    const hidden = { row: rowOf(0.5), coeff: 0.5, text: '' };
+    expect(listed(offeredLevels(drawing, [hidden]))).toEqual([0, 0.5, 0.618, 1]);
+    // Its drawing not loaded: the alert's own.
+    expect(offeredLevels(null, [hidden])).toEqual([hidden]);
+  });
+
+  it('goes on the levels chosen while they’re offered, a zone never on one level twice', () => {
+    const drawing = fib(only(0, 0.382, 0.618, 1));
+    const offered = offeredLevels(drawing);
+    const rows = (operator: DrawingOperator, chosen: Partial<typeof NO_LEVELS>) =>
+      coeffs(drawing, levelRows(drawing, offered, operator, { ...NO_LEVELS, ...chosen }));
+    expect(rows('crossing', {})).toEqual([0.382]);
+    expect(rows('crossing', { single: rowOf(1) })).toEqual([1]);
+    // One since hidden: its first one.
+    expect(rows('crossing', { single: rowOf(0.5) })).toEqual([0.382]);
+    expect(rows('entering', {})).toEqual([0.382, 0.618]);
+    expect(rows('entering', { upper: rowOf(0) })).toEqual([0, 0.618]);
+    expect(rows('entering', { lower: rowOf(1) })).toEqual([0.382, 1]);
+    expect(rows('entering', { upper: rowOf(1), lower: rowOf(0) })).toEqual([1, 0]);
+    expect(rows('entering', { upper: rowOf(0.618) })[0]).toBe(0.618);
+    expect(new Set(rows('entering', { upper: rowOf(0.618) })).size).toBe(2);
+    expect(rows('entering', { lower: rowOf(0.382) })[1]).toBe(0.382);
+    expect(new Set(rows('entering', { lower: rowOf(0.382) })).size).toBe(2);
+    expect(new Set(rows('entering', { upper: rowOf(1), lower: rowOf(1) })).size).toBe(2);
+    // Without its drawing, among its own.
+    const own = [
+      { row: 3, coeff: 0.382, text: '' },
+      { row: 5, coeff: 0.618, text: '' },
+    ];
+    expect(levelRows(null, own, 'inside', { ...NO_LEVELS, upper: 5, lower: 3 })).toEqual([5, 3]);
+    expect(levelRows(null, own, 'crossing', { ...NO_LEVELS, upper: 5, lower: 3 })).toEqual([3]);
+    expect(levelRows(null, own.slice(1), 'inside', NO_LEVELS)).toEqual([]);
+  });
+
+  it('is named by its operator, tool and levels; its message is its one level’s text', () => {
+    const words = (c: DrawingCondition) => drawingAlertText('NASDAQ:AAPL', '1D', c);
+    expect(words(made(fib(), 'crossing'))).toBe('AAPL, 1D Crossing Fib retracement level 0.5');
+    expect(words(made(fib(), 'entering'))).toBe(
+      'AAPL, 1D Entering Channel Fib retracement levels 0.382 and 0.618',
+    );
+    const extension = newDrawing('e', 'trend-based-fib-extension', [
+      pt(0, 100),
+      pt(2, 200),
+      pt(3, 150),
+    ]);
+    expect(words(made(extension, 'crossing_up', [rowOf(1)]))).toBe(
+      'AAPL, 1D Crossing Up trend-based fib extension level 1',
+    );
+    const named = fib((levels) => {
+      (levels[rowOf(0.5)] as DrawingLevel).text = ' Strong resistance ';
+      (levels[rowOf(0.382)] as DrawingLevel).text = 'Zone';
+      (levels[rowOf(0.618)] as DrawingLevel).text = 'Zone';
+    });
+    const message = (operator: DrawingOperator) =>
+      drawingMessage('NASDAQ:AAPL', '1D', made(named, operator));
+    // "Strong resistance", as its level's text is, in TradingView's image.
+    expect(message('crossing')).toBe('Strong resistance');
+    expect(message('entering')).toBe(
+      'AAPL, 1D Entering Channel Fib retracement levels 0.382 and 0.618',
+    );
+    expect(drawingMessage('NASDAQ:AAPL', '1D', made(fib(), 'crossing'))).toBe(
+      'AAPL, 1D Crossing Fib retracement level 0.5',
+    );
+  });
+
+  it('has its clock mark on its level, a zone’s on its higher one, one mark a level', () => {
+    const on = (id: string, c: DrawingCondition, status: AlertDef['status'] = 'active') =>
+      def(c, { id, status });
+    expect(markRow(made(fib(), 'crossing'))).toBe(rowOf(0.5));
+    expect(markRow(made(fib(), 'inside'))).toBe(rowOf(0.382));
+    expect(markRow(made(fib(), 'inside', [rowOf(1), rowOf(0)]))).toBe(rowOf(0));
+    expect(markRow(condition('rectangle', 'inside', [pt(0, 1), pt(1, 2)]))).toBeNull();
+    const alerts = [
+      on('a', made(fib(), 'crossing'), 'triggered'),
+      on('b', made(fib(), 'crossing', [rowOf(1)]), 'triggered'),
+      on('c', made(fib(), 'greater_than')),
+      on('d', made(fib(), 'entering')),
+    ];
+    expect(
+      drawingAlertMarks(alerts, 'BINANCE:BTCUSDT').map(({ drawing, level, state }) => [
+        drawing,
+        level,
+        state,
+      ]),
+    ).toEqual([
+      ['f', rowOf(0.5), 'active'],
+      ['f', rowOf(1), 'stopped'],
+      ['f', rowOf(0.382), 'active'],
+    ]);
+    const at = (coeff: number) => markAlert(alerts, 'BINANCE:BTCUSDT', 'f', rowOf(coeff))?.id;
+    expect([at(0.5), at(1), at(0.382), at(0.618)]).toEqual(['c', 'b', 'd', undefined]);
+    expect(alertOn(alerts, 'BINANCE:BTCUSDT', 'f')?.id).toBe('c');
+  });
+
+  it('is on a retracement or an extension with a level that shows, not on a Fib channel', () => {
+    expect(takesAlert(fib())).toBe(true);
+    expect(takesAlert(fib(only()))).toBe(false);
+    expect(takesAlert({ ...fib(), pane: 'rsi-2' })).toBe(false);
+    const three = [pt(0, 100), pt(2, 200), pt(3, 150)];
+    expect(takesAlert(newDrawing('e', 'trend-based-fib-extension', three))).toBe(true);
+    expect(takesAlert(newDrawing('c', 'fib-channel', three))).toBe(false);
+  });
+
+  it('triggers at its level’s price, and a zone’s as the price enters between its two', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 140]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([
+      def(made(fib(), 'crossing'), { id: 'half' }),
+      def(made(fib(), 'entering'), { id: 'zone' }),
+      def(made(fib(), 'less_than', [rowOf(1)]), { id: 'under' }),
+    ]);
+    // 0.618 is at 138.2, under the price: it's in the zone already.
+    feed.tick(149);
+    expect(fired).toEqual([]);
+    feed.tick(150);
+    expect(fired.map((f) => f.alert)).toEqual(['half']);
+    expect(fired[0]?.message).toBe('BTCUSDT, 1D Crossing Fib retracement level 0.5');
+    feed.tick(165);
+    feed.tick(161);
+    expect(fired.map((f) => f.alert)).toEqual(['half', 'zone']);
+    feed.tick(99.9);
+    expect(fired.map((f) => f.alert)).toEqual(['half', 'zone', 'under']);
+  });
+
+  it('runs on when its level’s text changes, and afresh when its price does', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 140]));
+    const { r, fired, errors } = runner(feed);
+    const alert = def(made(fib(), 'crossing'), { trigger: 'bar' });
+    r.setAlerts([alert]);
+    const text = fib((levels) => {
+      (levels[rowOf(0.5)] as DrawingLevel).text = 'Half';
+    });
+    r.setAlerts([{ ...alert, condition: made(text, 'crossing') }]);
+    expect(errors).toEqual([null]);
+    feed.tick(151);
+    expect(fired.map((f) => f.message)).toEqual(['Half']);
+    r.setAlerts([
+      {
+        ...alert,
+        condition: made(
+          fib(() => {}, true),
+          'crossing',
+          [rowOf(0.236)],
+        ),
+      },
+    ]);
+    expect(errors).toEqual([null, null]);
   });
 });
 
@@ -562,11 +818,20 @@ describe('the clock marks of a chart’s drawings', () => {
         condition: { kind: 'price', operator: 'crossing', value: 100, precision: 2 },
       } as AlertDef,
     ];
-    expect([...drawingAlertMarks(alerts, 'binance:btcusdt')]).toEqual([
-      ['line-1', 'active'],
-      ['line-2', 'stopped'],
+    const title = 'BTCUSDT, 1D Crossing trendline';
+    expect(drawingAlertMarks(alerts, 'binance:btcusdt')).toEqual([
+      // Its tooltip names each of its alerts, one a line.
+      { drawing: 'line-1', level: null, state: 'active', title: `${title}\n${title}\n${title}` },
+      { drawing: 'line-2', level: null, state: 'stopped', title },
     ]);
-    expect([...drawingAlertMarks(alerts, 'BINANCE:ETHUSDT')]).toEqual([['line-3', 'active']]);
+    expect(drawingAlertMarks(alerts, 'BINANCE:ETHUSDT')).toEqual([
+      {
+        drawing: 'line-3',
+        level: null,
+        state: 'active',
+        title: 'ETHUSDT, 1D Crossing trendline',
+      },
+    ]);
   });
 
   it('open the drawing’s first active alert, else its first', () => {
@@ -576,10 +841,14 @@ describe('the clock marks of a chart’s drawings', () => {
       on('c', 'line-2', 'stopped'),
       on('d', 'line-2', 'triggered'),
     ];
-    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'line-1')?.id).toBe('b');
-    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'line-2')?.id).toBe('c');
-    expect(markAlert(alerts, 'BINANCE:ETHUSDT', 'line-1')).toBeNull();
-    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'gone')).toBeNull();
+    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'line-1', null)?.id).toBe('b');
+    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'line-2', null)?.id).toBe('c');
+    expect(markAlert(alerts, 'BINANCE:ETHUSDT', 'line-1', null)).toBeNull();
+    expect(markAlert(alerts, 'BINANCE:BTCUSDT', 'gone', null)).toBeNull();
+    // The toolbar's alert button is lit by an active one alone.
+    expect(alertOn(alerts, 'BINANCE:BTCUSDT', 'line-1')?.id).toBe('b');
+    expect(alertOn(alerts, 'BINANCE:BTCUSDT', 'line-2')).toBeNull();
+    expect(alertOn(alerts, 'BINANCE:ETHUSDT', 'line-1')).toBeNull();
   });
 });
 
@@ -604,7 +873,7 @@ describe('drawing alerts in the store', () => {
     symbol: 'BINANCE:BTCUSDT',
     interval: '1D',
     script: null,
-    condition: condition('trend-line', 'crossing', RISING, 'Neckline'),
+    condition: condition('trend-line', 'crossing', RISING),
     trigger: 'bar',
     message: '',
     popup: true,
@@ -621,6 +890,57 @@ describe('drawing alerts in the store', () => {
     expect(new AlertStore().get().alerts).toEqual([alert, channel]);
   });
 
+  it('keep a Fib tool’s level or zone, and leave out one whose levels don’t fit its operator', () => {
+    const drawing = newDrawing('f', 'fib-retracement', [pt(0, 100), pt(4, 200)]);
+    const store = new AlertStore();
+    const one = store.create(
+      made({ condition: drawingConditionOf(drawing, 'crossing') as DrawingCondition }),
+    );
+    const zone = store.create(
+      made({ condition: drawingConditionOf(drawing, 'entering') as DrawingCondition }),
+    );
+    const reversed = structuredClone(drawing);
+    reversed.style.fib.reverse = true;
+    const turned = store.create(
+      made({ condition: drawingConditionOf(reversed, 'crossing') as DrawingCondition }),
+    );
+    expect(new AlertStore().get().alerts).toEqual([one, zone, turned]);
+    expect((turned.condition as DrawingCondition).fib?.reverse).toBe(true);
+    const bad = (alert: AlertDef, fib: unknown) => ({
+      ...alert,
+      condition: { ...alert.condition, fib },
+    });
+    const level = { row: 4, coeff: 0.5, text: '' };
+    stored.set(
+      ALERTS_KEY,
+      JSON.stringify([
+        bad(one, undefined),
+        bad(one, { levels: [level, { ...level, row: 5 }], reverse: false }),
+        bad(one, { levels: [{ ...level, row: -1 }], reverse: false }),
+        bad(one, { levels: [{ ...level, row: 1.5 }], reverse: false }),
+        bad(one, { levels: [{ ...level, coeff: null }], reverse: false }),
+        bad(one, { levels: [null], reverse: false }),
+        bad(zone, { levels: [level], reverse: false }),
+        bad(zone, { levels: [level, level], reverse: false }),
+      ]),
+    );
+    expect(new AlertStore().get().alerts).toEqual([]);
+    // One without its text or Reverse reads as none and off.
+    stored.set(ALERTS_KEY, JSON.stringify([bad(one, { levels: [{ row: 4, coeff: 0.5 }] })]));
+    expect(new AlertStore().get().alerts[0]?.condition).toEqual({
+      ...one.condition,
+      fib: { levels: [level], reverse: false },
+    });
+  });
+
+  it('drop the drawing’s own name an alert saved before D7b kept', () => {
+    const store = new AlertStore();
+    const alert = store.create(made());
+    const old = { ...alert, condition: { ...alert.condition, name: 'Neckline' } };
+    stored.set(ALERTS_KEY, JSON.stringify([old]));
+    expect(new AlertStore().get().alerts).toEqual([alert]);
+  });
+
   it('leave out a damaged one: an unknown tool, an operator not its own, a shape that doesn’t fit', () => {
     const store = new AlertStore();
     const alert = store.create(made());
@@ -631,6 +951,8 @@ describe('drawing alerts in the store', () => {
     stored.set(
       ALERTS_KEY,
       JSON.stringify([
+        bad({ tool: 'fib-channel' }),
+        // A Fib tool's without its level.
         bad({ tool: 'fib-retracement' }),
         bad({ operator: 'entering' }),
         bad({ points: [pt(0, 1)] }),
@@ -642,7 +964,7 @@ describe('drawing alerts in the store', () => {
     expect(new AlertStore().get().alerts).toEqual([]);
   });
 
-  it('read a vertical line’s as Only once, and a missing trigger as Only once', () => {
+  it('read a vertical line’s as Once only, and a missing trigger as Once only', () => {
     const store = new AlertStore();
     const vertical = store.create(
       made({ condition: condition('vertical-line', 'crossing', [pt(9, 0)]), trigger: 'bar' }),
@@ -652,7 +974,7 @@ describe('drawing alerts in the store', () => {
     expect(new AlertStore().get().alerts.map((a) => a.trigger)).toEqual(['once', 'once']);
   });
 
-  it('stop after triggering when Only once, and stay active otherwise', () => {
+  it('stop after triggering when Once only, and stay active otherwise', () => {
     const store = new AlertStore(false);
     const once = store.create(made({ trigger: 'once' }));
     const bar = store.create(made());

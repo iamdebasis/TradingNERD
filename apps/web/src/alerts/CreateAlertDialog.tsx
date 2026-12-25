@@ -1,4 +1,6 @@
+import { coeffText, formatValue } from '@tradingnerd/chart';
 import {
+  type Drawing,
   drawingsKey,
   parseResolution,
   resolutionLabel,
@@ -18,17 +20,27 @@ import styles from './AlertDialog.module.css';
 import {
   type AlertCondition,
   type AlertDef,
+  type AlertLevel,
   type AlertTrigger,
+  type ChosenLevels,
   conditionLabel,
   type DrawingCondition,
   type DrawingOperator,
   drawingAlertText,
   drawingConditionOf,
+  drawingMessage,
   drawingOperators,
   drawingTitle,
+  type FibAlertTool,
   isAlertTool,
+  isFibAlertTool,
   isPriceOperator,
+  isZoneOperator,
+  levelPrice,
+  levelRows,
+  NO_LEVELS,
   ORDER_FILL_MESSAGE,
+  offeredLevels,
   PRICE_OPERATORS,
   PRICE_TRIGGERS,
   type PriceCondition,
@@ -72,22 +84,67 @@ function decimalsOf(price: number): number {
 
 const roundTo = (value: number, decimals: number) => Number(value.toFixed(decimals));
 
+/** The decimals of a drawing's points, for its levels' prices when the symbol's aren't known. */
+const pointDecimals = (points: readonly { price: number }[]) =>
+  Math.max(0, ...points.map((point) => decimalsOf(point.price)));
+
+/** A level in a Fib alert's list: its coefficient and its price now, as its label on the chart. */
+function levelLabel(
+  level: AlertLevel,
+  tool: FibAlertTool | null,
+  on: DrawingCondition | null,
+  info: SymbolInfo | null,
+): string {
+  const coeff = coeffText(level.coeff, false);
+  if (!tool || !on) return coeff;
+  const reverse = on.fib?.reverse ?? false;
+  const price = levelPrice({ tool, points: on.points, reverse }, level.coeff);
+  const decimals = info?.pricePrecision ?? pointDecimals(on.points);
+  return `${coeff} (${formatValue(price, decimals, info?.format)})`;
+}
+
+/** The levels an edited alert is on, as the dialog's fields start with them. */
+function chosenLevels(condition: DrawingCondition | null): ChosenLevels {
+  const [first, second] = condition?.fib?.levels ?? [];
+  if (!first) return NO_LEVELS;
+  if (!second) return { ...NO_LEVELS, single: first.row };
+  return { ...NO_LEVELS, upper: first.row, lower: second.row };
+}
+
+/** A drawing alert's condition with other levels of its own (its drawing isn't loaded). */
+function withLevels(
+  condition: DrawingCondition,
+  operator: DrawingOperator,
+  rows: readonly number[],
+): DrawingCondition | null {
+  const { fib } = condition;
+  if (!fib) return { ...condition, operator };
+  const levels = rows.flatMap((row) => fib.levels.find((level) => level.row === row) ?? []);
+  if (levels.length !== (isZoneOperator(operator) ? 2 : 1)) return null;
+  return { ...condition, operator, fib: { ...fib, levels } };
+}
+
 /**
  * TradingView's Create Alert dialog (Help Center: How to set up alerts, Learn how to configure
  * alerts, How to use price alerts, Alerts on alert() function). The Condition starts with what the
  * alert is on: the symbol's price, as TradingView's does, or a script on the chart. A price alert
- * takes an operator and a Value (the current price to start with) and triggers Only once or Every
+ * takes an operator and a Value (the current price to start with) and triggers Once only or Every
  * time; an alert on a script takes the script's condition, and an alertcondition() alert its
  * trigger. Then the alert's name, its message, and how it notifies. An alert keeps the chart's
  * symbol and timeframe, and a copy of the script and its inputs; editing an alert changes those
  * settings, never its copy. The layout is provisional until measured (§11).
  *
  * On the price, a third drop-down offers Value or one of the chart's drawings that can take an
- * alert (D6b), as TradingView's dialogs of 2025 and 2026 do ("Crossing" "Trend Line"): the
- * drawing's own operators then ("Entering channel", "Inside rectangle"), its symbol and interval
- * fixed as a script's, no Value, and the triggers of an alert on a script; a vertical line's
- * "Crossing" only once (Help Center, How do I set an alert at a preset time?). Add alert and ⌥A
- * open it on their drawing.
+ * alert (D6b), as TradingView's dialogs of 2025 do ("Crossing" "Trend Line"): the drawing's own
+ * operators then ("Entering channel", "Inside rectangle"), its symbol and interval fixed as a
+ * script's, no Value, and the triggers of an alert on a script; a vertical line's "Crossing" only
+ * once (Help Center, How do I set an alert at a preset time?).
+ *
+ * Add alert and ⌥A open it on their drawing, which is a fixed grey box then, as TradingView's
+ * dialogs of 2026 show it (its Help Center images of May, its rectangle video of August; D7b), the
+ * price above it too, except on a Fib tool. A Fib tool has its level beside it, "0.5 (76,319.67)",
+ * or, for a channel's operators, two rows for the zone's bounds: "Upper bound" and "Lower bound",
+ * each "Fib level" and a level. An edited alert's drawing is fixed the same way.
  */
 export function CreateAlertDialog({
   symbol,
@@ -144,9 +201,12 @@ export function CreateAlertDialog({
   );
   const [targetId, setTargetId] = useState(drawing ?? VALUE_TARGET);
   const target = alertable.find((d) => d.id === targetId) ?? null;
+  // Opened on its drawing: a fixed box, not a choice, while the drawing's there.
+  const fixedTarget = drawing !== null && target?.id === drawing ? target : null;
   const onDrawing = editing ? editedDrawing !== null : sourceId === PRICE_SOURCE && target !== null;
   const onPrice = editing ? editedPrice !== null : sourceId === PRICE_SOURCE && target === null;
   const onScript = !onPrice && !onDrawing;
+  const fixedOn = onScript ? null : (editedDrawing ?? fixedTarget);
   const source = editing || !onScript ? null : (sources.find((s) => s.id === sourceId) ?? null);
   const conditions = editing
     ? (copy?.conditions ?? [editing.condition])
@@ -170,15 +230,32 @@ export function CreateAlertDialog({
     editedPrice?.operator ?? editedDrawing?.operator ?? 'crossing',
   );
   const tool = editedDrawing?.tool ?? (target && isAlertTool(target.tool) ? target.tool : null);
-  const operators = tool ? drawingOperators(tool) : PRICE_OPERATORS;
+  // A Fib tool's level, or a zone's two (D7b): those shown on the drawing as it is now; an edited
+  // alert's own when its drawing isn't loaded.
+  const onFib = !onScript && isFibAlertTool(tool) ? tool : null;
+  const live: Drawing | null =
+    target ??
+    (editedDrawing && shown.status === 'ready' && shown.symbol === drawingsKey(alertSymbol) && onFib
+      ? (shown.drawings.find((d) => d.id === editedDrawing.drawing) ?? null)
+      : null);
+  const offered = onFib ? offeredLevels(live, editedDrawing?.fib?.levels) : [];
+  const [chosen, setChosen] = useState(() => chosenLevels(editedDrawing));
+  // A zone needs two levels: its operators are left out with one alone.
+  const operators = (tool ? drawingOperators(tool) : PRICE_OPERATORS).filter(
+    (op) => onFib === null || offered.length > 1 || !isZoneOperator(op.value),
+  );
   const shownOperator = operators.some((op) => op.value === operator)
     ? operator
     : (operators[0]?.value ?? 'crossing');
   const vertical = tool === 'vertical-line';
+  const zone = onFib !== null && isZoneOperator(shownOperator);
+  const rows = onFib ? levelRows(live, offered, shownOperator, chosen) : [];
   const drawingCondition: DrawingCondition | null = editedDrawing
-    ? { ...editedDrawing, operator: shownOperator }
+    ? live && onFib
+      ? drawingConditionOf(live, shownOperator, rows)
+      : withLevels(editedDrawing, shownOperator, rows)
     : target
-      ? drawingConditionOf(target, shownOperator)
+      ? drawingConditionOf(target, shownOperator, onFib ? rows : undefined)
       : null;
 
   // A price alert's value, which starts at the current price.
@@ -210,22 +287,22 @@ export function CreateAlertDialog({
     : null;
 
   const [trigger, setTrigger] = useState<AlertTrigger>(editing?.trigger ?? 'once');
-  // Each kind has its own triggers: one the other lacks shows as Only once, as does a vertical
+  // Each kind has its own triggers: one the other lacks shows as Once only, as does a vertical
   // line's, which is crossed once.
   const triggers = onPrice ? PRICE_TRIGGERS : TRIGGERS;
   const shownTrigger: AlertTrigger =
     !vertical && triggers.some((t) => t.value === trigger) ? trigger : 'once';
   const [name, setName] = useState(editing?.name ?? '');
   /**
-   * What was typed in Message; null while it follows the condition, as an edited price alert's
-   * still does when its message is the condition's own text.
+   * What was typed in Message; null while it follows the condition, as an edited alert's on the
+   * price or a drawing still does when its message is the condition's own.
    */
   const [message, setMessage] = useState<string | null>(() => {
     if (!editing) return null;
     if (editedPrice && editing.message === priceAlertText(editing.symbol, editedPrice)) return null;
     if (
       editedDrawing &&
-      editing.message === drawingAlertText(editing.symbol, editing.interval, editedDrawing)
+      editing.message === drawingMessage(editing.symbol, editing.interval, editedDrawing)
     ) {
       return null;
     }
@@ -244,7 +321,14 @@ export function CreateAlertDialog({
       ? priceAlertText(alertSymbol, priceCondition)
       : '';
   const shownMessage =
-    message ?? (onScript ? (condition ? messageFor(condition, source, messages) : '') : ownText);
+    message ??
+    (onScript
+      ? condition
+        ? messageFor(condition, source, messages)
+        : ''
+      : onDrawing && drawingCondition
+        ? drawingMessage(alertSymbol, shownInterval, drawingCondition)
+        : ownText);
 
   const chooseCondition = (next: string) => {
     setKey(next);
@@ -252,13 +336,41 @@ export function CreateAlertDialog({
   };
   const chooseTarget = (next: string) => {
     setTargetId(next);
+    setChosen(NO_LEVELS);
     setMessage(null);
+  };
+  // A level's drop-down: its levels as "0.5 (76,319.67)", the zone's other bound left out, as a
+  // zone needs two (what TradingView's does with one level for both isn't shown: provisional, §11).
+  const levelField = (label: string, field: keyof ChosenLevels) => {
+    const row = field === 'lower' ? rows[1] : rows[0];
+    const other = zone ? (field === 'lower' ? rows[0] : rows[1]) : undefined;
+    const on = drawingCondition ?? editedDrawing;
+    return (
+      <Dropdown
+        label={label}
+        value={row === undefined ? '' : String(row)}
+        options={offered
+          .filter((level) => level.row !== other)
+          .map((level) => ({
+            value: String(level.row),
+            label: levelLabel(level, onFib, on, own),
+          }))}
+        // The zone keeps the other bound as shown, a first one too.
+        onChange={(next) =>
+          setChosen({
+            ...chosen,
+            ...(zone ? { upper: rows[0] ?? null, lower: rows[1] ?? null } : {}),
+            [field]: Number(next),
+          })
+        }
+      />
+    );
   };
   const chooseSource = (next: string) => {
     setSourceId(next);
     setMessage(null);
     const chosen = sources.find((s) => s.id === next);
-    // Each kind has its own triggers; one the other lacks goes back to Only once.
+    // Each kind has its own triggers; one the other lacks goes back to Once only.
     if (next === PRICE_SOURCE) {
       if (!PRICE_TRIGGERS.some((t) => t.value === trigger)) setTrigger('once');
       return;
@@ -377,7 +489,11 @@ export function CreateAlertDialog({
             <span className={styles.label}>Condition</span>
             <div className={styles.controls}>
               {editing ? (
-                <div className={styles.fixed}>{editing.script?.title ?? ticker}</div>
+                <div className={editedDrawing ? styles.fixedBox : styles.fixed}>
+                  {editing.script?.title ?? ticker}
+                </div>
+              ) : fixedTarget && !isFibAlertTool(fixedTarget.tool) ? (
+                <div className={styles.fixedBox}>{ticker}</div>
               ) : (
                 <Dropdown
                   label="Source"
@@ -387,7 +503,7 @@ export function CreateAlertDialog({
                 />
               )}
               {vertical ? (
-                <div className={styles.fixed}>{operators[0]?.label}</div>
+                <div className={styles.fixedBox}>{operators[0]?.label}</div>
               ) : !onScript ? (
                 <Dropdown
                   label="Condition"
@@ -403,18 +519,36 @@ export function CreateAlertDialog({
                   onChange={chooseCondition}
                 />
               )}
-              {editedDrawing ? (
-                <div className={styles.fixed}>{drawingTitle(editedDrawing)}</div>
+              {fixedOn ? (
+                zone ? null : (
+                  <div className={styles.pair}>
+                    <div className={styles.fixedBox}>{drawingTitle(fixedOn)}</div>
+                    {onFib && levelField('Level', 'single')}
+                  </div>
+                )
               ) : !editing && sourceId === PRICE_SOURCE && alertable.length > 0 ? (
-                <Dropdown
-                  label="Target"
-                  value={target ? target.id : VALUE_TARGET}
-                  options={targetOptions}
-                  onChange={chooseTarget}
-                />
+                <div className={onFib && !zone ? styles.pair : undefined}>
+                  <Dropdown
+                    label="Target"
+                    value={target ? target.id : VALUE_TARGET}
+                    options={targetOptions}
+                    onChange={chooseTarget}
+                  />
+                  {onFib && !zone && levelField('Level', 'single')}
+                </div>
               ) : null}
             </div>
           </div>
+          {zone &&
+            (['Upper bound', 'Lower bound'] as const).map((label) => (
+              <div key={label} className={`${styles.field} ${styles.bound}`}>
+                <span className={styles.label}>{label}</span>
+                <div className={styles.pair}>
+                  <div className={styles.fixedBox}>Fib level</div>
+                  {levelField(label, label === 'Upper bound' ? 'upper' : 'lower')}
+                </div>
+              </div>
+            ))}
           {onPrice ? (
             <div className={styles.field}>
               <label className={styles.label} htmlFor={valueId}>
@@ -494,6 +628,8 @@ export function CreateAlertDialog({
                 className={styles.textArea}
                 rows={4}
                 value={shownMessage}
+                // Hovered, all of it: TradingView's dialog shows a cut message whole so (D7b).
+                title={shownMessage}
                 onChange={(event) => setMessage(event.target.value)}
               />
             )}

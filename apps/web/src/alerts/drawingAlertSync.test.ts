@@ -1,5 +1,6 @@
 import {
   type Drawing,
+  type DrawingLevel,
   type DrawingPoint,
   type DrawingsRemoved,
   newDrawing,
@@ -7,7 +8,13 @@ import {
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DrawingStore } from '../drawings/drawingStore';
-import type { AlertDef, AlertTool, DrawingCondition } from './alertModel';
+import {
+  type AlertDef,
+  type AlertTool,
+  type DrawingCondition,
+  drawingConditionOf,
+  drawingMessage,
+} from './alertModel';
 import { AlertStore, type NewAlert } from './alertStore';
 import { DrawingAlertSync } from './drawingAlertSync';
 
@@ -69,7 +76,6 @@ const on = (symbol: string, drawing: Drawing, created: number): NewAlert & { cre
     drawing: drawing.id,
     tool: drawing.tool as AlertTool,
     operator: 'crossing',
-    name: drawing.name,
     points: drawing.points.map((p) => ({ ...p })),
   },
   trigger: 'once',
@@ -109,14 +115,16 @@ async function setup() {
 }
 
 describe('the alerts on drawings, kept in step with them', () => {
-  it('follow their drawing when it’s moved, and take its name when it’s renamed', async () => {
+  it('follow their drawing when it’s moved, and stay as they are when it’s renamed', async () => {
     const { drawings, first, second, third, list, points } = await setup();
     drawings.update('line-1', (d) => ({ ...d, points: pts(120, 130) }));
     expect(points(first)).toEqual(pts(120, 130));
     expect(points(third)).toEqual(pts(120, 130));
     expect(points(second)).toEqual([{ time: T, price: 90 }]);
+    // Their words name its tool, whatever it's called itself.
+    const before = list();
     drawings.rename('line-1', 'Neckline');
-    expect((list()[0] as AlertDef).condition).toMatchObject({ name: 'Neckline' });
+    expect(list()).toBe(before);
     // Only what they run on changes: their status, names and messages stay.
     expect(list().map((a) => a.status)).toEqual(['active', 'active', 'active', 'active']);
   });
@@ -210,6 +218,65 @@ describe('the alerts on drawings, kept in step with them', () => {
     // Every one of its drawings: its alerts go, the chart's own stay.
     await drawings.removeOn('BINANCE:ETHUSDT', null);
     expect(ids()).toEqual([first.id, second.id, third.id]);
+  });
+
+  describe('on a Fib retracement (D7b)', () => {
+    const HALF = 3;
+    /** Its alert on 0.5, its message its own, and what the drawing's edits make of it. */
+    async function fib(message?: string) {
+      const { drawings, alerts, list } = await setup();
+      const drawing = newDrawing('fib-1', 'fib-retracement', pts(100, 200), null);
+      drawings.addDrawing(drawing);
+      const condition = drawingConditionOf(drawing, 'crossing') as DrawingCondition;
+      expect(condition.fib?.levels).toEqual([{ row: HALF, coeff: 0.5, text: '' }]);
+      const { created, ...alert } = on('BINANCE:BTCUSDT', drawing, 9);
+      const own = drawingMessage('BINANCE:BTCUSDT', '1D', condition);
+      const made = alerts.create({ ...alert, condition, message: message ?? own }, created);
+      const now = () => list().find((a) => a.id === made.id) as AlertDef;
+      const change = (edit: (level: DrawingLevel) => DrawingLevel) =>
+        drawings.update('fib-1', (d) => ({
+          ...d,
+          style: {
+            ...d.style,
+            levels: d.style.levels.map((level, row) => (row === HALF ? edit(level) : level)),
+          },
+        }));
+      return { drawings, now, change };
+    }
+
+    it('follow their level’s coefficient, text and Reverse, their own message with them', async () => {
+      const { drawings, now, change } = await fib();
+      change((level) => ({ ...level, coeff: 0.55 }));
+      expect(now().condition).toMatchObject({
+        fib: { levels: [{ row: HALF, coeff: 0.55, text: '' }], reverse: false },
+      });
+      expect(now().message).toBe('BTCUSDT, 1D Crossing Fib retracement level 0.55');
+      change((level) => ({ ...level, text: 'Strong resistance' }));
+      expect(now().message).toBe('Strong resistance');
+      drawings.update('fib-1', (d) => ({
+        ...d,
+        style: { ...d.style, fib: { ...d.style.fib, reverse: true } },
+      }));
+      expect(now().condition).toMatchObject({ fib: { reverse: true } });
+      drawings.update('fib-1', (d) => ({ ...d, points: pts(100, 300) }));
+      expect(now().condition).toMatchObject({ points: pts(100, 300) });
+      expect(now().message).toBe('Strong resistance');
+    });
+
+    it('keep a message typed, and go on when their level is hidden, or every one is', async () => {
+      const { drawings, now, change } = await fib('Look at {{ticker}}');
+      const before = now();
+      change((level) => ({ ...level, visible: false }));
+      expect(now()).toBe(before);
+      drawings.update('fib-1', (d) => ({
+        ...d,
+        style: { ...d.style, levels: d.style.levels.map((l) => ({ ...l, visible: false })) },
+      }));
+      expect(now()).toBe(before);
+      change((level) => ({ ...level, coeff: 0.4 }));
+      expect(now().message).toBe('Look at {{ticker}}');
+      expect(now().condition).toMatchObject({ fib: { levels: [{ coeff: 0.4 }] } });
+    });
   });
 
   it('let go of an alert whose drawing can no longer take it', async () => {

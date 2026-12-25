@@ -40,7 +40,14 @@ import {
   toolClicks,
   visibleOn,
 } from '@tradingnerd/core';
-import { ALERT_MARK_HIT, type AlertMarkState, alertMarkPlace, markColor } from './alertMark';
+import {
+  ALERT_MARK_HIT,
+  type AlertMark,
+  type AlertMarkState,
+  alertMarkPlace,
+  levelMarkPlace,
+  markColor,
+} from './alertMark';
 import {
   disjointChannel,
   dragChannelHandle,
@@ -253,6 +260,11 @@ export interface DrawingHost {
   setPanning(enabled: boolean): void;
   /** The cursor over the panes: a CSS cursor, or null for the chart's own. */
   setCursor(cursor: string | null): void;
+  /**
+   * The tooltip over the panes, an alert mark's under the pointer (D7b), or null for none; a fake
+   * host may leave it out.
+   */
+  setTooltip?(text: string | null): void;
   /** The chart's font, the drawings' text's (D5a); a fake host may leave it out. */
   fontFamily?: string;
   /**
@@ -309,19 +321,33 @@ export interface DrawingEvents {
    * zoomed into, or Escape let it go.
    */
   onModeDone?(): void;
-  /** A drawing's alert mark was clicked: its alert opens (D6b). */
-  onAlertMark?(id: string): void;
+  /**
+   * A drawing's alert mark was double-clicked: its alert opens, on a Fib tool that of the level
+   * (its row) the mark is on ("Double-click the mark to see the Alert Edit menu": TradingView's
+   * Help Center, Manage alerts; D7b).
+   */
+  onAlertMark?(id: string, level: number | null): void;
 }
 
 /** A drawing's alert mark where it's painted on its pane (D6b). */
 export interface PlacedAlertMark {
   id: string;
+  /** The Fib tool's level it's on, by its row; null for every other drawing (D7b). */
+  level: number | null;
   x: number;
   y: number;
-  /** The disc's color: the drawing's while an alert on it is active, grey while all are stopped. */
+  /**
+   * Its color: the drawing's, or its level's, while an alert on it is active, grey while all are
+   * stopped.
+   */
   color: string;
   state: AlertMarkState;
+  title: string;
 }
+
+/** The same mark, wherever it's placed: one drawing's, on one level. */
+const sameMark = (a: PlacedAlertMark | null, b: PlacedAlertMark | null): boolean =>
+  a === b || (a !== null && b !== null && a.id === b.id && a.level === b.level);
 
 /** A pointer event on a pane, in that pane's CSS px. */
 export interface PointerInput {
@@ -619,12 +645,12 @@ export class DrawingEngine {
   private picked: { id: string; cell: TableCell } | null = null;
   /** The pointer is on the text of the drawing selected alone, which a click types in: an I-beam. */
   private hoverText = false;
-  /** The drawings with alerts on them: whether one of each one's is active (D6b). */
-  private alertMarks: ReadonlyMap<string, AlertMarkState> = new Map();
-  /** The alert mark under the pointer, which a click opens (D6b). */
-  private hoverMark: string | null = null;
-  /** A press on an alert mark: let go on it, the drawing's alert opens (D6b). */
-  private markPress: { id: string; pane: number } | null = null;
+  /** The clock marks to show: the drawings, and a Fib tool's levels, with alerts on them (D6b). */
+  private alertMarks: readonly AlertMark[] = [];
+  /** The alert mark under the pointer, which its tooltip describes (D7b). */
+  private hoverMark: PlacedAlertMark | null = null;
+  /** The tooltip told to the host last. */
+  private tooltip: string | null = null;
   /**
    * Each Text's field with its point at the pane's top left, kept while its drawing stays the same
    * object: a scroll moves it, it isn't measured again (D5a).
@@ -642,16 +668,29 @@ export class DrawingEngine {
   // ---- the app's side ----
 
   /**
-   * The drawings with alerts on them (D6b): each one's mark, in its color while one of its alerts
-   * is active, grey while they're all stopped. Repainted only when that changes.
+   * The drawings, and a Fib tool's levels, with alerts on them (D6b, D7b): each one's mark, in
+   * its color while one of its alerts is active, grey while they're all stopped. Repainted only
+   * when they change.
    */
-  setAlertMarks(marks: ReadonlyMap<string, AlertMarkState>): void {
+  setAlertMarks(marks: readonly AlertMark[]): void {
     const same =
-      marks.size === this.alertMarks.size &&
-      [...marks].every(([id, state]) => this.alertMarks.get(id) === state);
+      marks.length === this.alertMarks.length &&
+      marks.every((mark, i) => {
+        const now = this.alertMarks[i] as AlertMark;
+        return (
+          mark.drawing === now.drawing &&
+          mark.level === now.level &&
+          mark.state === now.state &&
+          mark.title === now.title
+        );
+      });
+    if (same) return;
     this.alertMarks = marks;
-    if (this.hoverMark && !marks.has(this.hoverMark)) this.hoverMark = null;
-    if (!same) this.update();
+    // The one under the pointer: gone with its alert, or its words changed.
+    const over = this.hoverMark;
+    const now = over && marks.find((mark) => mark.drawing === over.id && mark.level === over.level);
+    this.hoverMark = over && now ? { ...over, title: now.title, state: now.state } : null;
+    this.update();
   }
 
   /** The chart symbol's drawings, as the app keeps them (in drawing order). */
@@ -843,12 +882,6 @@ export class DrawingEngine {
    * points it has and waits for the next click; anything else is let go, as Escape lets it go.
    */
   pointerCancel(): void {
-    if (this.markPress) {
-      this.markPress = null;
-      this.resume();
-      this.update();
-      return;
-    }
     const placing = this.placing;
     if (placing && isClickTool(placing.tool)) {
       placing.pressed = false;
@@ -1169,17 +1202,10 @@ export class DrawingEngine {
       this.update();
       return true;
     }
-    // A press on a drawing's alert mark opens its alert once let go there, over the drawings
-    // under it (D6b).
-    const mark =
-      mode === null && cursor !== 'eraser' ? this.markAt(input.pane, input.x, input.y) : null;
-    if (mark) {
-      this.markPress = { id: mark, pane: input.pane };
-      this.suspend();
-      this.update();
-      return true;
-    }
-    const hit = this.hitTest(input.pane, input.x, input.y);
+    // A press on a drawing's alert mark is one on the drawing, over the others under it: it
+    // selects and drags it (ours, provisional §11), and a double-click opens its alert (D7b).
+    const mark = this.alertMarkAt(input);
+    const hit = mark ? { id: mark.id, handle: null } : this.hitTest(input.pane, input.x, input.y);
     // The ruler or magnifier on, or Shift held off the drawings (on one, Shift keeps its drag
     // along an axis; with Ctrl/⌘, it's the selecting box): a measurement, or the area to zoom
     // into, starts (D6a).
@@ -1212,7 +1238,10 @@ export class DrawingEngine {
     const handle = hit.handle !== null && whole ? null : hit.handle;
     const fixed = drawing.locked || this.settings.lockAll;
     if (cursor === 'eraser') {
-      if (!fixed) {
+      // With Ctrl/⌘ on a Fib tool, only the level pressed goes, none off its levels (D7b).
+      if (input.mod && isFibTool(drawing.tool)) {
+        this.removeLevel(input);
+      } else if (!fixed) {
         this.setSelection(this.selected.filter((id) => id !== drawing.id));
         this.setHover(null, null);
         this.edit(this.drawings.filter((item) => item.id !== drawing.id));
@@ -1224,7 +1253,7 @@ export class DrawingEngine {
     const among = this.selected.includes(drawing.id);
     // A press on the text of the drawing selected alone, or on its "+ Add text", types in it when
     // it's let go unmoved; a drag still moves it (D5a). A Table's, in the cell pressed (D5c).
-    const type = body && !input.mod && this.onTypingField(drawing.id, input);
+    const type = body && !input.mod && !mark && this.onTypingField(drawing.id, input);
     const table = type ? this.shapeOn(input.pane, drawing.id)?.table : null;
     const cell = table ? cellAt(table, { x: input.x, y: input.y }) : null;
     const level = type ? this.levelUnder(drawing.id, input) : null;
@@ -1300,27 +1329,33 @@ export class DrawingEngine {
       return;
     }
     if (pressed) return;
-    // Over an alert mark, a pointer for it, not the drawing under it (D6b).
-    const mark =
-      input && !this.settings.tool && !this.settings.mode
-        ? this.markAt(input.pane, input.x, input.y)
-        : null;
-    const markChanged = mark !== this.hoverMark;
+    // Over an alert mark, its drawing is the one hovered, not another under it (D6b, D7b).
+    const mark = input ? this.alertMarkAt(input) : null;
+    const markChanged = !sameMark(mark, this.hoverMark);
     this.hoverMark = mark;
-    const hit =
-      input && !this.settings.tool && !mark ? this.hitTest(input.pane, input.x, input.y) : null;
+    const hit = mark
+      ? { id: mark.id, handle: null }
+      : input && !this.settings.tool
+        ? this.hitTest(input.pane, input.x, input.y)
+        : null;
     const handle = hit && hit.handle !== null ? { id: hit.id, point: hit.handle } : null;
     let changed = this.setHover(hit?.id ?? null, handle) || markChanged;
     // On a Fib tool's level, its "+ Add text" shows (D7a).
     const level =
-      input && hit && hit.handle === null ? (this.levelUnder(hit.id, input)?.index ?? null) : null;
+      input && hit && hit.handle === null && !mark
+        ? (this.levelUnder(hit.id, input)?.index ?? null)
+        : null;
     if (level !== this.hoverLevel) {
       this.hoverLevel = level;
       changed = true;
     }
     // Over the text a click types in, an I-beam (TradingView's GIFs of November 2024; D5a).
     this.hoverText =
-      input !== null && hit !== null && hit.handle === null && this.onTypingField(hit.id, input);
+      input !== null &&
+      hit !== null &&
+      hit.handle === null &&
+      !mark &&
+      this.onTypingField(hit.id, input);
     if (changed) this.update();
     else this.updateCursor();
   }
@@ -1330,15 +1365,6 @@ export class DrawingEngine {
    * last or first point: the double-click that does it then opens no settings (D4b).
    */
   pointerUp(input: PointerInput | null): boolean {
-    const markPress = this.markPress;
-    if (markPress) {
-      this.markPress = null;
-      this.resume();
-      const on = input?.pane === markPress.pane && this.markAt(input.pane, input.x, input.y);
-      if (on === markPress.id) this.events.onAlertMark?.(markPress.id);
-      this.update();
-      return false;
-    }
     const span = this.makingSpan();
     if (span) {
       if (input && input.pane === span.pane) this.moveSpan(span, input);
@@ -1512,44 +1538,110 @@ export class DrawingEngine {
 
   /**
    * The alert marks on a pane, bottom first (D6b): one for each drawing with alerts shown on its
-   * own pane, where alertMarkPlace puts it, following the drawing while it's dragged.
+   * own pane, where alertMarkPlace puts it, and one for each level of a Fib tool with some, on the
+   * level (levelMark; D7b), following the drawing while it's dragged.
    */
   alertMarksOn(
     pane: number,
     shapes: readonly PlacedShape[] = this.shapes(pane),
   ): PlacedAlertMark[] {
-    if (this.alertMarks.size === 0) return [];
+    if (this.alertMarks.length === 0) return [];
     const marks: PlacedAlertMark[] = [];
     for (const shape of shapes) {
       const { drawing } = shape;
-      const state = this.alertMarks.get(drawing.id);
-      if (!state || !shape.own) continue;
-      const place = alertMarkPlace({
-        tool: drawing.tool,
-        lines: shape.lines,
-        paths: shape.paths,
-        size: shape.size,
-      });
-      if (place) {
+      if (!shape.own) continue;
+      for (const { drawing: id, level, state, title } of this.alertMarks) {
+        if (id !== drawing.id) continue;
+        const place =
+          level === null
+            ? alertMarkPlace({
+                tool: drawing.tool,
+                lines: shape.lines,
+                paths: shape.paths,
+                size: shape.size,
+              })
+            : this.levelMark(shape, level);
+        if (!place) continue;
+        const own = level === null ? undefined : drawing.style.levels[level]?.color;
         marks.push({
-          id: drawing.id,
+          id,
+          level,
           ...place,
-          color: markColor(drawing.style.color, state),
+          color: markColor(own ?? drawing.style.color, state),
           state,
+          title,
         });
       }
     }
     return marks;
   }
 
-  /** The topmost alert mark at a point on a pane, or null (D6b): none while drawings are hidden. */
-  private markAt(pane: number, x: number, y: number): string | null {
+  /**
+   * Where the alert mark of a Fib tool's level sits on its pane, or null: no alert is on it, or it
+   * doesn't show (a hidden level's alert goes on without its mark: provisional, §11; D7b).
+   */
+  levelMark(shape: PlacedShape, row: number): Pt | null {
+    const { id } = shape.drawing;
+    if (!shape.own) return null;
+    if (!this.alertMarks.some((mark) => mark.drawing === id && mark.level === row)) return null;
+    const level = shape.levels?.find((placed) => placed.index === row);
+    if (!level) return null;
+    const written = [level.texts.label, level.texts.text].flatMap((field) =>
+      field
+        ? [
+            {
+              left: field.left,
+              top: field.top,
+              right: field.left + field.width,
+              bottom: field.top + field.height,
+            },
+          ]
+        : [],
+    );
+    return levelMarkPlace(level, written, shape.size);
+  }
+
+  /**
+   * The topmost alert mark under a pointer that can take it, or null: none while a tool, Measure,
+   * Zoom in or the Eraser is on, or drawings are hidden (D6b), nor where a drawing's handle is.
+   */
+  alertMarkAt(input: PointerInput): PlacedAlertMark | null {
+    const { tool, mode, cursor } = this.settings;
+    if (tool || mode !== null || cursor === 'eraser') return null;
+    const { pane, x, y } = input;
     const marks = this.alertMarksOn(pane);
     for (let i = marks.length - 1; i >= 0; i--) {
       const mark = marks[i] as PlacedAlertMark;
-      if (Math.hypot(mark.x - x, mark.y - y) <= ALERT_MARK_HIT) return mark.id;
+      if (Math.hypot(mark.x - x, mark.y - y) > ALERT_MARK_HIT) continue;
+      const handle = this.hitTest(pane, x, y)?.handle ?? null;
+      return handle === null ? mark : null;
     }
     return null;
+  }
+
+  /**
+   * Ctrl/⌘ and the Eraser, or Ctrl/⌘ and a click of the mouse wheel, on a level of a Fib tool:
+   * the level goes, hidden as its box in the settings hides it, the drawing's others staying
+   * ("Select the Eraser, hold Ctrl or ⌘, and then press on a Fib level you want to remove. You can
+   * also remove levels by holding Ctrl / ⌘ and mouse wheel click": TradingView's Help Center, How
+   * to remove specific Fibonacci Retracement levels?; D7b). True when one went: a locked drawing's
+   * never does.
+   */
+  removeLevel(input: PointerInput): boolean {
+    if (this.settings.tool || this.settings.mode !== null || this.placing) return false;
+    const hit = this.hitTest(input.pane, input.x, input.y);
+    const drawing = hit ? this.find(hit.id) : undefined;
+    const shape = drawing && this.shapeOn(input.pane, drawing.id);
+    if (!drawing || !shape?.levels || drawing.locked || this.settings.lockAll) return false;
+    const level = this.levelAt(shape, { x: input.x, y: input.y });
+    if (!level) return false;
+    const levels = drawing.style.levels.map((item, row) =>
+      row === level.index ? { ...item, visible: false } : item,
+    );
+    const next = { ...drawing, style: { ...drawing.style, levels } };
+    this.hoverLevel = null;
+    this.edit(this.drawings.map((item) => (item.id === drawing.id ? next : item)));
+    return true;
   }
 
   /** The drawings being moved or placed now, or null: every other one stays still meanwhile. */
@@ -3672,7 +3764,7 @@ export class DrawingEngine {
   }
 
   /**
-   * The cursor: a crosshair while drawing, a pointer over a drawing or an alert mark (D6b), an
+   * The cursor: a crosshair while drawing, a pointer over a drawing or its alert mark (D6b), an
    * I-beam over the text a click types in (D5a), a resize cursor over a selected Table's border
    * and while it's dragged (D5c), and otherwise the cursor mode's (provisional, §11).
    */
@@ -3680,13 +3772,19 @@ export class DrawingEngine {
     const { tool, cursor, mode } = this.settings;
     let next: string | null;
     if (tool || this.placing || mode || this.makingSpan()) next = 'crosshair';
-    else if (this.markPress || this.hoverMark) next = 'pointer';
     else if (this.drag || this.hover) {
       next =
         cursor === 'eraser'
           ? 'eraser'
           : (this.edgeCursor() ?? (!this.drag && this.hoverText ? 'text' : 'pointer'));
     } else next = cursor === 'cross' ? 'crosshair' : cursor === 'arrow' ? 'default' : cursor;
+    // "Hover your cursor over the mark to see a tooltip with a description" (TradingView's Help
+    // Center, Manage alerts; D7b): not while the drawing is dragged.
+    const tooltip = this.drag ? null : (this.hoverMark?.title ?? null);
+    if (tooltip !== this.tooltip) {
+      this.tooltip = tooltip;
+      this.host.setTooltip?.(tooltip);
+    }
     if (next === this.cursor) return;
     this.cursor = next;
     this.host.setCursor(next);

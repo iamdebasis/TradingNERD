@@ -637,7 +637,7 @@ test("the Add Alert icon is TradingView's (its rectangle toolbar of November 202
   ]);
   const bar = await selected(page, 'box');
   const icon = await boxOf(
-    bar.getByRole('button', { name: 'Add Alert', exact: true }).locator('svg').first(),
+    bar.getByRole('button', { name: 'Add alert', exact: true }).locator('svg').first(),
   );
   expect([icon.width, icon.height]).toEqual([28, 28]);
   expect(onDevicePixels(icon)).toBe(true);
@@ -692,4 +692,78 @@ test("the Add Alert icon is TradingView's (its rectangle toolbar of November 202
   let total = 0;
   for (let y = 0; y < 56; y++) for (let x = 0; x < 56; x++) total += ink(x, y);
   expect(Math.abs(total / 4 / 77.5 - 1), 'its ink').toBeLessThan(0.08);
+});
+
+/**
+ * The same button while the drawing has an alert, fitted to TradingView's video of a Fib alert
+ * (27 May 2026; docs/SPEC.md §7.8), its strokes 1 px thick in CSS px of the 28 px box: a ring of
+ * radius 8.5 round (14, 15.5), hands from (14.5, 10.5) down to (14.5, 16) and left to 11, a bell
+ * either side. How far a point is from the nearest stroke's middle, its ends cut square.
+ */
+function toLitClock(x: number, y: number): number {
+  const [ax, ay, bx, by] = [3.25, 10.1, 8.15, 4.7];
+  const length = Math.hypot(bx - ax, by - ay);
+  const [ux, uy] = [(bx - ax) / length, (by - ay) / length];
+  const px = x < 14 ? x : 28 - x;
+  const along = (px - ax) * ux + (y - ay) * uy;
+  const across = (px - ax) * -uy + (y - ay) * ux;
+  const past = (value: number, from: number, to: number) => Math.max(from - value, value - to);
+  return Math.min(
+    Math.abs(Math.hypot(x - 14, y - 15.5) - 8.5) - 0.5,
+    Math.max(Math.abs(x - 14.5) - 0.5, past(y, 10.5, 16.5)),
+    Math.max(Math.abs(y - 16) - 0.5, past(x, 11, 15)),
+    Math.max(Math.abs(across) - 0.5, past(along, 0, length)),
+  );
+}
+
+test("the alert button of a drawing with an alert is light with TradingView's whole clock (its video of May 2026)", async ({
+  page,
+  market,
+}) => {
+  await openWith(page, market, [
+    [
+      'box',
+      'rectangle',
+      [
+        [0.3, 0.3],
+        [0.6, 0.6],
+      ],
+    ],
+  ]);
+  const bar = await selected(page, 'box');
+  const add = await boxOf(bar.getByRole('button', { name: 'Add alert', exact: true }));
+  await page.keyboard.press('Alt+KeyA');
+  await page.getByRole('dialog').getByRole('button', { name: 'Create', exact: true }).click();
+  const button = bar.getByRole('button', { name: 'Edit alert', exact: true });
+  await expect(button).toBeVisible();
+  await page.mouse.move(5, 995);
+  // In the same place, the bar no wider.
+  expect(await boxOf(button)).toEqual(add);
+  const icon = await boxOf(button.locator('svg').first());
+  expect([icon.width, icon.height]).toEqual([28, 28]);
+  expect(onDevicePixels(icon)).toBe(true);
+  // Its box #F2F2F2 with the icon #0F0F0F, the dark theme's of TradingView's light #282828 with
+  // white.
+  await expect(button).toHaveCSS('background-color', 'rgb(242, 242, 242)');
+  const shot = await around(page, icon, 0);
+  const wrong: string[] = [];
+  let ink = 0;
+  let strokes = 0;
+  for (let j = 0; j < 56; j++) {
+    for (let i = 0; i < 56; i++) {
+      const seen = coverage(shot.png, shot.x + i, shot.y + j, 242, 15);
+      ink += seen;
+      const far = toLitClock((i + 0.5) / 2, (j + 0.5) / 2);
+      if (far < -0.36) strokes++;
+      if (far < -0.36 ? seen < 0.95 : far > 0.36 && seen > 0.05)
+        wrong.push(
+          `(${i}, ${j}) has ${seen.toFixed(2)} of ink, ${far.toFixed(2)} px from a stroke`,
+        );
+    }
+  }
+  expect(strokes).toBeGreaterThan(20);
+  expect(wrong.length, `${wrong.length} wrong px, ${wrong.slice(0, 5)}`).toBe(0);
+  // A ring, two hands and two bells, 1 px thick, no plus: 75.7 px² of ink.
+  const want = 2 * Math.PI * 8.5 + 6 + 3 + 2 * Math.hypot(4.9, 5.4);
+  expect(Math.abs(ink / 4 / want - 1), 'its ink').toBeLessThan(0.03);
 });
