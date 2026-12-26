@@ -1417,7 +1417,7 @@ describe('the left toolbar’s state', () => {
     expect(again.fibTool).toBe('fib-channel');
     expect(again.lineTool).toBe('ray');
     expect(sanitizeToolbar({ fibTool: 'ray' }).fibTool).toBe('fib-retracement');
-    // D7c's four are in the group too.
+    // D7c's four and D7d's are in the group too.
     for (const tool of FIB_TOOLS) {
       store.setTool(tool);
       expect(store.get().prefs.fibTool).toBe(tool);

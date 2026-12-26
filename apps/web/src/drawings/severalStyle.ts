@@ -44,7 +44,7 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * rectangle, a circle and an ellipse, its GIFs of November 2024: the line's color and thickness;
  * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
  * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b);
- * every Fib tool, its levels (D7a, D7c). Which have a line style too: `hasLineStyle`.
+ * every Fib tool, its levels (D7a, D7c, D7d). Which have a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -77,23 +77,25 @@ export const hasWidth = (tool: DrawingTool) =>
 /**
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
- * item 292), and most Fib tools', whose toolbars have the thickness without the style (D7a, D7c:
- * a time zone's and a speed resistance fan's have both).
+ * item 292), and most Fib tools', whose toolbars have the thickness without the style (D7a, D7c,
+ * D7d: a time zone's and a speed resistance fan's have both).
  */
 export const hasLineStyle = (tool: DrawingTool) =>
   hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;
 
 /**
- * The colors a drawing's lines are in: a Fib tool's trend line, or a Pitchfan's median, where it
- * has one, and its levels, a fan's time levels too, which TradingView's toolbar shows as a rainbow
- * under the pencil while they differ (its Help Center's images; D7a, D7c); any other's main line
- * alone. A time zone's line between its points has no row of its own and isn't one of them,
- * though Use one color reaches it too (core's recolorDrawing).
+ * The colors a drawing's lines are in: a Fib tool's trend line, a Pitchfan's median or a wedge's
+ * sides, where it has them, and its levels, a fan's time levels too, which TradingView's toolbar
+ * shows as a rainbow under the pencil while they differ (its Help Center's images; D7a, D7c, D7d);
+ * a spiral's, with no levels, and any other's main line alone. A time zone's line between its
+ * points has no row of its own and isn't one of them, though Use one color reaches it too (core's
+ * recolorDrawing).
  */
 export function lineColors({ tool, style }: Drawing): string[] {
-  if (!isFibTool(tool)) return [style.color];
-  const levels = [...style.levels, ...style.timeLevels].map((level) => level.color);
-  return TOOL_OPTIONS[tool].hideLine ? [style.color, ...levels] : levels;
+  const levels = isFibTool(tool) ? [...style.levels, ...style.timeLevels] : [];
+  if (levels.length === 0) return [style.color];
+  const colors = levels.map((level) => level.color);
+  return TOOL_OPTIONS[tool].hideLine ? [style.color, ...colors] : colors;
 }
 
 /**

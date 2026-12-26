@@ -1,4 +1,5 @@
 import type { DrawingLineStyle } from '@tradingnerd/core';
+import type { Arc, Curve, Run } from './ellipses';
 import type { Pt } from './geometry';
 import type { TextField } from './textBox';
 
@@ -23,6 +24,16 @@ export interface LookLine {
   level?: number;
   /** That level is one of the fan's time levels, not of its price levels (D7c). */
   time?: true;
+}
+
+/** A level's circle, or an arc of one, with its own look (D7d's round Fib tools). */
+export interface LookArc extends Arc {
+  color: string;
+  width: number;
+  lineStyle: DrawingLineStyle;
+  /** The level it draws, and which of the style's levels that is. */
+  coeff: number;
+  level: number;
 }
 
 /** A filled area: its corners in order, its color and that color's opacity on top of its own. */
@@ -77,12 +88,33 @@ export interface ShapeBody {
   edge: number;
 }
 
+/** The parts of a curve that show on the pane, in one look (D7d). */
+export interface CurveStep {
+  runs: Run[];
+  color: string;
+  width: number;
+  lineStyle: DrawingLineStyle;
+}
+
+/** What's filled between two edges, the inner one's inside left out (a ring's band, D7d). */
+export interface BandStep {
+  loops: Curve[];
+  color: string;
+  opacity: number;
+}
+
 /**
- * One step of a drawing painted in an order of its own: a line, a filled area or a text (D7c). In
- * TradingView's fans a band lies over the line before it and under its own, so no one order of
- * all the bands and all the lines gives their look.
+ * One step of a drawing painted in an order of its own: a line, a filled area or a text (D7c), a
+ * curve or the band between two (D7d). In TradingView's fans a band lies over the line before it
+ * and under its own, so no one order of all the bands and all the lines gives their look; its
+ * circles' and arcs' bands and rings lie as those do.
  */
-export type PaintStep = { line: LookLine } | { fill: FillArea } | { text: TextField };
+export type PaintStep =
+  | { line: LookLine }
+  | { fill: FillArea }
+  | { text: TextField }
+  | { curve: CurveStep }
+  | { band: BandStep };
 
 export interface ShapeParts {
   lines: [Pt, Pt][];
@@ -99,9 +131,11 @@ export interface ShapeParts {
   arrows?: [Pt, Pt][];
   /** Its solid parts (D4c's arrows). */
   bodies?: ShapeBody[];
-  /** What to paint, in its order, in place of the lines and fills above (D7c's fans). */
+  /** Its levels' circles and arcs (D7d's). */
+  arcs?: LookArc[];
+  /** What to paint, in its order, in place of the lines and fills above (D7c's fans, D7d's). */
   steps?: PaintStep[];
-  /** The texts among its steps, where a click takes the drawing (D7c's fan's labels). */
+  /** The texts among its steps, where a click takes the drawing (D7c's fan's labels, D7d's). */
   labels?: TextField[];
 }
 

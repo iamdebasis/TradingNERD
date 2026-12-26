@@ -1254,6 +1254,16 @@ export class ChartController {
       handles: Pt[];
       lines: Pt[][];
       looks: { line: Pt[]; color: string }[];
+      /** A round Fib tool's levels' circles and arcs (D7d): the angles clockwise, in radians. */
+      arcs: {
+        level: number;
+        centre: Pt;
+        rx: number;
+        ry: number;
+        from: number;
+        to: number;
+        color: string;
+      }[];
       fills: { points: Pt[]; color: string }[];
       label: string | null;
       /** A shape's outlines and curves (D4a), and whether each closes. */
@@ -1355,12 +1365,15 @@ export class ChartController {
         | null;
       /**
        * A fan's or a Pitchfan's bands, lines and texts in the order they're painted (D7c): a
-       * line's own width and style, a text's place; null for any other drawing.
+       * line's own width and style, a text's place; the round Fib tools' curves, by the ends of
+       * each part that shows, and the bands between them (D7d); null for any other drawing.
        */
       steps:
         | (
             | { line: Pt[]; color: string; width: number; lineStyle: string }
+            | { curve: Pt[][]; color: string; width: number; lineStyle: string }
             | { fill: Pt[]; color: string }
+            | { band: true; color: string }
             | { text: LevelTextShown; color: string }
           )[]
         | null;
@@ -1396,6 +1409,9 @@ export class ChartController {
             line: [move(look.a), move(look.b)],
             color: look.color,
           })),
+          arcs: shape.arcs.map(({ level, centre, rx, ry, from, to, color }) => {
+            return { level, centre: move(centre), rx, ry, from, to, color };
+          }),
           fills: shape.fills.map((fill) => ({ points: fill.points.map(move), color: fill.color })),
           label: shape.label?.text ?? null,
           paths: shape.paths.map((path) => ({
@@ -1484,6 +1500,14 @@ export class ChartController {
                 return { fill: step.fill.points.map(move), color: step.fill.color };
               }
               if ('text' in step) return { text: shown(step.text), color: step.text.color };
+              if ('band' in step) return { band: true as const, color: step.band.color };
+              if ('curve' in step) {
+                const { runs, color, width, lineStyle } = step.curve;
+                const ends = runs.map(({ from, pieces }) =>
+                  [from, pieces[pieces.length - 1]?.to ?? from].map(move),
+                );
+                return { curve: ends, color, width, lineStyle };
+              }
               const { a, b, color, width, lineStyle } = step.line;
               return { line: [move(a), move(b)], color, width, lineStyle };
             }) ?? null,

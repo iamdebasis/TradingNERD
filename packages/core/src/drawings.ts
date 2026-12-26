@@ -64,9 +64,9 @@ export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_T
 /**
  * The Fibonacci section of TradingView's "Gann and Fibonacci tools", its toolbar's second group
  * (the user's screenshot of its menu, 24 December 2026), in that menu's order: a retracement, a
- * trend-based extension and a channel (D7a); a time zone, a speed resistance fan, a trend-based
- * time and a pitchfan (D7c). Its circles, spiral, speed resistance arcs and wedge, which it has
- * before the pitchfan, and the Gann section follow in D7d and D7e (docs/SPEC.md §8).
+ * trend-based extension and a channel (D7a); a time zone, a speed resistance fan and a trend-based
+ * time (D7c); circles, a spiral, speed resistance arcs and a wedge (D7d); a pitchfan (D7c). The
+ * Gann section follows in D7e (docs/SPEC.md §8).
  */
 export const FIB_TOOLS = [
   'fib-retracement',
@@ -75,6 +75,10 @@ export const FIB_TOOLS = [
   'fib-time-zone',
   'fib-speed-resistance-fan',
   'trend-based-fib-time',
+  'fib-circles',
+  'fib-spiral',
+  'fib-speed-resistance-arcs',
+  'fib-wedge',
   'pitchfan',
 ] as const;
 
@@ -87,6 +91,14 @@ export const FIB_PRICE_TOOLS = [
 
 /** The Fib tools whose levels are times, each a line down the whole pane (D7c). */
 export const FIB_TIME_TOOLS = ['fib-time-zone', 'trend-based-fib-time'] as const;
+
+/** The Fib tools drawn round a point, their levels rings or arcs, and the spiral (D7d). */
+export const FIB_ROUND_TOOLS = [
+  'fib-circles',
+  'fib-spiral',
+  'fib-speed-resistance-arcs',
+  'fib-wedge',
+] as const;
 
 /**
  * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
@@ -223,6 +235,7 @@ export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
 export type FibTool = (typeof FIB_TOOLS)[number];
 export type FibPriceTool = (typeof FIB_PRICE_TOOLS)[number];
 export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
+export type FibRoundTool = (typeof FIB_ROUND_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -245,6 +258,11 @@ export function isFibPriceTool(value: unknown): value is FibPriceTool {
 /** The time zone or the trend-based time: levels of time (D7c). */
 export function isFibTimeTool(value: unknown): value is FibTimeTool {
   return (FIB_TIME_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** The Fib circles, spiral, speed resistance arcs or wedge (D7d). */
+export function isFibRoundTool(value: unknown): value is FibRoundTool {
+  return (FIB_ROUND_TOOLS as readonly unknown[]).includes(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -365,6 +383,10 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'fib-time-zone': 'Fib time zone',
   'fib-speed-resistance-fan': 'Fib speed resistance fan',
   'trend-based-fib-time': 'Trend-based fib time',
+  'fib-circles': 'Fib circles',
+  'fib-spiral': 'Fib spiral',
+  'fib-speed-resistance-arcs': 'Fib speed resistance arcs',
+  'fib-wedge': 'Fib wedge',
   pitchfan: 'Pitchfan',
   'price-range': 'Price range',
   'date-range': 'Date range',
@@ -452,7 +474,11 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * trend, its rays from its first point and its box's corners at both; a pitchfan's trend, its
  * rays from its first point too, then its correction's end ("its first and second points are to
  * be set at the trend's extreme points, and the third point ... at the extreme point of the
- * first correction wave": TradingView's Help Center, Pitchfan; D7c).
+ * first correction wave": TradingView's Help Center, Pitchfan; D7c). Fib circles' trend, its two
+ * ends the corners of the box level 1's circle touches; a spiral's centre, then a point it goes
+ * through; speed resistance arcs' centre, then a point level 1's arc goes through; a wedge's
+ * apex, then the end of its first side, which sets its size, then its second side's (their Help
+ * Center's images, measured: docs/SPEC.md §4.48; D7d).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -478,6 +504,10 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'fib-time-zone': 2,
   'fib-speed-resistance-fan': 2,
   'trend-based-fib-time': 3,
+  'fib-circles': 2,
+  'fib-spiral': 2,
+  'fib-speed-resistance-arcs': 2,
+  'fib-wedge': 3,
   pitchfan: 3,
   'price-range': 2,
   'date-range': 2,
@@ -590,7 +620,10 @@ export interface ToolOptions {
   lineName: 'Line' | 'Border' | 'Arrow' | 'Background';
   /** A rectangle's Middle line, of a look of its own (TradingView's blog, 20 October 2023). */
   middleLine: boolean;
-  /** The Coordinates tab: a rotated rectangle, an ellipse and an arc have none (TradingView's). */
+  /**
+   * The Coordinates tab: a rotated rectangle, an ellipse and an arc have none (TradingView's), nor
+   * a Fib wedge (its Help Center's images of its dialog, 2025: Style and Visibility; D7d).
+   */
   coordinates: boolean;
   /**
    * Where the text goes: along the line, as its alignment says ('line'); round the shape, its one
@@ -727,7 +760,9 @@ export interface ToolOptions {
    * three toolbars, 2024 to 2026; D7a). A Fib time zone's and a speed resistance fan's have both
    * (a video of May 2025; its Help Center's GIF of a fan reversed), a trend-based time's and a
    * pitchfan's the thickness alone (videos of early 2022 and late 2025; the time's provisional:
-   * docs/SPEC.md §11; D7c). Off, neither do Selected Drawings' lines set it.
+   * docs/SPEC.md §11; D7c), and a wedge's and a spiral's too (videos of July 2025 and of a spiral
+   * in the dark theme; the circles' and arcs' as the wedge's, provisional §11; D7d). Off, neither
+   * do Selected Drawings' lines set it.
    */
   toolbarWidth: boolean;
   toolbarLineStyle: boolean;
@@ -882,6 +917,15 @@ const TREND_FIB_TIME_OPTIONS: ToolOptions = {
 const FIB_FAN_OPTIONS: ToolOptions = { ...FIB_TIME_ZONE_OPTIONS, reverse: true };
 /** A pitchfan (D7c): Median, its levels, Use one color, Background (its Help Center's page). */
 const PITCHFAN_OPTIONS: ToolOptions = TREND_FIB_TIME_OPTIONS;
+/**
+ * Fib circles and speed resistance arcs (D7d): Trend line, their levels, Use one color, Background,
+ * Levels, and Coeffs as percents or Full circles (their Help Center's pages).
+ */
+const FIB_RINGS_OPTIONS: ToolOptions = TREND_FIB_TIME_OPTIONS;
+/** A Fib wedge (D7d): as theirs, with no Coordinates tab (its Help Center's images, 2025). */
+const FIB_WEDGE_OPTIONS: ToolOptions = { ...FIB_RINGS_OPTIONS, coordinates: false };
+/** A Fib spiral (D7d): a Line and Counterclockwise, no levels (its Help Center's page). */
+const FIB_SPIRAL_OPTIONS: ToolOptions = { ...NO_OPTIONS, toolbarLineStyle: false };
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -919,6 +963,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'fib-time-zone': FIB_TIME_ZONE_OPTIONS,
   'fib-speed-resistance-fan': FIB_FAN_OPTIONS,
   'trend-based-fib-time': TREND_FIB_TIME_OPTIONS,
+  'fib-circles': FIB_RINGS_OPTIONS,
+  'fib-spiral': FIB_SPIRAL_OPTIONS,
+  'fib-speed-resistance-arcs': FIB_RINGS_OPTIONS,
+  'fib-wedge': FIB_WEDGE_OPTIONS,
   pitchfan: PITCHFAN_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
@@ -1269,12 +1317,13 @@ export interface DrawingPin {
  * coefficient, and a line of its own). A channel's level `coeff` sits that share of the way from
  * its first line to its second (0.5 its middle line); a pitchfork's that share of its half-width
  * out from the median on each side (1 the lines through its second and third points), as a
- * pitchfan's rays do (pitchfan.ts); a Fib tool's that share of its move (packages/chart, fibs.ts,
- * fibTime.ts, fibFan.ts). A Fib retracement's, extension's and channel's levels are all of one
- * thickness and style (their dialog's one Levels line row; D7a), and a speed resistance fan's are
- * drawn in the drawing's own (`width` and `lineStyle` of its style, as the Charting Library keeps
- * them; its dialog has colors alone, its floating toolbar the rest; D7c); a time zone's, a
- * trend-based time's and a pitchfan's each have their own.
+ * pitchfan's rays do (pitchfan.ts); a Fib tool's that share of its move, or of its level 1's
+ * radius (packages/chart, fibs.ts, fibTime.ts, fibFan.ts, fibRound.ts). A Fib retracement's,
+ * extension's and channel's levels are all of one thickness and style (their dialog's one Levels
+ * line row; D7a), and a speed resistance fan's are drawn in the drawing's own (`width` and
+ * `lineStyle` of its style, as the Charting Library keeps them; its dialog has colors alone, its
+ * floating toolbar the rest; D7c); a time zone's, a trend-based time's, a pitchfan's, circles',
+ * arcs' and a wedge's each have their own.
  */
 export interface DrawingLevel {
   coeff: number;
@@ -1315,7 +1364,9 @@ export interface DrawingFill {
  * Fib retracement). An alignment is kept as a line's text's is: vertical 'bottom' is the
  * dialog's Top, over the line. A Fib time zone and a trend-based time use Levels (their Labels
  * switch) and Labels alone, each value the place it names: left, on or right of the line, at the
- * pane's top, middle or bottom (D7c); a speed resistance fan its Reverse. Every other tool's is
+ * pane's top, middle or bottom (D7c); a speed resistance fan its Reverse; circles, speed
+ * resistance arcs and a wedge Levels (their labels shown or not), circles as percents too, arcs
+ * their Full circles; a spiral its Counterclockwise (D7d; protocol 34). Every other tool's is
  * unused.
  */
 export interface FibSettings {
@@ -1336,6 +1387,17 @@ export interface FibSettings {
    * without effect until D7f (docs/SPEC.md §8).
    */
   logScale: boolean;
+  /**
+   * Speed resistance arcs' Full circles: "appends another arc to the existing one, so you can get
+   * a full circle instead of an arc" (TradingView's Help Center; off at first: Charting Library
+   * docs, FibspeedresistancearcsLineToolOverrides; D7d).
+   */
+  fullCircles: boolean;
+  /**
+   * A spiral turns the other way: clockwise at first (TradingView's blog, New setting for the
+   * Fibonacci spiral, 7 June 2018; off: Charting Library docs, FibspiralLineToolOverrides; D7d).
+   */
+  counterclockwise: boolean;
 }
 
 /** Which of its box's four sides a speed resistance fan writes its levels on (D7c). */
@@ -1381,8 +1443,9 @@ export interface DrawingStyle {
    * The main line's look, "#RRGGBB" or "#RRGGBBAA": a line tool's line, a channel's lines (a
    * parallel channel's first and second), a pitchfork's median, a regression trend's base line,
    * a Fib retracement's, extension's and trend-based time's Trend line, the line between a Fib
-   * time zone's points, a pitchfan's median and side (a Fib channel and a speed resistance fan
-   * have levels alone: unused).
+   * time zone's points, a pitchfan's median and side, circles' and speed resistance arcs' Trend
+   * line, a wedge's two sides, a spiral's line (a Fib channel and a speed resistance fan have
+   * levels alone: unused).
    */
   color: string;
   width: number;
@@ -1639,6 +1702,43 @@ export const PITCHFAN_LEVELS: readonly DrawingLevel[] = levelList([
 ]);
 
 /**
+ * Fib circles' and speed resistance arcs' 11 levels, one list between them (D7d; Charting Library
+ * docs, FibcirclesLineToolOverrides and FibspeedresistancearcsLineToolOverrides, read 2026-12-24;
+ * the same in their Help Center's images, September 2025): all on.
+ */
+export const FIB_RING_LEVELS: readonly DrawingLevel[] = levelList([
+  [0.236, '#F23645', true],
+  [0.382, '#FF9800', true],
+  [0.5, '#089981', true],
+  [0.618, '#4CAF50', true],
+  [0.786, '#00BCD4', true],
+  [1, '#808080', true],
+  [1.618, '#2962FF', true],
+  [2.618, '#E91E63', true],
+  [3.618, '#2962FF', true],
+  [4.236, '#E91E63', true],
+  [4.618, '#F23645', true],
+]);
+
+/**
+ * A Fib wedge's 11 levels (D7d; FibwedgeLineToolOverrides; its image): those up to 1 on, 0.5 green
+ * and 0.618 teal, the other way round from the circles'.
+ */
+export const FIB_WEDGE_LEVELS: readonly DrawingLevel[] = levelList([
+  [0.236, '#F23645', true],
+  [0.382, '#FF9800', true],
+  [0.5, '#4CAF50', true],
+  [0.618, '#089981', true],
+  [0.786, '#00BCD4', true],
+  [1, '#808080', true],
+  [1.618, '#2962FF', false],
+  [2.618, '#F23645', false],
+  [3.618, '#673AB7', false],
+  [4.236, '#E91E63', false],
+  [4.618, '#E91E63', false],
+]);
+
+/**
  * A level's text, at most: "text is limited to one line with a maximum of 50 characters,
  * including spaces" (TradingView's blog, Introducing text for Fibonacci tools, 23 May 2024).
  */
@@ -1688,6 +1788,8 @@ const DEFAULT_FIB: FibSettings = {
   textV: 'middle',
   size: 12,
   logScale: false,
+  fullCircles: false,
+  counterclockwise: false,
 };
 
 const BASE_STYLE: DrawingStyle = {
@@ -1926,6 +2028,26 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.color = DRAWING_RED;
       style.fill = { on: true, color: '#00000033' };
       style.levels = PITCHFAN_LEVELS.map((level) => ({ ...level }));
+      break;
+    // The rings and the spiral (D7d; Charting Library docs, each tool's overrides, read
+    // 2026-12-24): the circles' and arcs' trend line grey, dashed, 2 px, the wedge's sides grey,
+    // solid, 2 px, each background at 20% (transparency 80); the spiral's line #00BCD4, solid,
+    // 2 px, as TradingView's site draws it (its Help Center's image of August 2026, and a video's
+    // toolbar: "2px"; the library's docs say 1).
+    case 'fib-circles':
+    case 'fib-speed-resistance-arcs':
+      style.color = FIB_GREY;
+      style.lineStyle = 'dashed';
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = FIB_RING_LEVELS.map((level) => ({ ...level }));
+      break;
+    case 'fib-wedge':
+      style.color = FIB_GREY;
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = FIB_WEDGE_LEVELS.map((level) => ({ ...level }));
+      break;
+    case 'fib-spiral':
+      style.color = '#00BCD4';
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -2723,6 +2845,9 @@ function parseFib(value: unknown, base: FibSettings): FibSettings {
     textV: oneOf(V_ALIGNS, value.textV, base.textV),
     size: Math.round(number(value.size, 6, 100, base.size)),
     logScale: bool(value.logScale, base.logScale),
+    // Protocol 34: an older file's are off.
+    fullCircles: bool(value.fullCircles, base.fullCircles),
+    counterclockwise: bool(value.counterclockwise, base.counterclockwise),
   };
 }
 

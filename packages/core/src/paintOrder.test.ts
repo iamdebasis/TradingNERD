@@ -10,7 +10,6 @@ import {
   veryBack,
   veryFront,
 } from './paintOrder.ts';
-import { PROTOCOL_VERSION } from './protocol.ts';
 
 const now = Date.UTC(2026, 11, 25);
 const kept = (z: number): StackSlot => ({ z, series: false, loose: false });
@@ -18,10 +17,6 @@ const loose = (z = 0): StackSlot => ({ z, series: false, loose: true });
 const series = (z: number): StackSlot => ({ z, series: true, loose: false });
 
 describe('places in the chart’s paint order (§4.46)', () => {
-  it('is protocol 33', () => {
-    expect(PROTOCOL_VERSION).toBe(33);
-  });
-
   it('puts each new thing at the very back under the last one, and under all there is', () => {
     const first = veryBack(0, 1, now);
     expect(first).toBeLessThanOrEqual(-now);

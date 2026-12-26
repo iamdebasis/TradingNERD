@@ -2,6 +2,7 @@ import {
   type Drawing,
   type DrawingLevel,
   type DrawingTool,
+  FIB_ROUND_TOOLS,
   GEOMETRIC_TOOLS,
   newDrawing,
   TOOL_POINTS,
@@ -201,6 +202,23 @@ describe('the time tools’, the fan’s and the Pitchfan’s lines on the toolb
       [3, 'solid'],
     ]);
     expect(set.map((drawing) => each(drawing, (level) => level.width))[1]).toEqual([3]);
+  });
+});
+
+describe('the round Fib tools’ and the spiral’s lines on the toolbar (D7d)', () => {
+  it('are a round tool’s levels and trend line, a spiral’s one line', () => {
+    for (const tool of FIB_ROUND_TOOLS.filter((round) => round !== 'fib-spiral')) {
+      const drawing = make('a', tool);
+      expect(lineColors(drawing), tool).toHaveLength(12);
+      const [one] = withLineColor([drawing], '#2962FF');
+      expect([...new Set(one ? lineColors(one) : [])], tool).toEqual(['#2962FF']);
+      const [thick] = withLine([one ?? drawing], { width: 4 });
+      expect(new Set(thick?.style.levels.map((level) => level.width)), tool).toEqual(new Set([4]));
+    }
+    const spiral = make('s', 'fib-spiral', '#00BCD4');
+    expect(lineColors(spiral)).toEqual(['#00BCD4']);
+    const [set] = withLine(withLineColor([spiral], '#FF9800'), { width: 4 });
+    expect(set?.style).toMatchObject({ color: '#FF9800', width: 4 });
   });
 });
 

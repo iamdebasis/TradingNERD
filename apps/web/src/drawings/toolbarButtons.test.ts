@@ -1,6 +1,7 @@
 import {
   type Drawing,
   type DrawingTool,
+  FIB_ROUND_TOOLS,
   FIB_TOOLS,
   MAX_TABLE_ROWS,
   newDrawing,
@@ -168,10 +169,20 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     for (const tool of ['trend-based-fib-time', 'pitchfan'] as const) {
       expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
     }
+    // A spiral's one line is one color; every other's differ when it's new.
     for (const tool of FIB_TOOLS.slice(3)) {
       const { alert, lineColor } = toolbarButtons([make('a', tool)], null);
-      expect([alert, lineColor?.mixed], tool).toEqual([false, true]);
+      expect([alert, lineColor?.mixed], tool).toEqual([false, tool !== 'fib-spiral']);
     }
+  });
+
+  it('gives the Fib circles, arcs, wedge and spiral their color and thickness, no line style', () => {
+    // TradingView's toolbars on a wedge and a spiral (its Help Center's images of 2025 and 2026);
+    // the circles' and arcs' of today as theirs (provisional, §11; D7d).
+    for (const tool of FIB_ROUND_TOOLS) {
+      expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
+    }
+    expect(toolbarButtons([make('s', 'fib-spiral')], null).lineColor?.value).toBe('#00BCD4');
   });
 
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {

@@ -37,6 +37,7 @@ import {
   drawTimeLabel,
   drawTrendAngle,
   fillArea,
+  fillBand,
   fillBox,
   fontOf,
   frameBox,
@@ -44,6 +45,7 @@ import {
   MARKER_TEXT_GAP,
   markerTextSide,
   snapToDevice,
+  strokeCurve,
   strokeLevel,
   strokePath,
   strokeSegments,
@@ -594,12 +596,18 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     if (shape.range) this.drawRangeLabel(ctx, shape, shape.range);
   }
 
-  /** A fan's or a Pitchfan's bands, lines and labels in TradingView's own order (D7c). */
+  /**
+   * A fan's or a Pitchfan's bands, lines and labels in TradingView's own order (D7c), and the round
+   * Fib tools' curves and the bands between them (D7d).
+   */
   private drawSteps(ctx: CanvasRenderingContext2D, steps: readonly PaintStep[]): void {
     for (const step of steps) {
       if ('fill' in step) fillArea(ctx, step.fill.points, step.fill.color, step.fill.opacity);
       else if ('text' in step) drawField(ctx, step.text, 1);
-      else strokeSegments(ctx, [[step.line.a, step.line.b]], { ...step.line, dash: FIB_DASH });
+      else if ('band' in step) fillBand(ctx, step.band.loops, step.band.color, step.band.opacity);
+      else if ('curve' in step) {
+        strokeCurve(ctx, step.curve.runs, { ...step.curve, dash: FIB_DASH });
+      } else strokeSegments(ctx, [[step.line.a, step.line.b]], { ...step.line, dash: FIB_DASH });
     }
   }
 

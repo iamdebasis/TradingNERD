@@ -9,6 +9,7 @@ import {
   type DrawingTool,
   defaultDrawingStyle,
   type FibPriceTool,
+  type FibRoundTool,
   type FibTimeTool,
   type FibTool,
   hasAnyPoints,
@@ -16,6 +17,7 @@ import {
   isClickTool,
   isEmoji,
   isFibPriceTool,
+  isFibRoundTool,
   isFibTimeTool,
   isFibTool,
   isGeometricTool,
@@ -59,7 +61,9 @@ import {
   parallelChannel,
   placedPoints,
 } from './channels';
+import { distanceToArc, partsWithin } from './ellipses';
 import { fibFan } from './fibFan';
+import { fibRound, wedgeEnd } from './fibRound';
 import {
   type FibLevel,
   fibParts,
@@ -90,6 +94,7 @@ import { type MagnetMode, magnetPrice } from './magnet';
 import { type NoteBody, type NoteParts, noteParts, noteTouches, onBody, onNote } from './notes';
 import type {
   FillArea,
+  LookArc,
   LookLine,
   PaintStep,
   PartLabel,
@@ -403,6 +408,8 @@ export interface PlacedShape {
   lines: [Pt, Pt][];
   /** Lines with a look of their own: a channel's or pitchfork's levels, a regression's bands. */
   looks: LookLine[];
+  /** Its levels' circles and arcs, each in its own look (D7d's round Fib tools). */
+  arcs: LookArc[];
   /** Its filled areas, under its lines. */
   fills: FillArea[];
   /** A press inside its fills takes it (a channel's background). */
@@ -453,10 +460,11 @@ export interface PlacedShape {
   levels: PlacedLevel[] | null;
   /**
    * What to paint, in its order, in place of its lines and fills: a fan's bands and rays by turns
-   * (D7c); null for the drawings painted fills first, then lines.
+   * (D7c), the round Fib tools' bands, rings and labels (D7d); null for the drawings painted fills
+   * first, then lines.
    */
   steps: PaintStep[] | null;
-  /** The texts among its steps, which a click takes it by: a fan's labels (D7c). */
+  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's. */
   labels: TextField[];
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
@@ -880,7 +888,7 @@ export class DrawingEngine {
     const chosen = new Set(this.selected);
     let changed = false;
     // An anchored drawing (D5a) moves by a bar's width a press across.
-    const spacing = (this.host.logicalToX(1) ?? 0) - (this.host.logicalToX(0) ?? 0);
+    const spacing = this.barSpacing();
     const next = this.drawings.map((drawing) => {
       if (!chosen.has(drawing.id) || drawing.locked) return drawing;
       const moved =
@@ -1643,8 +1651,9 @@ export class DrawingEngine {
    * ("Select the Eraser, hold Ctrl or ⌘, and then press on a Fib level you want to remove. You can
    * also remove levels by holding Ctrl / ⌘ and mouse wheel click": TradingView's Help Center, How
    * to remove specific Fibonacci Retracement levels?; D7b). On D7c's tools too, a Pitchfan's level
-   * by either of its rays, a fan's from the list of the side pressed (ours: that page has the
-   * retracement alone, provisional §11). True when one went: a locked drawing's never does.
+   * by either of its rays, a fan's from the list of the side pressed, and on D7d's by its circle
+   * or arc (ours: that page has the retracement alone, provisional §11). True when one went: a
+   * locked drawing's never does.
    */
   removeLevel(input: PointerInput): boolean {
     if (this.settings.tool || this.settings.mode !== null || this.placing) return false;
@@ -1780,8 +1789,9 @@ export class DrawingEngine {
     // note's line, dot and solid parts rank with them too, a Pin's text box while it shows (D5b),
     // a Table's grid, its background shown or not, and a Signpost's pole and label (D5c), and
     // its Emoji pin; an emoji's or an icon's box, the whole of it (D5d1); a Fib tool's levels'
-    // labels and texts (D7a; ours, provisional §11), a fan's labels too (D7c), its bands never
-    // (TradingView's GIF: a click on one goes through to the chart).
+    // labels and texts (D7a; ours, provisional §11), a fan's labels too (D7c) and the round Fib
+    // tools' (D7d), their bands never (TradingView's GIF: a click on one goes through to the
+    // chart).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1931,9 +1941,17 @@ export class DrawingEngine {
       { x: rect.right, y: rect.bottom },
       { x: rect.left, y: rect.bottom },
     ];
+    // Half a px round it, so a box with no height or width still has an inside for a curve.
+    const round = [
+      { x: rect.left - 0.5, y: rect.top - 0.5 },
+      { x: rect.right + 0.5, y: rect.top - 0.5 },
+      { x: rect.right + 0.5, y: rect.bottom + 0.5 },
+      { x: rect.left - 0.5, y: rect.bottom + 0.5 },
+    ];
     const touches = (shape: PlacedShape) =>
       shape.lines.some(([a, b]) => segmentTouchesRect(a, b, rect)) ||
       shape.looks.some((look) => segmentTouchesRect(look.a, look.b, rect)) ||
+      shape.arcs.some((arc) => partsWithin(arc, round).length > 0) ||
       shape.paths.some((path) =>
         segmentsOf(path).some(([a, b]) => segmentTouchesRect(a, b, rect)),
       ) ||
@@ -2281,7 +2299,7 @@ export class DrawingEngine {
       );
     }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
-    // A Fib tool's first line in its own look (D7a, fibs.ts; D7c, fibTime.ts and pitchfan.ts).
+    // A Fib tool's first line in its own look (fibs.ts, fibTime.ts, pitchfan.ts, fibRound.ts).
     if (isFibTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, 2), key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
@@ -2304,6 +2322,7 @@ export class DrawingEngine {
       segment: null,
       lines: [],
       looks: [],
+      arcs: [],
       fills: [],
       fillsTakeClicks: false,
       arrows: [],
@@ -2488,8 +2507,8 @@ export class DrawingEngine {
   }
 
   /**
-   * A Fib tool on its own pane (D7a, D7c). It marks its points on the axes while selected. With
-   * its points still in one place as it's placed, only its handles.
+   * A Fib tool on its own pane (D7a, D7c, D7d). It marks its points on the axes while selected.
+   * With its points still in one place as it's placed, only its handles.
    */
   private fibShape(shape: PlacedShape, tool: FibTool): PlacedShape | null {
     const { drawing } = shape;
@@ -2501,6 +2520,7 @@ export class DrawingEngine {
     }
     if (isFibPriceTool(tool)) return this.fibPriceShape(shape, tool, points);
     if (isFibTimeTool(tool)) return this.fibTimeShape(shape, tool, points);
+    if (isFibRoundTool(tool)) return this.fibRoundShape(shape, tool, points);
     const { style, points: anchors } = drawing;
     const parts =
       tool === 'pitchfan'
@@ -2516,6 +2536,21 @@ export class DrawingEngine {
             this.family(),
             this.measure,
           );
+    if (!parts) return null;
+    this.takeParts(shape, parts);
+    return shape;
+  }
+
+  /** How far apart the bars are, CSS px; 0 with no bars. */
+  private barSpacing(): number {
+    return (this.host.logicalToX(1) ?? 0) - (this.host.logicalToX(0) ?? 0);
+  }
+
+  /** The Fib circles, spiral, speed resistance arcs and wedge (D7d, fibRound.ts). */
+  private fibRoundShape(shape: PlacedShape, tool: FibRoundTool, points: Pt[]): PlacedShape | null {
+    const { drawing, size } = shape;
+    const bar = this.barSpacing();
+    const parts = fibRound(tool, points, drawing.style, size, bar, this.family(), this.measure);
     if (!parts) return null;
     this.takeParts(shape, parts);
     return shape;
@@ -2597,6 +2632,7 @@ export class DrawingEngine {
   private takeParts(shape: PlacedShape, parts: ShapeParts): void {
     shape.lines = parts.lines;
     shape.looks = parts.looks;
+    shape.arcs = parts.arcs ?? [];
     shape.fills = parts.fills;
     shape.fillsTakeClicks = parts.fillsTakeClicks;
     shape.handles = parts.handles;
@@ -3172,16 +3208,19 @@ export class DrawingEngine {
     const { index, points } = placing;
     placing.shift = input.shift;
     // Shift keeps the second point at 45° steps from the first, where the tool has that rule; a
-    // rectangle's makes a square (D4a). A Signpost's second click sets its label's height alone,
-    // where the pointer is, no magnet (D5c).
+    // rectangle's makes a square (D4a), and the Fib circles' round ones of theirs (D7d). A
+    // Signpost's second click sets its label's height alone, where the pointer is, no magnet
+    // (D5c); a Fib wedge's third point stays on its arc (D7d).
     const other = index === 1 && shift45(placing.tool) ? points[0] : undefined;
-    const square = placing.tool === 'rectangle' && index === 1 && input.shift ? points[0] : null;
+    const square = squares(placing.tool) && index === 1 && input.shift ? points[0] : null;
     const point =
       placing.tool === 'signpost' && index === 1
         ? this.pointAt(input.pane, input.x, input.y, null)
-        : square
-          ? this.squareAt(input, square)
-          : this.anchorAt(input, other);
+        : placing.tool === 'fib-wedge' && index === 2
+          ? this.wedgeEndAt(input.pane, points, input)
+          : square
+            ? this.squareAt(input, square)
+            : this.anchorAt(input, other);
     if (point) {
       points[index] = point;
       // The points after it wait on it (a three-point tool's third while its second is placed).
@@ -3407,8 +3446,41 @@ export class DrawingEngine {
   }
 
   /**
+   * A Fib wedge's third point for the pointer: as far from its first as its second is, on the bar
+   * nearest there, at that arc's own height, no magnet (D7d: in TradingView's image the third
+   * point is on a bar's middle, 1 px off the arc).
+   */
+  private wedgeEndAt(
+    pane: number,
+    points: readonly DrawingPoint[],
+    towards: Pt,
+  ): DrawingPoint | null {
+    const [p1, p2] = this.toPixels(pane, points.slice(0, 2)) ?? [];
+    if (!p1 || !p2) return null;
+    const end = wedgeEnd(p1, p2, towards);
+    return this.pointAt(pane, end.x, end.y, null);
+  }
+
+  /**
+   * A Fib wedge's handle dragged (D7d): its third point round its arc; its first or second as any
+   * point goes, the third kept towards where it was, as far out as the second now is.
+   */
+  private dragWedge(base: Drawing, handle: number, input: PointerInput): DrawingPoint[] | null {
+    const points = base.points.map((point) => ({ ...point }));
+    if (handle < 2) {
+      const point = this.anchorAt(input);
+      if (!point) return null;
+      points[handle] = point;
+    }
+    const towards = handle < 2 ? this.toPixels(input.pane, base.points)?.[2] : input;
+    const end = towards && this.wedgeEndAt(input.pane, points, towards);
+    return end ? [...points.slice(0, 2), end] : null;
+  }
+
+  /**
    * A rectangle's second corner with Shift held: a square on screen, as wide as the pointer is
-   * across, on its bar ("square rounded to a bar", the capture's account of TradingView).
+   * across, on its bar ("square rounded to a bar", the capture's account of TradingView). The Fib
+   * circles' two points too, whose circles are round then (D7d).
    */
   private squareAt(input: PointerInput, from: DrawingPoint): DrawingPoint | null {
     const fx = this.timeToX(from.time);
@@ -3494,9 +3566,20 @@ export class DrawingEngine {
         this.update();
         return;
       }
+      if (base.tool === 'fib-wedge') {
+        const wedge = this.dragWedge(base, drag.handle, input);
+        if (!wedge) return;
+        drag.current = [{ ...base, points: wedge }];
+        this.update();
+        return;
+      }
       const points = base.points.map((point) => ({ ...point }));
-      const other = points.length === 2 && shift45(base.tool) ? points[1 - drag.handle] : undefined;
-      const point = this.anchorAt(input, other);
+      const across = points[1 - drag.handle];
+      const other = points.length === 2 && shift45(base.tool) ? across : undefined;
+      const point =
+        base.tool === 'fib-circles' && input.shift && across
+          ? this.squareAt(input, across)
+          : this.anchorAt(input, other);
       const was = points[drag.handle];
       if (!point || !was) return;
       points[drag.handle] = {
@@ -3968,8 +4051,9 @@ function typedAtOnce(tool: DrawingTool): boolean {
 function shift45(tool: DrawingTool): boolean {
   // Nor the measurers, whose box takes each point's price and time as they are (D6a; ours,
   // provisional §11: TradingView's sources give them no Shift rule), nor the other Fib tools
-  // (D7a: its shortcuts page has "Trendline or Channel + Shift", its Help Center the Fib circles,
-  // provisional §11; D7c: the blog's list has the fan, but not the time tools or the Pitchfan).
+  // (D7a: its shortcuts page has "Trendline or Channel + Shift", provisional §11; D7c: the blog's
+  // list has the fan, but not the time tools or the Pitchfan; D7d: it has the Fib circles, whose
+  // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge).
   if (
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
@@ -3989,17 +4073,27 @@ function shift45(tool: DrawingTool): boolean {
 }
 
 /**
+ * The tools whose two points Shift makes a square's corners, on screen: a rectangle (D4a), and the
+ * Fib circles, "perfectly round" with it (TradingView's Help Center, Fib circles; D7d).
+ */
+function squares(tool: DrawingTool): boolean {
+  return tool === 'rectangle' || tool === 'fib-circles';
+}
+
+/**
  * The level whose ray is nearest a point within reach of it, on a fan or a Pitchfan (D7c), and
- * whether it's one of the fan's time levels; null on none.
+ * whether it's one of the fan's time levels; or whose circle or arc is (D7d); null on none.
  */
 function rayAt(shape: PlacedShape, at: Pt): { index: number; time: boolean } | null {
   let best: { index: number; time: boolean; distance: number } | null = null;
-  for (const look of shape.looks) {
-    if (look.level === undefined) continue;
-    const distance = distanceToSegment(at, look.a, look.b);
-    if (distance > LINE_HIT + look.width / 2 || (best && distance >= best.distance)) continue;
-    best = { index: look.level, time: look.time === true, distance };
+  const consider = (index: number, time: boolean, width: number, distance: number) => {
+    if (distance > LINE_HIT + width / 2 || (best && distance >= best.distance)) return;
+    best = { index, time, distance };
+  };
+  for (const { level, time, width, a, b } of shape.looks) {
+    if (level !== undefined) consider(level, time === true, width, distanceToSegment(at, a, b));
   }
+  for (const arc of shape.arcs) consider(arc.level, false, arc.width, distanceToArc(at, arc));
   return best;
 }
 
@@ -4015,7 +4109,7 @@ function segmentsOf(path: ShapePath): [Pt, Pt][] {
 }
 
 /**
- * A point on one of a shape's lines: its lines, its own-look lines or its paths, within reach; or
+ * A point on one of a shape's lines: its lines, its own-look lines, arcs or paths, within reach; or
  * on one of its solid parts, inside it or within reach of its edge (D4c).
  */
 function onLineOf(shape: PlacedShape, at: Pt): boolean {
@@ -4025,6 +4119,7 @@ function onLineOf(shape: PlacedShape, at: Pt): boolean {
     shape.looks.some(
       (look) => distanceToSegment(at, look.a, look.b) <= LINE_HIT + look.width / 2,
     ) ||
+    shape.arcs.some((arc) => distanceToArc(at, arc) <= LINE_HIT + arc.width / 2) ||
     shape.paths.some((path) =>
       segmentsOf(path).some(([a, b]) => distanceToSegment(at, a, b) <= reach),
     ) ||

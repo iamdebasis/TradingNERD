@@ -4642,3 +4642,286 @@ describe('the Fib time zone, speed resistance fan, Trend-based fib time and Pitc
     });
   });
 });
+
+describe('the Fib circles, spiral, speed resistance arcs and wedge (D7d)', () => {
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const hit = (x: number, y: number) => engine.hitTest(0, x, y)?.id ?? null;
+  /** How far out each of a drawing's circles or arcs is, across. */
+  const reaches = (id: string) =>
+    Object.fromEntries(shapeOn(id).arcs.map((arc) => [arc.coeff, Math.round(arc.rx * 10) / 10]));
+  const shownLevels = () =>
+    lastEdit()[0]?.style.levels.flatMap((level) => (level.visible ? [level.coeff] : []));
+
+  // Round (255, 250), level 1's 50 px out.
+  const circles = given('c', 'fib-circles', [
+    [20, 200],
+    [30, 300],
+  ]);
+  // Over (305, 350), level 1's 100 px out.
+  const arcs = given('a', 'fib-speed-resistance-arcs', [
+    [30, 150],
+    [36, 230],
+  ]);
+  // From (105, 50), 300 px across and as far down.
+  const wedge = given('w', 'fib-wedge', [
+    [10, 450],
+    [40, 450],
+    [10, 150],
+  ]);
+  // From (405, 250), its ray to the right, a fifth of it 10 px.
+  const spiral = given('s', 'fib-spiral', [
+    [40, 250],
+    [45, 250],
+  ]);
+
+  describe('placing', () => {
+    it('places the circles, the arcs and the spiral with two clicks, following the pointer', () => {
+      for (const tool of ['fib-circles', 'fib-speed-resistance-arcs', 'fib-spiral'] as const) {
+        engine.setSettings({ tool });
+        click(205, 300);
+        // Its two points in one place: its handles alone.
+        expect(shapeOn('preview')).toMatchObject({ steps: null, arcs: [], paths: [] });
+        expect(shapeOn('preview').handles).toHaveLength(2);
+        engine.pointerMove(input(265, 220), false);
+        const levels = tool === 'fib-spiral' ? 0 : 11;
+        expect(shapeOn('preview').arcs).toHaveLength(levels);
+        expect(shapeOn('preview').steps?.length).toBeGreaterThan(1);
+        click(305, 200);
+        expect(lastEdit().at(-1)).toMatchObject({
+          tool,
+          points: [
+            { time: at(20), price: 200 },
+            { time: at(30), price: 300 },
+          ],
+        });
+      }
+      expect(toolDone).toBe(3);
+    });
+
+    it('places a wedge with three, its first side alone until the second', () => {
+      engine.setSettings({ tool: 'fib-wedge' });
+      click(105, 50);
+      engine.pointerMove(input(305, 50), false);
+      expect(shapeOn('preview')).toMatchObject({ arcs: [], lines: [[{ x: 105 }, { x: 305 }]] });
+      click(405, 50);
+      engine.pointerMove(input(105, 90), false);
+      // However near the pointer is, its third point is as far out as its second.
+      expect(shapeOn('preview').points[2]).toEqual({ x: 105, y: 350 });
+      expect(reaches('preview')).toMatchObject({ 0.5: 150, 1: 300 });
+      expect(shapeOn('preview').arcs[0]).toMatchObject({ from: 0, to: Math.PI / 2 });
+      expect(toolDone).toBe(0);
+      click(300, 245);
+      const [apex, second, third] = lastEdit()[0]?.points ?? [];
+      expect([apex, second]).toEqual([
+        { time: at(10), price: 450 },
+        { time: at(40), price: 450 },
+      ]);
+      // 45° down its arc is 212 px across, on the bar nearest there, at the arc's own height.
+      expect(third).toEqual({ time: at(31), price: expect.closeTo(450 - 300 * Math.SQRT1_2) });
+      expect(toolDone).toBe(1);
+    });
+
+    it('keeps the magnet off a wedge’s third point', () => {
+      engine.setSettings({ tool: 'fib-wedge', magnetOn: true, magnet: 'strong' });
+      click(105, 388);
+      click(405, 388);
+      engine.pointerMove(input(105, 375), false);
+      const [first, second, third] = engine.debug().placing?.points ?? [];
+      // The magnet took its first two to their bars' prices; its third is as far over the first
+      // as the second is away, its own bar's prices left alone.
+      expect(first).toEqual({ time: at(10), price: 110 });
+      expect(second).toEqual({ time: at(40), price: 130 });
+      expect(third?.time).toBe(at(10));
+      expect(third?.price).toBeCloseTo(110 + Math.hypot(300, 20));
+    });
+
+    it('keeps none whose first two points are in one place', () => {
+      engine.setSettings({ tool: 'fib-wedge' });
+      click(105, 50);
+      click(105, 50);
+      click(305, 250);
+      engine.setSettings({ tool: 'fib-circles' });
+      click(105, 50);
+      click(105, 50);
+      expect(edits).toEqual([]);
+    });
+
+    it('makes the circles round with Shift, and holds none of the others', () => {
+      const second = (tool: DrawingTool, x: number, y: number) => {
+        engine.setSettings({ tool });
+        click(205, 300);
+        engine.pointerMove(input(x, y, { shift: true }), false);
+        const point = engine.debug().placing?.points[1];
+        const [arc] = shapeOn('preview').arcs;
+        engine.setSettings({ tool: null });
+        return [point, arc && arc.rx === arc.ry];
+      };
+      // As far up as across, or as far down, whatever the pointer's own height.
+      expect(second('fib-circles', 305, 260)).toEqual([{ time: at(30), price: 300 }, true]);
+      expect(second('fib-circles', 305, 330)).toEqual([{ time: at(30), price: 100 }, true]);
+      const free = { time: at(30), price: 240 };
+      expect(second('fib-speed-resistance-arcs', 305, 260)[0]).toEqual(free);
+      expect(second('fib-spiral', 305, 260)[0]).toEqual(free);
+      expect(second('fib-wedge', 305, 260)[0]).toEqual(free);
+    });
+  });
+
+  describe('clicks', () => {
+    it('take the circles by their rings, trend line and labels, never by a band', () => {
+      engine.setDrawings([circles]);
+      expect(reaches('c')).toMatchObject({ 0.5: 25, 1: 50, 1.618: 80.9 });
+      expect([hit(255, 304), hit(174, 250), hit(270, 235)]).toEqual(['c', 'c', 'c']);
+      // 2.618's label, left of its circle's foot; and between two rings.
+      expect([hit(230, 387), hit(190, 250), hit(255, 150)]).toEqual(['c', null, null]);
+    });
+
+    it('take the arcs by their half, and the other half with Full circles', () => {
+      engine.setDrawings([arcs]);
+      // Level 1's top and its right end; under them, nothing.
+      expect([hit(305, 252), hit(405, 348), hit(305, 450)]).toEqual(['a', 'a', null]);
+      const style = structuredClone(arcs.style);
+      style.fib.fullCircles = true;
+      engine.setDrawings([{ ...arcs, style }]);
+      expect(hit(305, 450)).toBe('a');
+    });
+
+    it('take the wedge by its sides and arcs, and not beside them', () => {
+      engine.setDrawings([wedge]);
+      const along = (r: number, angle: number) =>
+        hit(
+          105 + r * Math.cos((angle * Math.PI) / 180),
+          50 + r * Math.sin((angle * Math.PI) / 180),
+        );
+      expect([hit(255, 52), hit(103, 200), along(300, 30), along(150, 70)]).toEqual([
+        ...['w', 'w', 'w', 'w'],
+      ]);
+      expect([along(270, 30), along(300, 120), along(300, -20)]).toEqual([null, null, null]);
+    });
+
+    it('take the spiral by its curve and its ray, however far on', () => {
+      engine.setDrawings([spiral]);
+      // Three quarters round it's 3 fifths out, up; the ray runs on to the pane's edge.
+      expect([hit(405, 220), hit(780, 252)]).toEqual(['s', 's']);
+      expect(hit(405, 300)).toBe(null);
+      const style = structuredClone(spiral.style);
+      style.fib.counterclockwise = true;
+      engine.setDrawings([{ ...spiral, style }]);
+      expect([hit(405, 220), hit(405, 280)]).toEqual([null, 's']);
+    });
+
+    it('select one whose ring a box touches, not one it lies between the rings of', () => {
+      engine.setDrawings([circles]);
+      drag([250, 310], [262, 322], { mod: true });
+      expect(engine.selection()).toEqual([]);
+      drag([250, 322], [262, 340], { mod: true });
+      expect(engine.selection()).toEqual(['c']);
+      // A box no higher than a line, across one side of a ring.
+      engine.select([]);
+      drag([160, 250], [185, 250], { mod: true });
+      expect(engine.selection()).toEqual(['c']);
+    });
+
+    it('stand on their own pane alone', () => {
+      engine.setDrawings([circles, { ...spiral, pane: 'rsi' }]);
+      expect(engine.shapes(0).map((shape) => shape.drawing.id)).toEqual(['c']);
+      expect(engine.shapes(1).map((shape) => shape.drawing.id)).toEqual(['s']);
+    });
+  });
+
+  describe('drags', () => {
+    it('move a point by its handle, the circles kept round with Shift', () => {
+      engine.setDrawings([circles]);
+      engine.select(['c']);
+      drag([305, 200], [345, 220]);
+      expect(lastEdit()[0]?.points[1]).toEqual({ time: at(34), price: 280 });
+      drag([205, 300], [245, 310], { shift: true });
+      // 100 px across from its second point, so 100 under it.
+      expect(lastEdit()[0]?.points[0]).toEqual({ time: at(24), price: 180 });
+    });
+
+    it('take a wedge’s third point round its arc', () => {
+      engine.setDrawings([wedge]);
+      engine.select(['w']);
+      drag([105, 350], [500, 445]);
+      expect(lastEdit()[0]?.points).toEqual([
+        ...wedge.points.slice(0, 2),
+        { time: at(31), price: expect.closeTo(450 - 300 * Math.SQRT1_2) },
+      ]);
+    });
+
+    it('keep a wedge’s third point on its arc as its others move, towards where it was', () => {
+      engine.setDrawings([wedge]);
+      engine.select(['w']);
+      drag([405, 50], [305, 50]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(10), price: 450 },
+        { time: at(30), price: 450 },
+        { time: at(10), price: 250 },
+      ]);
+      engine.setDrawings([wedge]);
+      // Its first point 100 px right: its second 200 px away, its third towards (105, 350).
+      drag([105, 50], [205, 50]);
+      const [first, second, third] = lastEdit()[0]?.points ?? [];
+      expect([first?.time, second?.time, third?.time]).toEqual([at(20), at(40), at(14)]);
+      expect(third?.price).toBeCloseTo(450 - 200 * Math.sin(Math.atan2(300, -100)));
+    });
+
+    it('move the whole of one with every point the same way', () => {
+      engine.setDrawings([wedge]);
+      drag([255, 50], [285, 70]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(13), price: 430 },
+        { time: at(43), price: 430 },
+        { time: at(13), price: 130 },
+      ]);
+    });
+  });
+
+  it('end a wedge’s second side at its point within half a bar of the arc, else on it', () => {
+    const third = (price: number) => {
+      const points = [...wedge.points.slice(0, 2), { time: at(10), price }];
+      engine.setDrawings([{ ...wedge, points }]);
+      return shapeOn('w').lines[1]?.[1].y;
+    };
+    // A bar is 10 px: 305 px down is where a bar may put it, 315 where only a scale does.
+    expect([third(145), third(135)]).toEqual([355, 350]);
+  });
+
+  describe('removing one level', () => {
+    const wipe = (x: number, y: number) => {
+      engine.setSettings({ cursor: 'eraser' });
+      engine.pointerDown(input(x, y, { mod: true }));
+      engine.pointerUp(input(x, y, { mod: true }));
+    };
+    const but = (drawing: Drawing, ...gone: number[]) =>
+      drawing.style.levels.flatMap(({ coeff, visible }) =>
+        visible && !gone.includes(coeff) ? [coeff] : [],
+      );
+
+    it('hides the circle or arc pressed, and leaves the drawing whole off them', () => {
+      engine.setDrawings([circles]);
+      wipe(174, 250);
+      expect(shownLevels()).toEqual(but(circles, 1.618));
+      engine.setDrawings([arcs]);
+      wipe(305, 250);
+      expect(shownLevels()).toEqual(but(arcs, 1));
+      engine.setDrawings([wedge]);
+      // Its own side, away from the arcs' ends; then 0.5's arc.
+      wipe(373, 52);
+      expect(edits).toHaveLength(2);
+      wipe(105 + 150 * Math.SQRT1_2, 50 + 150 * Math.SQRT1_2);
+      expect(shownLevels()).toEqual(but(wedge, 0.5));
+    });
+
+    it('takes nothing off a spiral, which has none', () => {
+      engine.setDrawings([spiral]);
+      wipe(405, 220);
+      expect(edits).toEqual([]);
+      expect(shapeOn('s').drawing).toEqual(spiral);
+    });
+  });
+});
