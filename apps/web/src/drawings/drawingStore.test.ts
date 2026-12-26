@@ -7,6 +7,7 @@ import {
   type DrawingTool,
   defaultDrawingStyle,
   FIB_TOOLS,
+  GANN_TOOLS,
   type GroupItem,
   type LayoutDrawings,
   layoutDrawingOf,
@@ -1417,8 +1418,8 @@ describe('the left toolbar’s state', () => {
     expect(again.fibTool).toBe('fib-channel');
     expect(again.lineTool).toBe('ray');
     expect(sanitizeToolbar({ fibTool: 'ray' }).fibTool).toBe('fib-retracement');
-    // D7c's four and D7d's are in the group too.
-    for (const tool of FIB_TOOLS) {
+    // D7c's four, D7d's and the Gann tools (D7e) are in the group too.
+    for (const tool of [...FIB_TOOLS, ...GANN_TOOLS]) {
       store.setTool(tool);
       expect(store.get().prefs.fibTool).toBe(tool);
       expect(sanitizeToolbar({ fibTool: tool }).fibTool).toBe(tool);

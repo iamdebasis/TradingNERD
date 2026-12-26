@@ -7,8 +7,9 @@ import {
   CONTENT_TOOLS,
   type DrawingTool,
   FIB_TOOLS,
+  GANN_TOOLS,
   isAnnotationTool,
-  isFibTool,
+  isFibOrGannTool,
   isGeometricTool,
   isIconTool,
   isMeasurerTool,
@@ -147,10 +148,13 @@ const TREND_SECTIONS: readonly ToolSection[] = [
  * The Gann and Fibonacci tools' menu: its Fibonacci section, in TradingView's order (the user's
  * screenshot of 24 December 2026): the retracement, the extension and the channel (D7a), the time
  * zone, the speed resistance fan and the Trend-based time (D7c), the circles, the spiral, the
- * speed resistance arcs and the wedge (D7d), and the Pitchfan (D7c). The Gann section isn't here
- * yet (docs/SPEC.md §8, D7e).
+ * speed resistance arcs and the wedge (D7d), and the Pitchfan (D7c); then its Gann section (D7e):
+ * the box, the square fixed, the square and the fan.
  */
-const FIB_SECTIONS: readonly ToolSection[] = [{ name: 'Fibonacci', tools: FIB_TOOLS }];
+const FIB_SECTIONS: readonly ToolSection[] = [
+  { name: 'Fibonacci', tools: FIB_TOOLS },
+  { name: 'Gann', tools: GANN_TOOLS },
+];
 
 /**
  * The Forecasting and measurement tools' menu: its Measurers section ("With measurers, you can
@@ -185,14 +189,14 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
  * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (its Fibonacci section's
- * eleven, D7a, D7c and D7d), the forecasting and measurement tools (the Measurers, D6a), the
- * geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the Text,
- * D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last choice
- * and a tab opening its menu; the Icons group (D5d1), its button
- * placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom in, and
- * Zoom out while there's a view to go back to (D6a); then the magnet (weak or strong), Keep
- * drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide indicators,
- * Hide all: D3c3) and Remove objects.
+ * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the forecasting and measurement tools
+ * (the Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the
+ * annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost, D5c), each group's
+ * button holding its last choice and a tab opening its menu; the Icons group (D5d1), its button
+ * placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom in, and Zoom
+ * out while there's a view to go back to (D6a); then the magnet (weak or strong), Keep drawing,
+ * Lock all drawings, the Hide button with its menu (Hide drawings, Hide indicators, Hide all: D3c3)
+ * and Remove objects.
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
@@ -218,7 +222,7 @@ export function DrawingToolbar() {
   const CursorIcon = CURSOR_ICONS[prefs.cursor];
   const LineIcon = TOOL_ICONS[lineTool];
   const fibTool = prefs.fibTool;
-  const drawingFib = isFibTool(tool);
+  const drawingFib = isFibOrGannTool(tool);
   const FibIcon = TOOL_ICONS[fibTool];
   const measurerTool = prefs.measurerTool;
   const drawingMeasurer = isMeasurerTool(tool);

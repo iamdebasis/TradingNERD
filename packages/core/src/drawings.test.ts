@@ -33,7 +33,15 @@ import {
   FIB_TIME_ZONE_LEVELS,
   FIB_TOOLS,
   FIB_WEDGE_LEVELS,
+  GANN_ANGLES,
+  GANN_ARCS,
+  GANN_BOX_LEVELS,
+  GANN_FAN_LEVELS,
+  GANN_FANS,
+  GANN_SQUARE_LEVELS,
+  GANN_TOOLS,
   GEOMETRIC_TOOLS,
+  gannName,
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
   ICON_TOOLS,
@@ -45,10 +53,13 @@ import {
   isBrushTool,
   isClickTool,
   isContentTool,
+  isFibOrGannTool,
   isFibPriceTool,
   isFibRoundTool,
   isFibTimeTool,
   isFibTool,
+  isGannSquareTool,
+  isGannTool,
   isGeometricTool,
   isIconTool,
   isImageFile,
@@ -57,6 +68,7 @@ import {
   isNoteTool,
   isShapeTool,
   layoutDrawingOf,
+  levelName,
   levelText,
   MAX_DRAWING_NAME,
   MAX_DRAWING_POINTS,
@@ -777,6 +789,7 @@ describe('the geometric shapes (D4a)', () => {
     expect(DRAWING_TOOLS).toEqual([
       ...TREND_LINE_TOOLS,
       ...FIB_TOOLS,
+      ...GANN_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1290,8 +1303,11 @@ describe('the Text (D5a)', () => {
     // Nor any of D5b's notes: a line, marker, border or flag of one look; nor D5c's Table, whose
     // lines are a color alone, nor its Signpost; nor D5d2's image and D5d1's emoji and icon,
     // which have no line; nor D6a's measurers (a color and a thickness: TradingView's Help
-    // Center, Date and price range drawing tools, and its images of August 2026).
+    // Center, Date and price range drawing tools, and its images of August 2026); nor D7e's Gann
+    // squares (the Charting Library's properties: a color and a width for each of their lines).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
+      'gann-square-fixed',
+      'gann-square',
       ...MEASURER_TOOLS,
       'brush',
       'circle',
@@ -2160,9 +2176,9 @@ describe('the measurers: the Price range, the Date range and the Date and price 
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the Fib tools, in the toolbar’s order, with TradingView’s names', () => {
+  it('come after the Gann tools, in the toolbar’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('pitchfan');
+    const from = DRAWING_TOOLS.indexOf('gann-fan');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2296,7 +2312,7 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
     expect(FIB_TOOLS.slice(0, 3)).toEqual([...FIB_PRICE_TOOLS]);
     const first = DRAWING_TOOLS.indexOf('fib-retracement');
     expect(DRAWING_TOOLS[first - 1]).toBe('inside-pitchfork');
-    expect(DRAWING_TOOLS[first + FIB_TOOLS.length]).toBe('price-range');
+    expect(DRAWING_TOOLS[first + FIB_TOOLS.length]).toBe('gann-box');
     expect(FIB_PRICE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Fib retracement',
       'Trend-based fib extension',
@@ -2400,7 +2416,7 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
   });
 
   it('leave every other tool’s toolbar lines, levels’ texts and settings as they were', () => {
-    for (const tool of DRAWING_TOOLS.filter((each) => !isFibTool(each))) {
+    for (const tool of DRAWING_TOOLS.filter((each) => !isFibOrGannTool(each))) {
       expect(TOOL_OPTIONS[tool]).toMatchObject({
         reverse: false,
         levelText: false,
@@ -2740,8 +2756,7 @@ describe('the Fib circles, spiral, speed resistance arcs and wedge (D7d)', () =>
       .map(({ coeff, color, visible }) => (visible ? `${coeff} ${color}` : `(${coeff} ${color})`))
       .join(' ');
 
-  it('are protocol 34, between the Trend-based fib time and the Pitchfan as in TradingView’s menu', () => {
-    expect(PROTOCOL_VERSION).toBe(34);
+  it('come between the Trend-based fib time and the Pitchfan, as in TradingView’s menu', () => {
     expect([...FIB_TOOLS]).toEqual([
       ...FIB_TOOLS.slice(0, 5),
       'trend-based-fib-time',
@@ -2875,6 +2890,225 @@ describe('the Fib circles, spiral, speed resistance arcs and wedge (D7d)', () =>
         Array.from({ length: thick.levels.length + 1 }, () => 4),
       );
     }
+  });
+});
+
+describe('the Gann box, square, square fixed and fan (D7e)', () => {
+  const at = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + i }));
+
+  it('are protocol 35, after the Fib tools in TradingView’s menu order, with its names', () => {
+    expect(PROTOCOL_VERSION).toBe(35);
+    expect([...GANN_TOOLS]).toEqual(['gann-box', 'gann-square-fixed', 'gann-square', 'gann-fan']);
+    const from = DRAWING_TOOLS.indexOf('pitchfan');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 5)).toEqual([...GANN_TOOLS]);
+    expect(GANN_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Gann box',
+      'Gann square fixed',
+      'Gann square',
+      'Gann fan',
+    ]);
+    expect(GANN_TOOLS.map((tool) => [TOOL_POINTS[tool], toolClicks(tool)])).toEqual(
+      GANN_TOOLS.map(() => [2, 2]),
+    );
+    expect(DRAWING_TOOLS.filter(isGannTool)).toEqual([...GANN_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isGannSquareTool)).toEqual(['gann-square-fixed', 'gann-square']);
+    expect(DRAWING_TOOLS.filter(isFibOrGannTool)).toEqual([...FIB_TOOLS, ...GANN_TOOLS]);
+    expect(GANN_TOOLS.some(isFibTool)).toBe(false);
+  });
+
+  it('start with TradingView’s levels, fans and arcs, every one solid and 2 px', () => {
+    const rows = (levels: readonly DrawingLevel[]) =>
+      levels.map(({ coeff, color }) => `${coeff} ${color}`).join(' ');
+    expect(rows(GANN_BOX_LEVELS)).toBe(
+      '0 #808080 0.25 #FF9800 0.382 #00BCD4 0.5 #4CAF50 0.618 #089981 0.75 #2962FF 1 #808080',
+    );
+    expect(rows(GANN_SQUARE_LEVELS)).toBe(
+      '0 #808080 1 #FF9800 2 #00BCD4 3 #4CAF50 4 #089981 5 #808080',
+    );
+    expect(GANN_FAN_LEVELS.map(({ color }, i) => `${levelName('gann-fan', i)} ${color}`)).toEqual([
+      '1/8 #FF9800',
+      '1/4 #089981',
+      '1/3 #4CAF50',
+      '1/2 #089981',
+      '1/1 #00BCD4',
+      '2/1 #2962FF',
+      '3/1 #9C27B0',
+      '4/1 #E91E63',
+      '8/1 #F23645',
+    ]);
+    // 1/8, one unit of time to eight of price, is eight times as steep as 1/1.
+    expect(GANN_FAN_LEVELS.map((level) => level.coeff)).toEqual([
+      8,
+      4,
+      3,
+      2,
+      1,
+      1 / 2,
+      1 / 3,
+      1 / 4,
+      1 / 8,
+    ]);
+    const box = defaultDrawingStyle('gann-box');
+    expect([box.levels, box.timeLevels]).toEqual([GANN_BOX_LEVELS, GANN_BOX_LEVELS]);
+    for (const tool of ['gann-square', 'gann-square-fixed'] as const) {
+      const { levels, timeLevels, gann } = defaultDrawingStyle(tool);
+      expect([levels, timeLevels]).toEqual([GANN_SQUARE_LEVELS, []]);
+      const shown = (list: typeof GANN_FANS, lines: typeof gann.fans) =>
+        list
+          .map((row, i) => [gannName(row), lines[i]] as const)
+          .map(([name, own]) => (own?.visible ? `${name} ${own.color}` : `(${name} ${own?.color})`))
+          .join(' ');
+      expect(shown(GANN_FANS, gann.fans)).toBe(
+        '(8x1 #B39DDB) (5x1 #F23645) (4x1 #808080) (3x1 #FF9800) 2x1 #00BCD4 1x1 #4CAF50 ' +
+          '1x2 #089981 (1x3 #089981) (1x4 #2962FF) (1x5 #9575CD) (1x8 #B39DDB)',
+      );
+      expect(shown(GANN_ARCS, gann.arcs)).toBe(
+        '1x0 #FF9800 1x1 #FF9800 1.5x0 #FF9800 2x0 #00BCD4 2x1 #00BCD4 3x0 #4CAF50 3x1 #4CAF50 ' +
+          '4x0 #089981 4x1 #089981 5x0 #2962FF 5x1 #2962FF',
+      );
+      expect([...gann.fans, ...gann.arcs].every((own) => own.width === 2)).toBe(true);
+    }
+    for (const tool of GANN_TOOLS) {
+      const { levels, timeLevels } = defaultDrawingStyle(tool);
+      expect(
+        [...levels, ...timeLevels].every(
+          (l) => l.visible && l.width === 2 && l.lineStyle === 'solid' && l.text === '',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it('start as TradingView’s: bands at 20%, Angles off, every label on, a square’s 12 px', () => {
+    for (const tool of GANN_TOOLS) {
+      const { fill, fib, gann, width, lineStyle, labelSides } = defaultDrawingStyle(tool);
+      expect([width, lineStyle]).toEqual([2, 'solid']);
+      expect(fill).toEqual({ on: true, color: '#00000033' });
+      expect(gann.timeFill).toEqual({ on: true, color: '#00000033' });
+      expect(gann.angles).toEqual({ on: false, color: '#9C9C9C' });
+      expect(gann.metrics).toEqual({ on: true, size: 12, bold: false, italic: false });
+      expect([fib.reverse, fib.showLevels]).toEqual([false, true]);
+      expect(labelSides).toEqual({ left: true, right: true, top: true, bottom: true });
+    }
+    // Every other tool has no fans or arcs to carry in its file.
+    for (const tool of DRAWING_TOOLS.filter((each) => !isGannSquareTool(each))) {
+      const { fans, arcs } = defaultDrawingStyle(tool).gann;
+      expect([fans, arcs]).toEqual([[], []]);
+    }
+  });
+
+  it('offer what each dialog and toolbar has', () => {
+    const box = {
+      levels: true,
+      fill: 'opacity',
+      reverse: true,
+      fixedLevels: false,
+      hideLine: false,
+      coordinates: true,
+      text: false,
+      typing: false,
+      toolbarText: 'none',
+      toolbarFill: false,
+      styledLine: true,
+      toolbarWidth: true,
+      toolbarLineStyle: true,
+    };
+    expect(TOOL_OPTIONS['gann-box']).toMatchObject(box);
+    const square = { ...box, fixedLevels: true, styledLine: false, toolbarLineStyle: false };
+    expect(TOOL_OPTIONS['gann-square']).toMatchObject(square);
+    expect(TOOL_OPTIONS['gann-square-fixed']).toMatchObject(square);
+    expect(TOOL_OPTIONS['gann-fan']).toMatchObject({
+      ...square,
+      reverse: false,
+      styledLine: true,
+    });
+  });
+
+  it('name their set levels, a box’s and the Fib tools’ having values', () => {
+    expect(GANN_ANGLES).toHaveLength(GANN_FAN_LEVELS.length);
+    expect([0, 4, 8, 9].map((i) => levelName('gann-fan', i))).toEqual(['1/8', '1/1', '8/1', null]);
+    expect([0, 5].map((i) => levelName('gann-square', i))).toEqual(['0', '5']);
+    expect(levelName('gann-box', 0)).toBeNull();
+    expect(levelName('pitchfan', 0)).toBeNull();
+  });
+
+  it('read back as written, every setting of their own with it', () => {
+    for (const tool of GANN_TOOLS) {
+      const drawing = newDrawing('a', tool, at(2), null);
+      const { gann, fib } = drawing.style;
+      gann.timeFill = { on: false, color: '#00000080' };
+      gann.angles = { on: true, color: '#11223344' };
+      gann.metrics = { on: false, size: 20, bold: true, italic: true };
+      if (isGannSquareTool(tool)) {
+        gann.fans[0] = { visible: true, color: '#ABCDEF', width: 4 };
+        gann.arcs[10] = { visible: false, color: '#ABCDEF80', width: 1 };
+      }
+      fib.reverse = true;
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: drawing.points.slice(1) })).toBeNull();
+      expect(parseDrawing({ ...drawing, points: at(3) })).toBeNull();
+    }
+  });
+
+  it('read what’s missing or wrong as the defaults, and an older file’s drawings as they were', () => {
+    const { gann, levels } = parseDrawingStyle(
+      {
+        levels: [{ coeff: 7, visible: false }],
+        gann: {
+          fans: [{ visible: 1, color: 'red', width: 9 }],
+          arcs: 'x',
+          metrics: { size: 5000 },
+        },
+      },
+      'gann-square',
+    );
+    const base = defaultDrawingStyle('gann-square');
+    expect(gann).toEqual({ ...base.gann, metrics: { ...base.gann.metrics, size: 100 } });
+    // A set level's name is its value: a file can't change it, unlike a box's.
+    expect(levels.map((level) => [level.coeff, level.visible]).slice(0, 2)).toEqual([
+      [0, false],
+      [1, true],
+    ]);
+    expect(parseDrawingStyle({ levels: [{ coeff: 0.1 }] }, 'gann-box').levels[0]?.coeff).toBe(0.1);
+    // Before protocol 35: no such field. Another tool given fans keeps none.
+    const old = newDrawing('a', 'trend-line', at(2), null);
+    const stored = JSON.parse(JSON.stringify(old));
+    delete stored.style.gann;
+    expect(parseDrawing(stored)).toEqual(old);
+    expect(parseDrawingStyle({ gann: base.gann }, 'trend-line').gann.fans).toEqual([]);
+  });
+
+  it('keep their settings their own when copied', () => {
+    const style = defaultDrawingStyle('gann-square');
+    const before = JSON.parse(JSON.stringify(style));
+    const { gann } = copyStyle(style);
+    (gann.fans[0] as { visible: boolean }).visible = true;
+    (gann.arcs[0] as { width: number }).width = 4;
+    gann.metrics.size = 20;
+    gann.angles.on = true;
+    gann.timeFill.on = false;
+    expect(style).toEqual(before);
+    expect(defaultDrawingStyle('gann-square')).toEqual(before);
+  });
+
+  it('take one color and one thickness on every line, the bands’ opacity kept', () => {
+    for (const tool of GANN_TOOLS) {
+      const drawing = newDrawing('a', tool, at(2), null);
+      const { style } = recolorDrawing(drawing, '#123456');
+      const lines = [...style.levels, ...style.timeLevels, ...style.gann.fans, ...style.gann.arcs];
+      expect(new Set(lines.map((own) => own.color))).toEqual(new Set(['#123456']));
+      expect(style.gann.angles).toEqual({ on: false, color: '#123456' });
+      expect([style.fill, style.gann.timeFill]).toEqual([
+        drawing.style.fill,
+        drawing.style.gann.timeFill,
+      ]);
+      const thick = withLineWidth(drawing.style, tool, 4);
+      const widths = [thick, ...thick.levels, ...thick.gann.fans, ...thick.gann.arcs];
+      expect(new Set(widths.map((own) => own.width))).toEqual(new Set([4]));
+    }
+    // Nor does another tool's one color reach a Gann tool's settings.
+    const fan = recolorDrawing(newDrawing('a', 'pitchfan', at(3), null), '#123456');
+    expect(fan.style.gann.angles.color).toBe('#9C9C9C');
   });
 });
 

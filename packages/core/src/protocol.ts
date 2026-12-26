@@ -66,8 +66,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 34: the round Fib tools (D7d): the Fib circles, spiral, speed resistance arcs and wedge; the
  *     arcs' Full circles (`fib.fullCircles`) and the spiral's Counterclockwise
  *     (`fib.counterclockwise`) in every drawing's style.
+ * 35: the Gann tools (D7e): the Gann box, square, square fixed and fan, with their own settings
+ *     (`gann` in every drawing's style: a box's second background and its Angles, a square's fans,
+ *     arcs and corner labels).
  */
-export const PROTOCOL_VERSION = 34;
+export const PROTOCOL_VERSION = 35;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

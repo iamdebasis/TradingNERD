@@ -261,6 +261,26 @@ export function areaWithin(arc: Omit<Arc, 'from' | 'to'>, corners: readonly Pt[]
 }
 
 /**
+ * The edges of the band between two sizes of one ellipse, `outer` and `inner` times as big, in an
+ * area with no dents: none where the area has none of the band, all of it outside both sizes or
+ * inside the smaller one (D7d's rings, a Gann square's arcs).
+ */
+export function bandLoops(
+  { centre, rx, ry }: Omit<Arc, 'from' | 'to'>,
+  outer: number,
+  inner: number,
+  area: readonly Pt[],
+): Curve[] {
+  if (outer === inner) return [];
+  const loops = [outer, inner].flatMap((reach): Curve[] => {
+    const loop = areaWithin({ centre, rx: rx * reach, ry: ry * reach }, area);
+    return loop ? [loop] : [];
+  });
+  const straight = loops.every((loop) => loop.pieces.every((piece) => !piece.by));
+  return loops.length === 2 && straight ? [] : loops;
+}
+
+/**
  * How far a point is from an arc: exactly for a circle's, and for an ellipse's by walking its
  * nearest point in from the centre of its bend there (each step a tenth of the error before).
  */

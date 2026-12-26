@@ -12,14 +12,17 @@ import {
   type FibRoundTool,
   type FibTimeTool,
   type FibTool,
+  type GannTool,
   hasAnyPoints,
   isBrushTool,
   isClickTool,
   isEmoji,
+  isFibOrGannTool,
   isFibPriceTool,
   isFibRoundTool,
   isFibTimeTool,
   isFibTool,
+  isGannTool,
   isGeometricTool,
   isIcon,
   isIconTool,
@@ -74,6 +77,9 @@ import {
   type PriceScale,
 } from './fibs';
 import { fibTimeParts, timeLevelTexts } from './fibTime';
+import { gannBox } from './gannBox';
+import { gannFan } from './gannFan';
+import { type GannMetrics, gannRatio, gannSquare } from './gannSquare';
 import {
   distanceToSegment,
   HANDLE_HIT,
@@ -94,6 +100,7 @@ import { type MagnetMode, magnetPrice } from './magnet';
 import { type NoteBody, type NoteParts, noteParts, noteTouches, onBody, onNote } from './notes';
 import type {
   FillArea,
+  LevelList,
   LookArc,
   LookLine,
   PaintStep,
@@ -460,11 +467,11 @@ export interface PlacedShape {
   levels: PlacedLevel[] | null;
   /**
    * What to paint, in its order, in place of its lines and fills: a fan's bands and rays by turns
-   * (D7c), the round Fib tools' bands, rings and labels (D7d); null for the drawings painted fills
-   * first, then lines.
+   * (D7c), the round Fib tools' bands, rings and labels (D7d), the Gann tools' (D7e); null for the
+   * drawings painted fills first, then lines.
    */
   steps: PaintStep[] | null;
-  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's. */
+  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's, D7e's. */
   labels: TextField[];
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
@@ -1264,8 +1271,9 @@ export class DrawingEngine {
     const handle = hit.handle !== null && whole ? null : hit.handle;
     const fixed = drawing.locked || this.settings.lockAll;
     if (cursor === 'eraser') {
-      // With Ctrl/⌘ on a Fib tool, only the level pressed goes, none off its levels (D7b).
-      if (input.mod && isFibTool(drawing.tool)) {
+      // With Ctrl/⌘ on a Fib or a Gann tool, only the level pressed goes, none off its levels
+      // (D7b, D7e).
+      if (input.mod && isFibOrGannTool(drawing.tool)) {
         this.removeLevel(input);
       } else if (!fixed) {
         this.setSelection(this.selected.filter((id) => id !== drawing.id));
@@ -1651,9 +1659,9 @@ export class DrawingEngine {
    * ("Select the Eraser, hold Ctrl or ⌘, and then press on a Fib level you want to remove. You can
    * also remove levels by holding Ctrl / ⌘ and mouse wheel click": TradingView's Help Center, How
    * to remove specific Fibonacci Retracement levels?; D7b). On D7c's tools too, a Pitchfan's level
-   * by either of its rays, a fan's from the list of the side pressed, and on D7d's by its circle
-   * or arc (ours: that page has the retracement alone, provisional §11). True when one went: a
-   * locked drawing's never does.
+   * by either of its rays, a fan's from the list of the side pressed, on D7d's by its circle or
+   * arc, and on the Gann tools', a square's fans and arcs too (D7e; ours: that page has the
+   * retracement alone, provisional §11). True when one went: a locked drawing's never does.
    */
   removeLevel(input: PointerInput): boolean {
     if (this.settings.tool || this.settings.mode !== null || this.placing) return false;
@@ -1664,11 +1672,15 @@ export class DrawingEngine {
     const at = { x: input.x, y: input.y };
     const level = shape.levels ? this.levelAt(shape, at) : rayAt(shape, at);
     if (!level) return false;
-    const list = 'time' in level && level.time ? 'timeLevels' : 'levels';
-    const levels = drawing.style[list].map((item, row) =>
-      row === level.index ? { ...item, visible: false } : item,
-    );
-    const next = { ...drawing, style: { ...drawing.style, [list]: levels } };
+    const list: LevelList = ('list' in level ? level.list : undefined) ?? 'levels';
+    const hide = <T extends { visible: boolean }>(levels: readonly T[]): T[] =>
+      levels.map((item, row) => (row === level.index ? { ...item, visible: false } : item));
+    const { style } = drawing;
+    const less =
+      list === 'fans' || list === 'arcs'
+        ? { gann: { ...style.gann, [list]: hide(style.gann[list]) } }
+        : { [list]: hide(style[list]) };
+    const next = { ...drawing, style: { ...style, ...less } };
     this.hoverLevel = null;
     this.edit(this.drawings.map((item) => (item.id === drawing.id ? next : item)));
     return true;
@@ -1791,7 +1803,8 @@ export class DrawingEngine {
     // its Emoji pin; an emoji's or an icon's box, the whole of it (D5d1); a Fib tool's levels'
     // labels and texts (D7a; ours, provisional §11), a fan's labels too (D7c) and the round Fib
     // tools' (D7d), their bands never (TradingView's GIF: a click on one goes through to the
-    // chart).
+    // chart), and the Gann tools' (D7e), a box's and a square's bands taking a click as a
+    // rectangle's background does and a fan's none (ours, provisional §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -2299,7 +2312,9 @@ export class DrawingEngine {
       );
     }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
-    // A Fib tool's first line in its own look (fibs.ts, fibTime.ts, pitchfan.ts, fibRound.ts).
+    // A Fib tool's first line in its own look (fibs.ts, fibTime.ts, pitchfan.ts, fibRound.ts). The
+    // Gann tools have two points, so they show whole from their first click, as TradingView's do
+    // (a video's stills of a square being placed, April 2026; D7e).
     if (isFibTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, 2), key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
@@ -2362,6 +2377,7 @@ export class DrawingEngine {
     if (isNoteTool(tool)) return own ? this.noteShape(shape, tool) : null;
     if (isMeasurerTool(tool)) return own ? this.rangeShape(shape) : null;
     if (isFibTool(tool)) return own ? this.fibShape(shape, tool) : null;
+    if (isGannTool(tool)) return own ? this.gannShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -2539,6 +2555,58 @@ export class DrawingEngine {
     if (!parts) return null;
     this.takeParts(shape, parts);
     return shape;
+  }
+
+  /**
+   * A Gann tool on its own pane (D7e; gannBox.ts, gannSquare.ts, gannFan.ts): it marks its two
+   * points on the axes while selected. With both still in one place as it's placed, only its
+   * handles.
+   */
+  private gannShape(shape: PlacedShape, tool: GannTool): PlacedShape | null {
+    const { drawing, pane, size } = shape;
+    const [a, b] = shape.points;
+    if (!a || !b) return null;
+    const points = [a, b];
+    if (drawing.id === PREVIEW_ID && degenerate(tool, drawing.points)) {
+      shape.handles = points.map((at, point) => ({ ...at, point, square: false }));
+      return shape;
+    }
+    const { style } = drawing;
+    const family = this.family();
+    let parts: ShapeParts | null;
+    if (tool === 'gann-fan') parts = gannFan(points, style, size, family, this.measure);
+    else if (tool === 'gann-box') {
+      parts = gannBox(
+        points,
+        drawing.points.map((point) => point.price),
+        drawing.points.map((point) => this.logicalOf(point.time)),
+        style,
+        size,
+        this.priceScale(pane),
+        (bar) => this.host.logicalToX(bar),
+        family,
+        this.measure,
+      );
+    } else {
+      const metrics = tool === 'gann-square' ? this.gannMetrics(drawing, pane) : null;
+      parts = gannSquare(tool, points, metrics, style, size, family, this.measure);
+    }
+    if (!parts) return null;
+    this.takeParts(shape, parts);
+    return shape;
+  }
+
+  /** What a Gann square writes at its corners: its price range, its bars, the ratio of the two. */
+  private gannMetrics(drawing: Drawing, pane: number): GannMetrics | null {
+    const [p1, p2] = drawing.points;
+    if (!p1 || !p2 || !drawing.style.gann.metrics.on) return null;
+    const from = this.logicalOf(p1.time);
+    const to = this.logicalOf(p2.time);
+    return {
+      range: this.priceText(pane, p2.price - p1.price),
+      bars: to - from,
+      ratio: gannRatio([p1.price, p2.price], [from, to]),
+    };
   }
 
   /** How far apart the bars are, CSS px; 0 with no bars. */
@@ -3478,6 +3546,47 @@ export class DrawingEngine {
   }
 
   /**
+   * A Gann box's or a Gann square's handle dragged, where it isn't its point alone that goes there
+   * (D7e); undefined where it is. A box's two other corners each have one point's bar and the
+   * other's price. With Shift a square keeps its ratio ("When moving the anchors of the Gann square
+   * you can save its ratio": TradingView's Help Center, Gann square): the pointer's bar gives its
+   * bars, and its price is as many times the ratio away, on the pointer's side, no magnet; with the
+   * pointer on the other point's bar there's no ratio to keep, so the point goes with the pointer.
+   */
+  private dragGann(
+    base: Drawing,
+    handle: number,
+    input: PointerInput,
+  ): DrawingPoint[] | null | undefined {
+    const [p1, p2] = base.points;
+    if (!p1 || !p2) return undefined;
+    if (base.tool === 'gann-box' && handle >= 2) {
+      const to = this.anchorAt(input);
+      if (!to) return null;
+      return handle === 2
+        ? [
+            { time: p1.time, price: to.price },
+            { time: to.time, price: p2.price },
+          ]
+        : [
+            { time: to.time, price: p1.price },
+            { time: p2.time, price: to.price },
+          ];
+    }
+    if (base.tool !== 'gann-square' || !input.shift) return undefined;
+    const bars = [p1, p2].map((point) => this.logicalOf(point.time));
+    const ratio = gannRatio([p1.price, p2.price], bars);
+    const still = handle === 0 ? p2 : p1;
+    const to = this.pointAt(input.pane, input.x, input.y, null);
+    if (!to) return null;
+    const away = Math.abs(this.logicalOf(to.time) - this.logicalOf(still.time));
+    if (ratio === null || away === 0) return undefined;
+    const price = still.price + (to.price < still.price ? -1 : 1) * ratio * away;
+    const moved = { time: to.time, price };
+    return handle === 0 ? [moved, still] : [still, moved];
+  }
+
+  /**
    * A rectangle's second corner with Shift held: a square on screen, as wide as the pointer is
    * across, on its bar ("square rounded to a bar", the capture's account of TradingView). The Fib
    * circles' two points too, whose circles are round then (D7d).
@@ -3570,6 +3679,13 @@ export class DrawingEngine {
         const wedge = this.dragWedge(base, drag.handle, input);
         if (!wedge) return;
         drag.current = [{ ...base, points: wedge }];
+        this.update();
+        return;
+      }
+      const gann = isGannTool(base.tool) ? this.dragGann(base, drag.handle, input) : undefined;
+      if (gann === null) return;
+      if (gann) {
+        drag.current = [{ ...base, points: gann }];
         this.update();
         return;
       }
@@ -4053,11 +4169,13 @@ function shift45(tool: DrawingTool): boolean {
   // provisional §11: TradingView's sources give them no Shift rule), nor the other Fib tools
   // (D7a: its shortcuts page has "Trendline or Channel + Shift", provisional §11; D7c: the blog's
   // list has the fan, but not the time tools or the Pitchfan; D7d: it has the Fib circles, whose
-  // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge).
+  // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge), nor the Gann
+  // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
+  // Shift" doesn't say what those are, so it's left out: §11).
   if (
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
-    (isFibTool(tool) && tool !== 'fib-speed-resistance-fan') ||
+    (isFibOrGannTool(tool) && tool !== 'fib-speed-resistance-fan') ||
     tool === 'table' ||
     tool === 'signpost'
   ) {
@@ -4082,18 +4200,24 @@ function squares(tool: DrawingTool): boolean {
 
 /**
  * The level whose ray is nearest a point within reach of it, on a fan or a Pitchfan (D7c), and
- * whether it's one of the fan's time levels; or whose circle or arc is (D7d); null on none.
+ * the list it's one of; or whose circle or arc is (D7d), or whose line on a Gann tool (D7e); null
+ * on none.
  */
-function rayAt(shape: PlacedShape, at: Pt): { index: number; time: boolean } | null {
-  let best: { index: number; time: boolean; distance: number } | null = null;
-  const consider = (index: number, time: boolean, width: number, distance: number) => {
+function rayAt(shape: PlacedShape, at: Pt): { index: number; list?: LevelList } | null {
+  let best: { index: number; list?: LevelList; distance: number } | null = null;
+  const consider = (
+    index: number,
+    list: LevelList | undefined,
+    width: number,
+    distance: number,
+  ) => {
     if (distance > LINE_HIT + width / 2 || (best && distance >= best.distance)) return;
-    best = { index, time, distance };
+    best = { index, list, distance };
   };
-  for (const { level, time, width, a, b } of shape.looks) {
-    if (level !== undefined) consider(level, time === true, width, distanceToSegment(at, a, b));
+  for (const { level, list, width, a, b } of shape.looks) {
+    if (level !== undefined) consider(level, list, width, distanceToSegment(at, a, b));
   }
-  for (const arc of shape.arcs) consider(arc.level, false, arc.width, distanceToArc(at, arc));
+  for (const arc of shape.arcs) consider(arc.level, arc.list, arc.width, distanceToArc(at, arc));
   return best;
 }
 

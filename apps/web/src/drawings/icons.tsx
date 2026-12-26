@@ -299,6 +299,66 @@ export function FibWedgeIcon() {
   );
 }
 
+// The Gann section's four (D7e), fitted to TradingView's own images of its toolbar the same way
+// (its Help Center's pages on each tool, 2025 and 2026; docs/SPEC.md §7.8).
+
+export function GannBoxIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.5 22.5v-19h19M24.5 5.5v19h-19M10.5 3.5v21M17.5 3.5v21M3.5 10.5h21M3.5 17.5h21"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <Point x={3.5} y={24.5} />
+      <Point x={24.5} y={3.5} />
+    </Icon>
+  );
+}
+
+export function GannSquareFixedIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.5 22.5v-19h21v21h-19M10.5 3.5v12M10.5 19.5v5M17.5 3.5v21M3.5 10.5h21M3.5 17.5h5M12.5 17.5h12"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <path d="M4.9 23.1l4.2-4.2M11.9 16.1 24.3 3.7M4.1 22.6 9.8 4.2M5.4 23.9l18.3-5.7" />
+      <path d="M3.5 3.5a21 21 0 0 1 21 21" strokeLinecap="butt" />
+      <Point x={3.5} y={24.5} />
+      <Point x={10.5} y={17.5} />
+    </Icon>
+  );
+}
+
+export function GannSquareIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.5 22.5v-19h19M24.5 5.5v19h-19M10.5 3.5v21M17.5 3.5v21M3.5 10.5h21M3.5 17.5h21"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <path d="M4.9 23.1 23.1 4.9M4.1 22.6 9.8 4.2M5.4 23.9l18.3-5.7" />
+      <path d="M3.5 3.5a21 21 0 0 1 21 21" strokeLinecap="butt" />
+      <Point x={3.5} y={24.5} />
+      <Point x={24.5} y={3.5} />
+    </Icon>
+  );
+}
+
+export function GannFanIcon() {
+  return (
+    <Icon>
+      <path d="M5.8 20.5 8.5 3.6M6.4 20.7l7.5-15.4M7.3 21.6l15.3-7.4M7.5 22.2l16.9-2.7" />
+      <path d="M6.9 21.1l7.2-7.2M16.9 11.1l6.9-6.9" />
+      <Point x={5.5} y={22.5} />
+      <Point x={15.5} y={12.5} />
+    </Icon>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -989,6 +1049,10 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'fib-speed-resistance-arcs': FibArcsIcon,
   'fib-wedge': FibWedgeIcon,
   pitchfan: PitchfanIcon,
+  'gann-box': GannBoxIcon,
+  'gann-square-fixed': GannSquareFixedIcon,
+  'gann-square': GannSquareIcon,
+  'gann-fan': GannFanIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,
   'flat-top-bottom': FlatTopBottomIcon,

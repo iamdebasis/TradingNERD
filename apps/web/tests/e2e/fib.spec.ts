@@ -234,7 +234,7 @@ async function pick(page: Page, dialog: Locator, field: string, option: string):
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-test('lists the Fibonacci tools under a button of their own, after the trend line tools, the retracement with ⌥F', async ({
+test('lists the Fibonacci and Gann tools under a button of their own, after the trend line tools, the retracement with ⌥F', async ({
   page,
 }) => {
   await openChart(page);
@@ -246,7 +246,7 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   expect(labels.indexOf('Forecasting and measurement tools')).toBeGreaterThan(group);
   const menu = await openFibs(page);
   await page.mouse.move(900, 800);
-  await expect(menu.getByRole('heading')).toHaveText(['Fibonacci']);
+  await expect(menu.getByRole('heading')).toHaveText(['Fibonacci', 'Gann']);
   const rows = menu.getByRole('menuitemradio');
   const names = await rows.evaluateAll((items) =>
     items.map((item) => item.querySelector('[class*="itemName"]')?.textContent ?? ''),
@@ -263,10 +263,15 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
     'Fib speed resistance arcs',
     'Fib wedge',
     'Pitchfan',
+    'Gann box',
+    'Gann square fixed',
+    'Gann square',
+    'Gann fan',
   ]);
   await expect(rows.first()).toContainText(/(⌥ F|Alt \+ F)$/);
   // The user's screenshot of TradingView's menu (24 December 2026, 2×): 293 px wide, a 1 px border
-  // and 5 px over its 24 px heading and under its last row, its rows 40 px.
+  // and 5 px over its 24 px heading and under its last row, its rows 40 px, a line between its two
+  // sections; 673 px tall in all.
   const box = async (locator: Locator) => {
     const found = await locator.boundingBox();
     if (!found) throw new Error('not visible');
@@ -274,10 +279,12 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   };
   const menuBox = await box(menu);
   expect(menuBox.width).toBe(293);
-  const heading = await box(menu.getByRole('heading'));
+  const heading = await box(menu.getByRole('heading').first());
   const [first, second] = [await box(rows.nth(0)), await box(rows.nth(1))];
   expect([heading.y - menuBox.y, heading.height]).toEqual([6, 24]);
-  expect(menuBox.height).toBe(6 + 24 + 11 * 40 + 6);
+  expect(menuBox.height).toBe(673);
+  const [pitchfan, gann] = [await box(rows.nth(10)), await box(menu.getByRole('heading').nth(1))];
+  expect([gann.y - pitchfan.y - pitchfan.height, gann.height]).toEqual([13, 24]);
   expect([first.height, second.y - first.y]).toEqual([40, 40]);
   // Its shortcut ends 67 px from the menu's right edge, its star is centred 24 px from it, white
   // while it's a favorite (#F2F2F2 there, not the orange ours was until D7a).
@@ -309,7 +316,8 @@ test('draws the menu’s icons as TradingView’s menu has them', async ({ page 
   await page.mouse.move(900, 800);
   // Each icon's level lines (their middle, on its 28 px grid, looked for at `across`), upright
   // lines (`posts`, looked for at `down`), places on its curves (`curves`) and rings, measured from
-  // the user's screenshot, the round tools' four from the Help Center's images (D7d).
+  // the user's screenshot, the round tools' four (D7d) and the Gann tools' four (D7e) from the
+  // Help Center's images.
   const icons: {
     name: string;
     lines: number[];
@@ -456,13 +464,77 @@ test('draws the menu’s icons as TradingView’s menu has them', async ({ page 
         [18.5, 20],
       ],
     },
+    {
+      name: 'Gann box',
+      lines: [3.5, 10.5, 17.5, 24.5],
+      across: 14,
+      posts: [3.5, 10.5, 17.5, 24.5],
+      down: 14,
+      rings: [
+        [3.5, 24.5],
+        [24.5, 3.5],
+      ],
+    },
+    {
+      name: 'Gann square fixed',
+      lines: [3.5, 10.5, 17.5, 24.5],
+      across: 21,
+      posts: [3.5, 10.5, 17.5, 24.5],
+      down: 7,
+      curves: [
+        [7, 21],
+        [14, 14],
+        [18.4, 9.7],
+        [7, 13.4],
+        [14.6, 21.1],
+      ],
+      rings: [
+        [3.5, 24.5],
+        [10.5, 17.5],
+      ],
+    },
+    {
+      name: 'Gann square',
+      lines: [3.5, 10.5, 17.5, 24.5],
+      across: 21,
+      posts: [3.5, 10.5, 17.5, 24.5],
+      down: 7,
+      curves: [
+        [7, 21],
+        [14, 14],
+        [18.4, 9.7],
+        [7, 13.4],
+        [14.6, 21.1],
+      ],
+      rings: [
+        [3.5, 24.5],
+        [24.5, 3.5],
+      ],
+    },
+    {
+      name: 'Gann fan',
+      lines: [],
+      across: 0,
+      curves: [
+        [7.2, 12],
+        [10.2, 13],
+        [10.5, 17.5],
+        [15, 17.9],
+        [16, 20.8],
+      ],
+      rings: [
+        [5.5, 22.5],
+        [15.5, 12.5],
+      ],
+    },
   ];
   const wrong: string[] = [];
   const png = PNG.sync.read(await page.screenshot());
   const scale = png.width / (page.viewportSize()?.width ?? png.width);
   for (const { name, lines, across, posts = [], down = 0, curves = [], rings } of icons) {
+    // Its row by its whole name, or its name and its shortcut ("Gann square" isn't "… fixed").
     const icon = await menu
-      .getByRole('menuitemradio', { name: new RegExp(`^${name}`) })
+      .getByRole('menuitemradio', { name: new RegExp(`^${name}(?! fixed)`) })
       .locator('svg')
       .first()
       .boundingBox();

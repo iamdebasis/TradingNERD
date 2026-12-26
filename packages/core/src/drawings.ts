@@ -65,8 +65,8 @@ export const TREND_LINE_TOOLS = [...LINE_TOOLS, ...CHANNEL_TOOLS, ...PITCHFORK_T
  * The Fibonacci section of TradingView's "Gann and Fibonacci tools", its toolbar's second group
  * (the user's screenshot of its menu, 24 December 2026), in that menu's order: a retracement, a
  * trend-based extension and a channel (D7a); a time zone, a speed resistance fan and a trend-based
- * time (D7c); circles, a spiral, speed resistance arcs and a wedge (D7d); a pitchfan (D7c). The
- * Gann section follows in D7e (docs/SPEC.md §8).
+ * time (D7c); circles, a spiral, speed resistance arcs and a wedge (D7d); a pitchfan (D7c). Its
+ * Gann section is `GANN_TOOLS`.
  */
 export const FIB_TOOLS = [
   'fib-retracement',
@@ -99,6 +99,15 @@ export const FIB_ROUND_TOOLS = [
   'fib-speed-resistance-arcs',
   'fib-wedge',
 ] as const;
+
+/**
+ * The Gann section of the same menu, under the Fibonacci one, in its order (TradingView's Help
+ * Center, Gann square, its image of the menu, 2025: "GANN", Gann Box, Gann Square Fixed, Gann
+ * Square, Gann Fan; docs/SPEC.md §4.49, D7e): a box of price and time levels; a square of five
+ * units a side with its fans and arcs, a unit as long as its two points are apart; the same
+ * between two opposite corners; a fan of nine angles.
+ */
+export const GANN_TOOLS = ['gann-box', 'gann-square-fixed', 'gann-square', 'gann-fan'] as const;
 
 /**
  * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
@@ -212,6 +221,7 @@ export const ICON_TOOLS = ['emoji', 'icon'] as const;
 export const DRAWING_TOOLS = [
   ...TREND_LINE_TOOLS,
   ...FIB_TOOLS,
+  ...GANN_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -236,6 +246,8 @@ export type FibTool = (typeof FIB_TOOLS)[number];
 export type FibPriceTool = (typeof FIB_PRICE_TOOLS)[number];
 export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
 export type FibRoundTool = (typeof FIB_ROUND_TOOLS)[number];
+export type GannTool = (typeof GANN_TOOLS)[number];
+export type GannSquareTool = 'gann-square' | 'gann-square-fixed';
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -263,6 +275,21 @@ export function isFibTimeTool(value: unknown): value is FibTimeTool {
 /** The Fib circles, spiral, speed resistance arcs or wedge (D7d). */
 export function isFibRoundTool(value: unknown): value is FibRoundTool {
   return (FIB_ROUND_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** In the "Gann and Fibonacci tools" group's Gann section (D7e). */
+export function isGannTool(value: unknown): value is GannTool {
+  return (GANN_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** The Gann square or the Gann square fixed: levels, fans and arcs (D7e). */
+export function isGannSquareTool(value: unknown): value is GannSquareTool {
+  return value === 'gann-square' || value === 'gann-square-fixed';
+}
+
+/** In the "Gann and Fibonacci tools" group, whichever its section. */
+export function isFibOrGannTool(value: unknown): value is FibTool | GannTool {
+  return isFibTool(value) || isGannTool(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -388,6 +415,12 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'fib-speed-resistance-arcs': 'Fib speed resistance arcs',
   'fib-wedge': 'Fib wedge',
   pitchfan: 'Pitchfan',
+  // Sentence case as the rows above (the Help Center's dialogs' titles too: "Gann square", "Gann
+  // fan"; its menu's image of 2025 has "Gann Box").
+  'gann-box': 'Gann box',
+  'gann-square-fixed': 'Gann square fixed',
+  'gann-square': 'Gann square',
+  'gann-fan': 'Gann fan',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -478,7 +511,10 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * ends the corners of the box level 1's circle touches; a spiral's centre, then a point it goes
  * through; speed resistance arcs' centre, then a point level 1's arc goes through; a wedge's
  * apex, then the end of its first side, which sets its size, then its second side's (their Help
- * Center's images, measured: docs/SPEC.md §4.48; D7d).
+ * Center's images, measured: docs/SPEC.md §4.48; D7d). A Gann box's and a Gann square's two
+ * opposite corners, their levels counted from the first; a Gann square fixed's first corner, then
+ * a point one of its five units away, on the side its square opens to; a Gann fan's start, then a
+ * point its 1/1 ray goes through (their Help Center's images, measured: docs/SPEC.md §4.49; D7e).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'trend-line': 2,
@@ -509,6 +545,10 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'fib-speed-resistance-arcs': 2,
   'fib-wedge': 3,
   pitchfan: 3,
+  'gann-box': 2,
+  'gann-square-fixed': 2,
+  'gann-square': 2,
+  'gann-fan': 2,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -745,9 +785,16 @@ export interface ToolOptions {
    * Its levels counted from its first point, or from its last ("Reverse: Reverses the direction
    * of the fib retracement (reflects it vertically)": TradingView's Help Center, Fib retracement
    * and Trend-based fib extension; none on the Fib channel's dialog, its image of 2026; D7a); a
-   * speed resistance fan's (its Help Center, Fib speed resistance fan: "Reverse"; D7c).
+   * speed resistance fan's (its Help Center, Fib speed resistance fan: "Reverse"; D7c); a Gann
+   * box's and the Gann squares' ("reflects it diagonally": their Help Center's pages; a Gann fan
+   * has none; D7e).
    */
   reverse: boolean;
+  /**
+   * Its levels are set ones, each by its name in its dialog, with no value to change: a Gann
+   * square's 0 to 5 and a Gann fan's 1/8 to 8/1 (their Help Center's images; D7e).
+   */
+  fixedLevels: boolean;
   /**
    * Text on each of its levels, typed on the chart (TradingView's blog, Introducing text for
    * Fibonacci tools, 23 May 2024: "the Fib Retracement and Trend-Based Fib Extension tools";
@@ -801,6 +848,7 @@ const NO_OPTIONS: ToolOptions = {
   textColor: true,
   measures: null,
   reverse: false,
+  fixedLevels: false,
   levelText: false,
   toolbarWidth: true,
   toolbarLineStyle: true,
@@ -926,6 +974,42 @@ const FIB_RINGS_OPTIONS: ToolOptions = TREND_FIB_TIME_OPTIONS;
 const FIB_WEDGE_OPTIONS: ToolOptions = { ...FIB_RINGS_OPTIONS, coordinates: false };
 /** A Fib spiral (D7d): a Line and Counterclockwise, no levels (its Help Center's page). */
 const FIB_SPIRAL_OPTIONS: ToolOptions = { ...NO_OPTIONS, toolbarLineStyle: false };
+/**
+ * A Gann box (D7e): Price levels and Time levels, each with its labels' sides and a Background of
+ * its own, Use one color, Angles, Reverse (its Help Center's page). Its floating toolbar has the
+ * thickness and the line style (a video's still of August 2025; a guide's picture of 2022).
+ */
+const GANN_BOX_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  levels: true,
+  fill: 'opacity',
+  reverse: true,
+};
+/**
+ * The Gann squares (D7e): Levels, Fans, Arcs, Use one color, Background, Reverse, and on the Gann
+ * square its Price/bar ratio and its Ranges and ratio (their Help Center's pages). Their lines
+ * have a color and a thickness alone (the Charting Library docs, GanncomplexLineToolOverrides and
+ * GannfixedLineToolOverrides: color, width), so their floating toolbar has no line style (a
+ * video's still of the fixed one's, 2022; the Gann square's own isn't seen: provisional §11).
+ */
+const GANN_SQUARE_OPTIONS: ToolOptions = {
+  ...GANN_BOX_OPTIONS,
+  fixedLevels: true,
+  styledLine: false,
+  toolbarLineStyle: false,
+};
+/**
+ * A Gann fan (D7e): its nine angles, each with a line of its own, Use one color, Background and
+ * Labels (its Help Center's page). Its floating toolbar has the thickness, no line style (a
+ * video's still of January 2023).
+ */
+const GANN_FAN_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  levels: true,
+  fill: 'opacity',
+  fixedLevels: true,
+  toolbarLineStyle: false,
+};
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -968,6 +1052,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'fib-speed-resistance-arcs': FIB_RINGS_OPTIONS,
   'fib-wedge': FIB_WEDGE_OPTIONS,
   pitchfan: PITCHFAN_OPTIONS,
+  'gann-box': GANN_BOX_OPTIONS,
+  'gann-square-fixed': GANN_SQUARE_OPTIONS,
+  'gann-square': GANN_SQUARE_OPTIONS,
+  'gann-fan': GANN_FAN_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -1323,7 +1411,11 @@ export interface DrawingPin {
  * line row; D7a), and a speed resistance fan's are drawn in the drawing's own (`width` and
  * `lineStyle` of its style, as the Charting Library keeps them; its dialog has colors alone, its
  * floating toolbar the rest; D7c); a time zone's, a trend-based time's, a pitchfan's, circles',
- * arcs' and a wedge's each have their own.
+ * arcs' and a wedge's each have their own. A Gann box's, that share of the way across it from its
+ * first point, are drawn as a speed resistance fan's are; a Gann square's, that many fifths of
+ * its sides from there, each has its color and thickness; a Gann fan's, a ray that many times as
+ * steep as the one through its second point, a line of its own (packages/chart, gannBox.ts,
+ * gannSquare.ts, gannFan.ts; D7e).
  */
 export interface DrawingLevel {
   coeff: number;
@@ -1366,8 +1458,9 @@ export interface DrawingFill {
  * switch) and Labels alone, each value the place it names: left, on or right of the line, at the
  * pane's top, middle or bottom (D7c); a speed resistance fan its Reverse; circles, speed
  * resistance arcs and a wedge Levels (their labels shown or not), circles as percents too, arcs
- * their Full circles; a spiral its Counterclockwise (D7d; protocol 34). Every other tool's is
- * unused.
+ * their Full circles; a spiral its Counterclockwise (D7d; protocol 34); a Gann box and the Gann
+ * squares their Reverse, a Gann fan its Labels, shown or not, as Levels (D7e). Every other tool's
+ * is unused.
  */
 export interface FibSettings {
   reverse: boolean;
@@ -1400,7 +1493,43 @@ export interface FibSettings {
   counterclockwise: boolean;
 }
 
-/** Which of its box's four sides a speed resistance fan writes its levels on (D7c). */
+/** A line of a Gann square's fans or arcs: shown or not, its color and its thickness (D7e). */
+export interface GannLine {
+  visible: boolean;
+  color: string;
+  width: number;
+}
+
+/**
+ * What the Gann tools' Style tabs have beside their levels (D7e; protocol 35). Their Reverse, and
+ * a Gann fan's Labels, are `fib`'s `reverse` and `showLevels`. Every other tool's is unused, its
+ * fans and arcs none.
+ */
+export interface GannSettings {
+  /**
+   * A Gann box's Background between its time levels, beside the one between its price levels
+   * (`fill`): "Two sliders adjust the visibility and opacity levels of the background between
+   * time and price levels" (TradingView's Help Center, Gann box). Only its opacity counts.
+   */
+  timeFill: DrawingFill;
+  /**
+   * A Gann box's Angles, "all the corner rays in the Gann box" (the same page), in one color; off,
+   * grey at first.
+   */
+  angles: DrawingFill;
+  /** A Gann square's fans, as GANN_FANS lists them. */
+  fans: GannLine[];
+  /** A Gann square's arcs, as GANN_ARCS lists them. */
+  arcs: GannLine[];
+  /**
+   * A Gann square's Ranges and ratio: its price range, its bars and the ratio between them at its
+   * corners ("toggles visibility of the Gann square measurement metrics (time and price ranges and
+   * ratio) at the Square's corners": its Help Center's page), with their size, Bold and Italic.
+   */
+  metrics: { on: boolean; size: number; bold: boolean; italic: boolean };
+}
+
+/** Which of its box's four sides a speed resistance fan or a Gann box writes its levels on (D7c). */
 export interface LabelSides {
   left: boolean;
   right: boolean;
@@ -1445,7 +1574,7 @@ export interface DrawingStyle {
    * a Fib retracement's, extension's and trend-based time's Trend line, the line between a Fib
    * time zone's points, a pitchfan's median and side, circles' and speed resistance arcs' Trend
    * line, a wedge's two sides, a spiral's line (a Fib channel and a speed resistance fan have
-   * levels alone: unused).
+   * levels alone: unused, as the Gann tools').
    */
   color: string;
   width: number;
@@ -1487,18 +1616,18 @@ export interface DrawingStyle {
   text: DrawingText;
   /**
    * A tool's levels, as many as TradingView's (none for the line tools); a speed resistance
-   * fan's Price levels.
+   * fan's and a Gann box's Price levels.
    */
   levels: DrawingLevel[];
   /**
    * A speed resistance fan's Time levels (D7c; protocol 32): a second list, along the bars
    * ("Price/Time Levels": TradingView's Help Center, Fib speed resistance fan; the Charting
-   * Library's hlevel1 to 7 and vlevel1 to 7). Every other tool has none.
+   * Library's hlevel1 to 7 and vlevel1 to 7); a Gann box's too (D7e). Every other tool has none.
    */
   timeLevels: DrawingLevel[];
   /**
-   * A speed resistance fan's Left, Right, Top and Bottom labels (D7c; protocol 32), all on at
-   * first. Every other tool's are unused.
+   * A speed resistance fan's and a Gann box's Left, Right, Top and Bottom labels (D7c, D7e;
+   * protocol 32), all on at first. Every other tool's are unused.
    */
   labelSides: LabelSides;
   /**
@@ -1533,8 +1662,10 @@ export interface DrawingStyle {
    * and unused.
    */
   transparency: number;
-  /** A Fib tool's settings (D7a; protocol 31). */
+  /** A Fib tool's settings (D7a; protocol 31), a Gann tool's Reverse and Labels among them. */
   fib: FibSettings;
+  /** A Gann tool's own settings (D7e; protocol 35). */
+  gann: GannSettings;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -1739,6 +1870,109 @@ export const FIB_WEDGE_LEVELS: readonly DrawingLevel[] = levelList([
 ]);
 
 /**
+ * A Gann box's 7 levels, its Price levels and its Time levels alike (D7e; Charting Library docs,
+ * GannsquareLineToolOverrides, read 2026-12-26: hlevel1 to 7, vlevel1 to 7, a speed resistance
+ * fan's list; its Help Center's image of its dialog, 2025): all on.
+ */
+export const GANN_BOX_LEVELS: readonly DrawingLevel[] = FIB_FAN_LEVELS;
+
+/**
+ * A Gann square's 6 levels, its sides' fifths from its first point (D7e; Charting Library docs,
+ * GanncomplexLineToolOverrides and GannfixedLineToolOverrides, one list between them, read
+ * 2026-12-26; their Help Center's images): all on.
+ */
+export const GANN_SQUARE_LEVELS: readonly DrawingLevel[] = levelList([
+  [0, '#808080', true],
+  [1, '#FF9800', true],
+  [2, '#00BCD4', true],
+  [3, '#4CAF50', true],
+  [4, '#089981', true],
+  [5, '#808080', true],
+]);
+
+/** A Gann fan's angles: units of time by units of price, as its dialog and its labels say them. */
+export const GANN_ANGLES: readonly (readonly [number, number])[] = [
+  [1, 8],
+  [1, 4],
+  [1, 3],
+  [1, 2],
+  [1, 1],
+  [2, 1],
+  [3, 1],
+  [4, 1],
+  [8, 1],
+];
+
+const GANN_FAN_COLORS = [
+  '#FF9800',
+  '#089981',
+  '#4CAF50',
+  '#089981',
+  '#00BCD4',
+  '#2962FF',
+  '#9C27B0',
+  '#E91E63',
+  '#F23645',
+];
+
+/**
+ * A Gann fan's 9 levels (D7e; GannfanLineToolOverrides; its image), each `coeff` how many times
+ * as steep as 1/1 its ray is: all on.
+ */
+export const GANN_FAN_LEVELS: readonly DrawingLevel[] = levelList(
+  GANN_ANGLES.map(
+    ([time, price], i) => [price / time, GANN_FAN_COLORS[i] as string, true] as const,
+  ),
+);
+
+/** A level's name where its dialog gives it one in place of a value: a Gann fan's "1/8" (D7e). */
+export function levelName(tool: DrawingTool, index: number): string | null {
+  if (!TOOL_OPTIONS[tool].fixedLevels) return null;
+  return tool === 'gann-fan' ? (GANN_ANGLES[index]?.join('/') ?? null) : String(index);
+}
+
+/**
+ * A Gann square's lines from its first point, and its arcs round it, each by the units it goes
+ * through, time by price ("2x1": the same docs' `fanlines` and `arcs`, x and y; the dialog's
+ * names; D7e), with its color and its checkbox.
+ */
+type GannRow = readonly [time: number, price: number, color: string, visible: boolean];
+
+export const GANN_FANS: readonly GannRow[] = [
+  [8, 1, '#B39DDB', false],
+  [5, 1, '#F23645', false],
+  [4, 1, '#808080', false],
+  [3, 1, '#FF9800', false],
+  [2, 1, '#00BCD4', true],
+  [1, 1, '#4CAF50', true],
+  [1, 2, '#089981', true],
+  [1, 3, '#089981', false],
+  [1, 4, '#2962FF', false],
+  [1, 5, '#9575CD', false],
+  [1, 8, '#B39DDB', false],
+];
+
+export const GANN_ARCS: readonly GannRow[] = [
+  [1, 0, '#FF9800', true],
+  [1, 1, '#FF9800', true],
+  [1.5, 0, '#FF9800', true],
+  [2, 0, '#00BCD4', true],
+  [2, 1, '#00BCD4', true],
+  [3, 0, '#4CAF50', true],
+  [3, 1, '#4CAF50', true],
+  [4, 0, '#089981', true],
+  [4, 1, '#089981', true],
+  [5, 0, '#2962FF', true],
+  [5, 1, '#2962FF', true],
+];
+
+/** A fan's or an arc's name in the dialog: "1.5x0". */
+export const gannName = ([time, price]: GannRow): string => `${time}x${price}`;
+
+const gannLines = (rows: readonly GannRow[]): GannLine[] =>
+  rows.map(([, , color, visible]) => ({ visible, color, width: 2 }));
+
+/**
  * A level's text, at most: "text is limited to one line with a maximum of 50 characters,
  * including spaces" (TradingView's blog, Introducing text for Fibonacci tools, 23 May 2024).
  */
@@ -1790,6 +2024,18 @@ const DEFAULT_FIB: FibSettings = {
   logScale: false,
   fullCircles: false,
   counterclockwise: false,
+};
+
+/**
+ * Charting Library docs, the Gann tools' overrides (D7e, read 2026-12-26): each background at 20%
+ * (transparency 80), a box's Angles off, a square's label 12 px. Fans and arcs are the squares'.
+ */
+const DEFAULT_GANN: GannSettings = {
+  timeFill: { on: true, color: '#00000033' },
+  angles: { on: false, color: '#9C9C9C' },
+  fans: [],
+  arcs: [],
+  metrics: { on: true, size: 12, bold: false, italic: false },
 };
 
 const BASE_STYLE: DrawingStyle = {
@@ -1853,6 +2099,7 @@ const BASE_STYLE: DrawingStyle = {
   pin: { on: false, emoji: PIN_EMOJI, plate: DRAWING_BLUE },
   transparency: 0,
   fib: DEFAULT_FIB,
+  gann: DEFAULT_GANN,
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -1880,6 +2127,13 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
     label: { ...style.label },
     pin: { ...style.pin },
     fib: { ...style.fib },
+    gann: {
+      timeFill: { ...style.gann.timeFill },
+      angles: { ...style.gann.angles },
+      fans: style.gann.fans.map((line) => ({ ...line })),
+      arcs: style.gann.arcs.map((line) => ({ ...line })),
+      metrics: { ...style.gann.metrics },
+    },
   };
 }
 
@@ -2048,6 +2302,25 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       break;
     case 'fib-spiral':
       style.color = '#00BCD4';
+      break;
+    // The Gann tools (D7e; Charting Library docs, each tool's overrides, read 2026-12-26; the same
+    // in their Help Center's images of 2025 and 2026): every line 2 px and solid, each background
+    // at 20% (transparency 80).
+    case 'gann-box':
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = GANN_BOX_LEVELS.map((level) => ({ ...level }));
+      style.timeLevels = GANN_BOX_LEVELS.map((level) => ({ ...level }));
+      break;
+    case 'gann-square':
+    case 'gann-square-fixed':
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = GANN_SQUARE_LEVELS.map((level) => ({ ...level }));
+      style.gann.fans = gannLines(GANN_FANS);
+      style.gann.arcs = gannLines(GANN_ARCS);
+      break;
+    case 'gann-fan':
+      style.fill = { on: true, color: '#00000033' };
+      style.levels = GANN_FAN_LEVELS.map((level) => ({ ...level }));
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -2271,13 +2544,15 @@ function hueOf(color: string, fill: string): string {
  * set it: a Fib tool's trend line and levels together (TradingView's toolbar on one says "2px"
  * with both at 2 and "1px" with both at 1, and its dialog has one thickness for every level: its
  * Help Center's GIFs of 2024; D7a), a Fib time zone's levels alone (its toolbar says "2px" with
- * the line between its points at 1: a video's still of May 2025; D7c), every other tool's main
- * line alone.
+ * the line between its points at 1: a video's still of May 2025; D7c), a Gann tool's every line
+ * (D7e), every other tool's main line alone.
  */
 export function withLineWidth(style: DrawingStyle, tool: DrawingTool, width: number): DrawingStyle {
   const next = copyStyle(style);
   if (tool !== 'fib-time-zone') next.width = width;
-  if (isFibTool(tool)) for (const level of next.levels) level.width = width;
+  if (isFibOrGannTool(tool)) {
+    for (const line of [...next.levels, ...next.gann.fans, ...next.gann.arcs]) line.width = width;
+  }
   return next;
 }
 
@@ -2304,9 +2579,10 @@ export function withLineStyle(
  * drop-down to select one color for all the lines and the background of the fib retracement":
  * TradingView's Help Center on Use one color, which does the same; D7a); a Fib time zone's line
  * between its points too (a chart published in 2021 has one all white; D7c), but not a speed
- * resistance fan's grid, which has a color of its own on its own row (provisional §11); its text
- * keeps its own color (ours: TradingView's toolbar for these tools isn't measured yet,
- * provisional §11).
+ * resistance fan's grid, which has a color of its own on its own row (provisional §11); a Gann
+ * square's fans and arcs, and a Gann box's Angles (a video's still after Use one color has them in
+ * it; provisional §11; D7e); its text keeps its own color (ours: TradingView's toolbar for these
+ * tools isn't measured yet, provisional §11).
  */
 export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   const options = TOOL_OPTIONS[drawing.tool];
@@ -2323,6 +2599,8 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   }
   if (options.levels) {
     for (const level of [...style.levels, ...style.timeLevels]) level.color = color;
+    const { fans, arcs, angles } = style.gann;
+    if (isGannTool(drawing.tool)) for (const line of [...fans, ...arcs, angles]) line.color = color;
   }
   if (options.regression) {
     style.regression.up.color = color;
@@ -2801,14 +3079,19 @@ function parseLine(value: unknown, base: DrawingLine): DrawingLine {
   };
 }
 
-/** A tool's levels: always its own count of them, each read over its default. */
-function parseLevels(value: unknown, base: readonly DrawingLevel[]): DrawingLevel[] {
+/**
+ * A tool's levels: always its own count of them, each read over its default, its value too unless
+ * they're set ones (`fixed`: the Gann squares' and fan's; D7e).
+ */
+function parseLevels(value: unknown, base: readonly DrawingLevel[], fixed = false): DrawingLevel[] {
   const stored = Array.isArray(value) ? value : [];
   return base.map((level, i) => {
     const item: unknown = stored[i];
     if (!isRecord(item)) return { ...level };
     return {
-      coeff: number(item.coeff, -MAX_LEVEL_COEFF, MAX_LEVEL_COEFF, level.coeff),
+      coeff: fixed
+        ? level.coeff
+        : number(item.coeff, -MAX_LEVEL_COEFF, MAX_LEVEL_COEFF, level.coeff),
       visible: bool(item.visible, level.visible),
       color: color(item.color, level.color),
       width: lineWidth(item.width, level.width),
@@ -2848,6 +3131,38 @@ function parseFib(value: unknown, base: FibSettings): FibSettings {
     // Protocol 34: an older file's are off.
     fullCircles: bool(value.fullCircles, base.fullCircles),
     counterclockwise: bool(value.counterclockwise, base.counterclockwise),
+  };
+}
+
+/** A Gann square's fans or arcs as stored: always its own count of them (D7e). */
+function parseGannLines(value: unknown, base: readonly GannLine[]): GannLine[] {
+  const stored = Array.isArray(value) ? value : [];
+  return base.map((line, i) => {
+    const item: unknown = stored[i];
+    if (!isRecord(item)) return { ...line };
+    return {
+      visible: bool(item.visible, line.visible),
+      color: color(item.color, line.color),
+      width: lineWidth(item.width, line.width),
+    };
+  });
+}
+
+/** A Gann tool's settings as stored (protocol 35: an older file's take the defaults). */
+function parseGann(value: unknown, base: GannSettings): GannSettings {
+  const stored = isRecord(value) ? value : {};
+  const metrics = isRecord(stored.metrics) ? stored.metrics : {};
+  return {
+    timeFill: parseSwitch(stored.timeFill, base.timeFill),
+    angles: parseSwitch(stored.angles, base.angles),
+    fans: parseGannLines(stored.fans, base.fans),
+    arcs: parseGannLines(stored.arcs, base.arcs),
+    metrics: {
+      on: bool(metrics.on, base.metrics.on),
+      size: Math.round(number(metrics.size, 6, 100, base.metrics.size)),
+      bold: bool(metrics.bold, base.metrics.bold),
+      italic: bool(metrics.italic, base.metrics.italic),
+    },
   };
 }
 
@@ -2934,7 +3249,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
       ),
       orientation: oneOf(TEXT_ORIENTATIONS, text.orientation, base.text.orientation),
     },
-    levels: parseLevels(value.levels, base.levels),
+    levels: parseLevels(value.levels, base.levels, TOOL_OPTIONS[tool].fixedLevels),
     timeLevels: parseLevels(value.timeLevels, base.timeLevels),
     labelSides: parseSides(value.labelSides, base.labelSides),
     grid: parseLine(value.grid, base.grid),
@@ -2947,6 +3262,7 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     // Protocol 29: an older file's is 0, the picture as it is.
     transparency: Math.round(number(value.transparency, 0, 100, base.transparency)),
     fib: parseFib(value.fib, base.fib),
+    gann: parseGann(value.gann, base.gann),
   };
 }
 

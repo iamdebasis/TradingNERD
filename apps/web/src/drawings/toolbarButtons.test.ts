@@ -3,6 +3,7 @@ import {
   type DrawingTool,
   FIB_ROUND_TOOLS,
   FIB_TOOLS,
+  GANN_TOOLS,
   MAX_TABLE_ROWS,
   newDrawing,
   newImageDrawing,
@@ -183,6 +184,18 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
       expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
     }
     expect(toolbarButtons([make('s', 'fib-spiral')], null).lineColor?.value).toBe('#00BCD4');
+  });
+
+  it('gives a Gann box its color, thickness and style, the other Gann tools no style', () => {
+    // TradingView's toolbars on a box, a fixed square and a fan (its Help Center's image, videos'
+    // stills of 2022 and 2023; D7e); the Gann square's as the fixed one's (provisional, §11).
+    for (const tool of GANN_TOOLS) {
+      const look = ['Templates', 'Line color', 'Line thickness'];
+      const own = tool === 'gann-box' ? [...look, 'Line style'] : look;
+      expect(shown([make('a', tool)]), tool).toEqual(own);
+      const { alert, lineColor } = toolbarButtons([make('a', tool)], null);
+      expect([alert, lineColor?.mixed], tool).toEqual([false, true]);
+    }
   });
 
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {

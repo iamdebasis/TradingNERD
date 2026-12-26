@@ -21,6 +21,7 @@ import {
   drawingName,
   drawingsKey,
   type FibTool,
+  type GannTool,
   type GeometricTool,
   type GroupItem,
   groupMembers,
@@ -30,7 +31,7 @@ import {
   isAnnotationTool,
   isDrawingTool,
   isEmoji,
-  isFibTool,
+  isFibOrGannTool,
   isGeometricTool,
   isIcon,
   isIconTool,
@@ -145,7 +146,7 @@ export interface ToolbarPrefs {
   /** The trend line tools' button shows the last of them chosen (Lines, Channels, Pitchforks). */
   lineTool: DrawingTool;
   /** The Gann and Fibonacci tools group's button: its last choice (D7a). */
-  fibTool: FibTool;
+  fibTool: FibTool | GannTool;
   /**
    * The Forecasting and measurement tools group's button: its last choice among the measurers
    * (D6a: its Measurers section; its Forecasting and Volume-based sections aren't ours).
@@ -240,7 +241,7 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
       isDrawingTool(raw.lineTool) && (TREND_LINE_TOOLS as readonly string[]).includes(raw.lineTool)
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
-    fibTool: isFibTool(raw.fibTool) ? raw.fibTool : DEFAULT_TOOLBAR.fibTool,
+    fibTool: isFibOrGannTool(raw.fibTool) ? raw.fibTool : DEFAULT_TOOLBAR.fibTool,
     measurerTool: isMeasurerTool(raw.measurerTool)
       ? raw.measurerTool
       : DEFAULT_TOOLBAR.measurerTool,
@@ -1164,7 +1165,7 @@ export class DrawingStore {
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
-        : isFibTool(tool) && tool !== current.fibTool
+        : isFibOrGannTool(tool) && tool !== current.fibTool
           ? { ...current, fibTool: tool }
           : isMeasurerTool(tool) && tool !== current.measurerTool
             ? { ...current, measurerTool: tool }

@@ -579,6 +579,21 @@
   background: var(--color-gutter);
 }
 
+/*
+ * A Gann square's line in the same two columns (D7e): its checkbox and its name, then its swatch
+ * 86 px from the checkbox's edge (TradingView's image of a fixed one's dialog, 2026).
+ */
+.gannLine {
+  display: flex;
+  align-items: center;
+  /* Its "x" as TradingView writes it: Inter would make "8x1" "8×1". */
+  font-variant-ligatures: no-contextual;
+}
+
+.gannLine > label {
+  width: 86px;
+}
+
 .swatch:disabled,
 .lineSwatch:disabled {
   background: var(--color-gutter);
