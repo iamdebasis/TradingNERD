@@ -3,6 +3,7 @@ import {
   BARS,
   isPlace,
   OLDER,
+  placeBetween,
   type StackSlot,
   seriesUnder,
   settlePlaces,
@@ -104,5 +105,21 @@ describe('giving places (settlePlaces)', () => {
     expect(places).toHaveLength(1_002);
     expect(places.every((slot, i) => i === 0 || (places[i - 1]?.z ?? 0) < slot.z)).toBe(true);
     expect(places.at(-1)?.z).toBe(0);
+  });
+});
+
+describe('a place for the candles or an indicator between two others (§4.47)', () => {
+  it('is the whole number just past what it passed, up or down', () => {
+    expect(placeBetween(-10, 0, true)).toBe(-9);
+    expect(placeBetween(-10, 0, false)).toBe(-1);
+    expect(placeBetween(-10.5, -2.5, true)).toBe(-10);
+    expect(placeBetween(-10.5, -2.5, false)).toBe(-3);
+  });
+
+  it('is half way with no whole number between, and none with no number left', () => {
+    expect(placeBetween(1, 2, true)).toBe(1.5);
+    expect(placeBetween(1, 2, false)).toBe(1.5);
+    expect(placeBetween(1, 1 + Number.EPSILON, true)).toBeNull();
+    expect(placeBetween(3, 3, false)).toBeNull();
   });
 });

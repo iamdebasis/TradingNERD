@@ -228,6 +228,11 @@ export interface ChartControllerOptions {
    */
   onZoomSteps?: (steps: number) => void;
   /**
+   * A right-click on the candles (core's BARS_ID) or on an indicator (its id), where no drawing
+   * is under the pointer: its menu opens there, in window px (docs/SPEC.md §4.47).
+   */
+  onSeriesMenu?: (id: string, x: number, y: number) => void;
+  /**
    * Where an emoji's picture is, for the Emoji tool and the Signpost's Emoji pin (D5d1): the
    * app's own files; without it, emojis are written in the system's emoji font.
    */
@@ -353,6 +358,8 @@ export class ChartController {
   private extendedWanted: ExtendedPrice | null = null;
   /** The symbol's bars hidden (D3c3). */
   private seriesHidden = false;
+  /** The candles' place in the paint order (setBarsPlace). */
+  private barsPlace: number = BARS_PLACE;
   private readonly sessionShade: SessionShadePrimitive;
   private readonly crosshair: CrosshairPrimitive;
   private readonly cleanups: (() => void)[] = [];
@@ -532,6 +539,7 @@ export class ChartController {
       tickSize: (pane) => (pane === 0 ? (this.instrument?.tickSize ?? 0.01) : 0.01),
       tickYs: (pane) => (pane === 0 ? this.tickYs() : this.indicators.paneTickYs(pane)),
       axisBackground: theme.background,
+      barsPlace: () => this.barsPlace,
     };
     this.syncDrawingLayers();
 
@@ -883,6 +891,18 @@ export class ChartController {
     this.setExtendedPrice(this.extendedWanted);
   }
 
+  /**
+   * The candles' place in the paint order, among the indicators and the drawings (core's
+   * paintOrder.ts): Visual order and the Object tree move them (docs/SPEC.md §4.47).
+   */
+  setBarsPlace(z: number): void {
+    if (z === this.barsPlace) return;
+    this.barsPlace = z;
+    this.syncDrawingLayers();
+    // Another pane's line crossing the indicators' panes goes over or under them by it.
+    for (const layer of this.drawingLayers.values()) layer.requestUpdate();
+  }
+
   /** The latest bar and the one before it, for the legend when nothing is hovered. */
   latest(): { bar: Bar; previous: Bar | null; index: number } | null {
     const bar = this.bars.at(-1);
@@ -1118,6 +1138,12 @@ export class ChartController {
 
   selectDrawings(ids: readonly string[]): void {
     this.drawings.select(ids);
+  }
+
+  /** The wheel over what lies on the chart, a legend: it zooms and pans as over the chart. */
+  wheelOver(event: WheelEvent): void {
+    event.preventDefault();
+    this.chart.chartElement().dispatchEvent(new WheelEvent('wheel', event));
   }
 
   /** Escape: a drawing being drawn or dragged, else the selection, else the tool. */
@@ -1725,7 +1751,7 @@ export class ChartController {
       this.drawingLayers.set(series, layer);
     }
     const { overlays, panes } = this.indicators.units();
-    const candles = { id: BARS_ID, z: BARS_PLACE, series: [this.series] };
+    const candles = { id: BARS_ID, z: this.barsPlace, series: [this.series] };
     this.stack.sync([
       {
         key: null,
@@ -1806,9 +1832,10 @@ export class ChartController {
   }
 
   /**
-   * A right-click on a drawing opens its menu (D3a), in place of the browser's; elsewhere the
-   * browser's own stays. While drawing, it finishes a Path or Polyline being placed, or leaves a
-   * Brush or Highlighter, and opens no menu (D4b).
+   * A right-click on a drawing opens its menu (D3a), and on the candles or an indicator theirs
+   * (§4.47), in place of the browser's; elsewhere the browser's own stays. While drawing, it
+   * finishes a Path or Polyline being placed, or leaves a Brush or Highlighter, and opens no menu
+   * (D4b).
    */
   private drawingMenu(event: MouseEvent): void {
     if (this.drawings.rightClick()) {
@@ -1818,10 +1845,16 @@ export class ChartController {
     }
     const input = this.pointerInput(event);
     const id = input ? this.drawings.contextAt(input) : null;
-    if (id === null) return;
+    if (id !== null) {
+      event.preventDefault();
+      this.drawingPointer = null;
+      this.options.drawings?.onMenu?.(id, event.clientX, event.clientY);
+      return;
+    }
+    const series = input ? this.stack.hovered() : null;
+    if (series === null || !this.options.onSeriesMenu) return;
     event.preventDefault();
-    this.drawingPointer = null;
-    this.options.drawings?.onMenu?.(id, event.clientX, event.clientY);
+    this.options.onSeriesMenu(series, event.clientX, event.clientY);
   }
 
   /**

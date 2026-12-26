@@ -14,17 +14,17 @@ import {
   topItems,
 } from './drawingGroups.ts';
 import { type Drawing, type DrawingGroup, MAX_GROUP_DEPTH } from './drawings.ts';
-import type { StackSeries } from './paintOrder.ts';
+import { placeBetween, type StackSeries, veryBack, veryFront } from './paintOrder.ts';
 
 /**
- * Visual order (docs/SPEC.md §5.27, D3a, D3c2, §4.46): a drawing's place in its pane's paint
- * order, which the indicators and the candles share, as TradingView's right-click menu sets it
- * (Help Center, How can I change the visual order/layer of indicators, drawings & candles?), in
- * its submenu's order (its Help Center GIFs, November 2024, and blog GIF, December 2021): Bring
- * to front, Send to back, Bring forward, Send backward ("one level up in the Z-order", its
- * Charting Library says of forward: past an indicator or the candles too). A group moves as one,
- * and a drawing in a group moves among the group's own items (the Charting Library's group
- * moves).
+ * Visual order (docs/SPEC.md §5.27, D3a, D3c2, §4.46, §4.47): a thing's place in its pane's paint
+ * order, which the drawings, the indicators and the candles share, as TradingView's right-click
+ * menu sets it (Help Center, How can I change the visual order/layer of indicators, drawings &
+ * candles?), in its submenu's order (its Help Center GIFs, November 2024, and blog GIF, December
+ * 2021): Bring to front, Send to back, Bring forward, Send backward ("one level up in the
+ * Z-order", its Charting Library says of forward: past an indicator or the candles too). A group
+ * moves as one, and a drawing in a group moves among the group's own items (the Charting
+ * Library's group moves). The candles and the indicators move one at a time (`reorderSeries`).
  */
 export const VISUAL_ORDER_MOVES = [
   'bring-to-front',
@@ -56,11 +56,11 @@ const isUnit = (token: Token | undefined): token is Unit =>
   token !== undefined && 'members' in token;
 
 /**
- * What a unit stepping forward or backward can pass: its pane's things, and a drawing that
- * crosses every pane.
+ * What a thing stepping forward or backward can pass: its pane's things, and, for drawings, one
+ * that crosses every pane.
  */
-const meets = (token: Token, unit: Unit) =>
-  token.pane === unit.pane || (isUnit(token) && (token.crosses || unit.crosses));
+const meets = (token: Token, other: Token) =>
+  token.pane === other.pane || (isUnit(token) && isUnit(other) && (token.crosses || other.crosses));
 
 /**
  * The tokens of a run of the stack: each drawing directly at `depth`, each group at that depth
@@ -93,9 +93,14 @@ function tokensOf(things: readonly StackThing[], depth: number, picked: Set<stri
   return tokens;
 }
 
-/** The tokens after a move of the picked ones (see reorderItems); `meet` says who steps past whom. */
-function moved(tokens: readonly Token[], move: VisualOrderMove): Token[] {
-  const picked = (token: Token | undefined): token is Unit => isUnit(token) && token.picked;
+const isPicked = (token: Token) => isUnit(token) && token.picked;
+
+/** The tokens after a move of the picked ones (see reorderItems, reorderSeries). */
+function moved(
+  tokens: readonly Token[],
+  move: VisualOrderMove,
+  picked: (token: Token) => boolean = isPicked,
+): Token[] {
   let next = tokens.slice();
   switch (move) {
     case 'bring-to-front':
@@ -107,7 +112,7 @@ function moved(tokens: readonly Token[], move: VisualOrderMove): Token[] {
     case 'bring-forward':
       // From the top down, each past the nearest one above it that it meets.
       for (let i = next.length - 2; i >= 0; i--) {
-        const token = next[i];
+        const token = next[i] as Token;
         if (!picked(token)) continue;
         const j = next.findIndex((other, k) => k > i && !picked(other) && meets(other, token));
         if (j < 0) continue;
@@ -118,7 +123,7 @@ function moved(tokens: readonly Token[], move: VisualOrderMove): Token[] {
     case 'send-backward':
       // From the bottom up, each past the nearest one under it that it meets.
       for (let i = 1; i < next.length; i++) {
-        const token = next[i];
+        const token = next[i] as Token;
         if (!picked(token)) continue;
         let j = -1;
         for (let k = i - 1; k >= 0; k--) {
@@ -136,8 +141,6 @@ function moved(tokens: readonly Token[], move: VisualOrderMove): Token[] {
   }
   return next;
 }
-
-const isPicked = (token: Token) => isUnit(token) && token.picked;
 
 /**
  * The drawings after a visual order move of some items: "Bring to front" puts them over
@@ -217,14 +220,17 @@ export function availableMoves(
   items: readonly GroupItem[],
   series: readonly StackSeries[] = [],
 ): Record<VisualOrderMove, boolean> {
-  const moves = (move: VisualOrderMove) => reorderItems(drawings, items, move, series) !== drawings;
-  return {
-    'bring-to-front': moves('bring-to-front'),
-    'send-to-back': moves('send-to-back'),
-    'bring-forward': moves('bring-forward'),
-    'send-backward': moves('send-backward'),
-  };
+  return movesWhere((move) => reorderItems(drawings, items, move, series) !== drawings);
 }
+
+const movesWhere = (
+  changes: (move: VisualOrderMove) => boolean,
+): Record<VisualOrderMove, boolean> => ({
+  'bring-to-front': changes('bring-to-front'),
+  'send-to-back': changes('send-to-back'),
+  'bring-forward': changes('bring-forward'),
+  'send-backward': changes('send-backward'),
+});
 
 /** A thing items can go just behind: another item, or one of the pane's series. */
 export type StackItem = GroupItem | { kind: 'series'; id: string };
@@ -317,4 +323,162 @@ export function moveItems(
     series,
   );
   return sameArrangement(next, drawings, series) ? drawings : next;
+}
+
+/** What a move of the candles or an indicator changes. */
+export interface SeriesMove {
+  /** The symbol's drawings: the same list, but where one had to make room. */
+  drawings: readonly Drawing[];
+  /** The new places of the series, by id: the one moved, and any that made room for it. */
+  places: ReadonlyMap<string, number>;
+}
+
+/**
+ * The stack after the candles or an indicator, `own`, moved in it, bottom first; null when its
+ * pane then looks as it did.
+ */
+function changed(
+  before: readonly StackThing[],
+  after: readonly StackThing[],
+  own: StackSeries,
+): readonly StackThing[] | null {
+  const here = (things: readonly StackThing[]) => things.filter((thing) => thing.pane === own.pane);
+  const was = here(before);
+  return here(after).some((thing, i) => thing !== was[i]) ? after : null;
+}
+
+/** The stack after a visual order move of `own`, or null when it changes nothing. */
+function reordered(
+  drawings: readonly Drawing[],
+  own: StackSeries,
+  move: VisualOrderMove,
+  series: readonly StackSeries[],
+): readonly StackThing[] | null {
+  const stack = stackOf(drawings, series);
+  const tokens = moved(tokensOf(stack, 0, new Set()), move, (token) => token === own);
+  return changed(
+    stack,
+    tokens.flatMap((token): StackThing[] => (isUnit(token) ? token.members : [token])),
+    own,
+  );
+}
+
+/**
+ * The places that give a stack this order, `own` having moved in it. At its pane's front or back
+ * it goes over or under everything there is, on every symbol; else to the place nearest where it
+ * came from. Everything else keeps its place, unless no number is left between `own`'s two
+ * neighbours: those over it then go up, as few and as little as makes room.
+ */
+function seated(
+  drawings: readonly Drawing[],
+  order: readonly StackThing[],
+  own: StackSeries,
+): SeriesMove {
+  const at = order.indexOf(own);
+  const under = order.slice(0, at);
+  const over = order.slice(at + 1);
+  const here = (thing: StackThing) => thing.pane === own.pane;
+  const places = new Map<string, number>();
+  if (!over.some(here)) {
+    places.set(own.id, veryFront(Math.max(0, ...[...under, ...over].map((thing) => thing.z))));
+    return { drawings, places };
+  }
+  if (!under.some(here)) {
+    places.set(own.id, veryBack(Math.min(0, ...[...under, ...over].map((thing) => thing.z))));
+    return { drawings, places };
+  }
+  const low = under.at(-1)?.z ?? 0;
+  const high = over[0]?.z ?? 0;
+  const place = placeBetween(low, high, own.z <= low);
+  if (place !== null) {
+    places.set(own.id, place);
+    return { drawings, places };
+  }
+  let last = Math.floor(low) + 1;
+  places.set(own.id, last);
+  const risen = new Map<string, number>();
+  for (const thing of over) {
+    if (thing.z > last) break;
+    last = Math.floor(last) + 1;
+    (isDrawing(thing) ? risen : places).set(thing.id, last);
+  }
+  return {
+    drawings:
+      risen.size === 0
+        ? drawings
+        : drawings.map((drawing) => {
+            const z = risen.get(drawing.id);
+            return z === undefined ? drawing : { ...drawing, z };
+          }),
+    places,
+  };
+}
+
+/**
+ * Visual order for the candles or an indicator (docs/SPEC.md §4.47; TradingView's menus of the
+ * main symbol, its Help Center's image of October 2025, and of an indicator, its GIF of October
+ * 2025): "Bring to front" and "Send to back" over and under everything on its pane, "Bring
+ * forward" and "Send backward" past the next thing there, a group as one. Null when nothing
+ * moves. `series`: the candles and the indicators.
+ */
+export function reorderSeries(
+  drawings: readonly Drawing[],
+  id: string,
+  move: VisualOrderMove,
+  series: readonly StackSeries[],
+): SeriesMove | null {
+  const own = series.find((item) => item.id === id);
+  const order = own ? reordered(drawings, own, move, series) : null;
+  return own && order ? seated(drawings, order, own) : null;
+}
+
+/** Which visual order moves would change anything for the candles or an indicator. */
+export function availableSeriesMoves(
+  drawings: readonly Drawing[],
+  id: string,
+  series: readonly StackSeries[],
+): Record<VisualOrderMove, boolean> {
+  const own = series.find((item) => item.id === id);
+  return movesWhere((move) => own !== undefined && reordered(drawings, own, move, series) !== null);
+}
+
+/**
+ * The candles' or an indicator's row dragged in the Object tree (docs/SPEC.md §4.47;
+ * TradingView's Help Center GIF of October 2025 drags the symbol's under an average's): it goes
+ * just behind `behind`, a thing of its own pane, or to its pane's front with null. Behind a
+ * drawing in a group it goes behind the whole group, as nothing stands inside one. Null when
+ * nothing moves.
+ */
+export function moveSeries(
+  drawings: readonly Drawing[],
+  id: string,
+  behind: StackItem | null,
+  series: readonly StackSeries[],
+): SeriesMove | null {
+  const own = series.find((item) => item.id === id);
+  if (!own) return null;
+  const rest = stackOf(
+    drawings,
+    series.filter((item) => item !== own),
+  );
+  let at = rest.length;
+  if (behind) {
+    const isIt = (thing: StackThing) =>
+      behind.kind === 'group'
+        ? isDrawing(thing) && thing.groups.some((group) => group.id === behind.id)
+        : thing.id === behind.id && isDrawing(thing) === (behind.kind === 'drawing');
+    const it = rest.find((thing) => thing.pane === own.pane && isIt(thing));
+    if (!it) return null;
+    const outer = isDrawing(it) ? it.groups[0]?.id : undefined;
+    at =
+      outer === undefined
+        ? rest.indexOf(it)
+        : rest.findIndex((thing) => isDrawing(thing) && thing.groups[0]?.id === outer);
+  }
+  const order = changed(
+    stackOf(drawings, series),
+    [...rest.slice(0, at), own, ...rest.slice(at)],
+    own,
+  );
+  return order ? seated(drawings, order, own) : null;
 }

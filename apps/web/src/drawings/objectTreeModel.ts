@@ -98,6 +98,8 @@ export function treeRows(
   indicators: readonly TreeIndicator[],
   symbolLabel: string,
   folded: ReadonlySet<string> = new Set(),
+  /** The candles' place in the paint order (§4.47). */
+  bars: number = BARS_PLACE,
 ): TreeRow[] {
   const members = new Map<string, Drawing[]>();
   for (const drawing of drawings) {
@@ -171,7 +173,7 @@ export function treeRows(
     stackOf(
       drawings.filter((drawing) => drawing.pane === pane),
       [
-        ...(pane === null ? [{ id: BARS_ID, pane, z: BARS_PLACE }] : []),
+        ...(pane === null ? [{ id: BARS_ID, pane, z: bars }] : []),
         ...indicators
           .filter((indicator) => (indicator.overlay ? null : indicator.id) === pane)
           .map(({ id, z }) => ({ id, pane, z })),
@@ -187,7 +189,13 @@ export interface TreeDrag {
   /** The items' keys, "d:" or "g:" and their ids. */
   items: ReadonlySet<string>;
   groups: ReadonlySet<string>;
+  /** The candles or an indicator dragged instead, alone: it goes above or below a group (§4.47). */
+  series?: boolean;
 }
+
+/** The id the paint order knows the symbol's row or an indicator's by; null for the others. */
+export const seriesOf = (row: TreeRow): string | null =>
+  row.kind === 'symbol' ? BARS_ID : row.kind === 'indicator' ? row.id : null;
 
 /** A drop between rows: the line before row `gap`, indented to `depth`. */
 export interface GapDrop {
@@ -223,7 +231,9 @@ function behindRow(row: TreeRow, depth: number): StackItem | null {
  * last) would go: just behind what the row above stands for, or at the pane's front. Null where
  * they can't: another pane's rows, or into what's dragged. After a group's last row the gap is
  * ambiguous: `wanted`, the depth the pointer is at, says how far in (inside the group, at its
- * back, or out after it: ours, provisional §11).
+ * back, or out after it: ours, provisional §11). The candles and the indicators go between the
+ * groups, never into one; their line shows at their own place too, as TradingView's does (its
+ * Help Center GIF of October 2025, 43000474299).
  */
 export function gapDrop(
   rows: readonly TreeRow[],
@@ -236,6 +246,12 @@ export function gapDrop(
   const next = rows[gap]?.pane === pane ? rows[gap] : undefined;
   if (!prev && !next) return null;
   const low = next?.depth ?? 0;
+  if (drag.series) {
+    const behind = low === 0 && prev ? behindRow(prev, 0) : null;
+    return low === 0
+      ? { kind: 'gap', gap, depth: 0, target: { pane, parent: null, behind } }
+      : null;
+  }
   const high = prev?.kind === 'group' && !prev.folded ? prev.depth + 1 : (prev?.depth ?? 0);
   const depth = Math.max(low, Math.min(high, wanted));
   const path = isItemRow(prev) ? prev.path.slice(0, depth) : [];
@@ -249,10 +265,12 @@ export function gapDrop(
 /**
  * Items dropped onto a group's row go into it, first, directly below its row (TradingView's
  * Help Center, nested groups: "a drop onto a group's header puts it first inside"): its front. A
- * folded group stays folded. Null for another pane's group, or one being dragged or inside one.
+ * folded group stays folded. Null for another pane's group, one being dragged or inside one, and
+ * for the candles or an indicator dragged.
  */
 export function headerDrop(row: GroupRow, drag: TreeDrag): HeaderDrop | null {
-  if (row.pane !== drag.pane || row.path.some((id) => drag.groups.has(id))) return null;
+  if (row.pane !== drag.pane || drag.series) return null;
+  if (row.path.some((id) => drag.groups.has(id))) return null;
   return {
     kind: 'header',
     row: row.key,

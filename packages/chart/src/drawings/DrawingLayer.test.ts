@@ -14,7 +14,7 @@ describe('the drawings’ places among a pane’s candles and indicators', () =>
   function gaps(
     shapes: ReturnType<typeof at>[],
     places: number[],
-    { hovered = '', selected = [] as string[] } = {},
+    { hovered = '', selected = [] as string[], bars = 0 } = {},
   ) {
     const layer = new DrawingLayer({
       engine: {
@@ -23,6 +23,7 @@ describe('the drawings’ places among a pane’s candles and indicators', () =>
         isHovered: (id: string) => id === hovered,
         isSelected: (id: string) => selected.includes(id),
       },
+      barsPlace: () => bars,
     } as unknown as DrawingLayerHost);
     vi.spyOn(layer, 'paneIndex').mockReturnValue(0);
     const drawn: string[] = [];
@@ -71,6 +72,11 @@ describe('the drawings’ places among a pane’s candles and indicators', () =>
   it('paints a line of another pane under this pane’s lines, or over them if over the candles', () => {
     const shapes = [at('cross', -10, false), at('front', 4, false)];
     expect(gaps(shapes, [-60])).toEqual(['cross', 'front']);
+    // The candles moved: sent under both lines, then brought over both.
+    expect(gaps(shapes, [-60], { bars: -20 })).toEqual(['', 'cross front']);
+    expect(gaps(shapes, [-60], { bars: 9 })).toEqual(['cross front', '']);
+    // At the candles' own place, behind them, as this pane's own drawings go.
+    expect(gaps(shapes, [-60], { bars: 4 })).toEqual(['cross front', '']);
   });
 
   it('paints its handles and the selecting box over everything, on the top layer alone', () => {

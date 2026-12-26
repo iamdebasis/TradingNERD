@@ -1,8 +1,9 @@
-import { BARS, OLDER } from '@tradingnerd/core';
+import { BARS, BARS_ID, BARS_PLACE, OLDER } from '@tradingnerd/core';
 import { RSI_PINE } from '@tradingnerd/indicators';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   chartSeries,
+  INDICATORS_KEY,
   INDICATORS_VERSION,
   IndicatorStore,
   indicatorStore,
@@ -138,6 +139,114 @@ describe('the indicators’ places in the paint order (docs/SPEC.md §4.46)', ()
       { id: 'rsi-1', pane: 'rsi-1', z: rsi?.z },
     ]);
     indicatorStore.removeAll();
+  });
+});
+
+describe('the candles’ place, and new places for them and the indicators (§4.47)', () => {
+  let stored: Map<string, string>;
+
+  beforeEach(() => {
+    stored = new Map();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+        removeItem: (key: string) => stored.delete(key),
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('starts the candles in front, and keeps where they’re moved with nothing else on the chart', () => {
+    const store = new IndicatorStore();
+    expect(store.get().bars).toBe(BARS_PLACE);
+    store.setPlaces(new Map([[BARS_ID, -5]]));
+    expect(store.get()).toEqual({ list: [], folded: false, bars: -5 });
+    // Another page load reads it back; put back at 0, there's nothing left to keep.
+    expect(new IndicatorStore().get().bars).toBe(-5);
+    store.setPlaces(new Map([[BARS_ID, BARS_PLACE]]));
+    expect(stored.has(INDICATORS_KEY)).toBe(false);
+    expect(new IndicatorStore().get().bars).toBe(BARS_PLACE);
+  });
+
+  it('moves the indicators named and the candles at once, telling its listeners once', () => {
+    const store = new IndicatorStore();
+    const volume = store.add('volume');
+    const rsi = store.add('rsi');
+    const [first, second] = store.get().list;
+    let told = 0;
+    store.subscribe(() => {
+      told += 1;
+    });
+    store.setPlaces(
+      new Map([
+        [rsi, 7],
+        [BARS_ID, -1],
+        ['gone-1', 3],
+      ]),
+    );
+    expect(told).toBe(1);
+    expect(store.get().bars).toBe(-1);
+    expect(store.get().list[0]).toEqual(first);
+    expect(store.get().list[1]).toEqual({ ...second, z: 7 });
+    expect(new IndicatorStore().get()).toEqual(store.get());
+    // The places they have already: nothing to tell.
+    store.setPlaces(
+      new Map([
+        [volume, first?.z ?? 0],
+        [rsi, 7],
+        [BARS_ID, -1],
+      ]),
+    );
+    store.setPlaces(new Map());
+    expect(told).toBe(1);
+    // An indicator alone.
+    store.setPlaces(new Map([[rsi, 8]]));
+    expect(told).toBe(2);
+    expect(store.get().list[1]?.z).toBe(8);
+  });
+
+  it('puts a new indicator behind the candles wherever they are, or in front of them when it says so', () => {
+    const store = new IndicatorStore();
+    store.add('volume');
+    // The candles sent to the very back, a moment ahead of this one.
+    const back = -(Date.now() + 1e6);
+    store.setPlaces(new Map([[BARS_ID, back]]));
+    store.add('rsi');
+    expect(store.get().list[1]?.z).toBeLessThan(back);
+    const front = Date.now() + 1e6;
+    store.setPlaces(new Map([[BARS_ID, front]]));
+    const code = 'indicator("A", overlay = true, behind_chart = false)';
+    store.addScript({ source: `//@version=6\n${code}\nplot(close)\n`, scriptId: null, from: null });
+    expect(store.get().list[2]?.z).toBeGreaterThan(front);
+  });
+
+  it('reads a damaged place for the candles as 0, and gives no indicator theirs', () => {
+    const indicator = (id: string, z?: number) => ({
+      id,
+      kind: 'volume',
+      settings: {},
+      hidden: false,
+      ...(z === undefined ? {} : { z }),
+    });
+    const read = (bars: unknown, list: unknown[]) =>
+      sanitizeIndicators({ version: INDICATORS_VERSION, list, bars });
+    for (const bars of [undefined, null, 'front', Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(read(bars, []).bars).toBe(BARS_PLACE);
+    }
+    const moved = read(-40, [indicator('volume-1', -40), indicator('volume-2')]);
+    expect(moved.bars).toBe(-40);
+    expect(new Set([moved.bars, ...moved.list.map((item) => item.z)]).size).toBe(3);
+  });
+
+  it('gives the drawings the candles where they were moved', () => {
+    indicatorStore.setPlaces(new Map([[BARS_ID, -9]]));
+    expect(chartSeries()).toEqual([{ ...BARS, z: -9 }]);
+    indicatorStore.setPlaces(new Map([[BARS_ID, BARS_PLACE]]));
+    expect(chartSeries()).toEqual([BARS]);
   });
 });
 

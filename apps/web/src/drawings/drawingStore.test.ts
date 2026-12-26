@@ -1148,6 +1148,229 @@ describe('the paint order the drawings share with the indicators (§4.46)', () =
   });
 });
 
+describe('the candles and the indicators moved themselves (§4.47)', () => {
+  const VERY = 1e12;
+  let series: StackSeries[];
+  /** Each call that gave them places, as their ids. */
+  let placed: string[][];
+
+  async function chart(gateway = new FakeGateway()) {
+    series = [
+      BARS,
+      { id: 'sma-1', pane: null, z: -3e12 },
+      { id: 'rsi-1', pane: 'rsi-1', z: -4e12 },
+    ];
+    placed = [];
+    const store = new DrawingStore(
+      gateway,
+      () => new Set(['sma-1', 'rsi-1']),
+      new FakeLater().later,
+      null,
+      () => series,
+      (places) => {
+        placed.push([...places.keys()]);
+        series = series.map((item) => ({ ...item, z: places.get(item.id) ?? item.z }));
+      },
+    );
+    await ready(store);
+    store.edit([line('a'), line('b')]);
+    store.reorder(['a', 'b'], 'bring-forward');
+    await store.whenSaved();
+    gateway.saves = [];
+    return store;
+  }
+  const stack = (store: DrawingStore, pane: string | null = null) =>
+    stackOf(store.get().drawings, series)
+      .filter((thing) => thing.pane === pane)
+      .map((thing) => thing.id);
+
+  it('steps the candles back past a drawing, and undoes and redoes it, saving no drawing', async () => {
+    const gateway = new FakeGateway();
+    const store = await chart(gateway);
+    expect(stack(store)).toEqual(['sma-1', 'a', 'b', 'bars']);
+    store.reorderSeries('bars', 'send-backward');
+    expect(stack(store)).toEqual(['sma-1', 'a', 'bars', 'b']);
+    expect(store.get().canUndo).toBe(true);
+    store.undo();
+    expect(stack(store)).toEqual(['sma-1', 'a', 'b', 'bars']);
+    expect(series[0]).toEqual(BARS);
+    expect(store.get().canRedo).toBe(true);
+    store.redo();
+    expect(stack(store)).toEqual(['sma-1', 'a', 'bars', 'b']);
+    await store.whenSaved();
+    expect(gateway.saves).toEqual([]);
+  });
+
+  it('brings an indicator to the very front, over everything on any symbol, and back with undo', async () => {
+    const store = await chart();
+    const was = series[1]?.z;
+    store.reorderSeries('sma-1', 'bring-to-front');
+    expect(stack(store)).toEqual(['a', 'b', 'bars', 'sma-1']);
+    expect(series[1]?.z).toBeGreaterThan(VERY);
+    // What can't move makes no step: the undo goes on to the move.
+    store.reorderSeries('sma-1', 'bring-to-front');
+    store.reorderSeries('gone-1', 'bring-to-front');
+    store.undo();
+    expect(series[1]?.z).toBe(was);
+  });
+
+  it('drops a dragged row behind the thing above it, a drawing or the other, one step each', async () => {
+    const store = await chart();
+    store.moveSeries('bars', { kind: 'series', id: 'sma-1' });
+    expect(stack(store)).toEqual(['bars', 'sma-1', 'a', 'b']);
+    store.moveSeries('sma-1', { kind: 'drawing', id: 'b' });
+    expect(stack(store)).toEqual(['bars', 'a', 'sma-1', 'b']);
+    store.moveSeries('bars', null);
+    expect(stack(store)).toEqual(['a', 'sma-1', 'b', 'bars']);
+    // Dropped where it is already: nothing moves, and no step is made.
+    store.moveSeries('bars', { kind: 'series', id: 'bars' });
+    store.undo();
+    expect(stack(store)).toEqual(['bars', 'a', 'sma-1', 'b']);
+    store.undo();
+    store.undo();
+    expect(stack(store)).toEqual(['sma-1', 'a', 'b', 'bars']);
+  });
+
+  it('undoes drawings’ edits and the candles’ moves in the order they were made', async () => {
+    const gateway = new FakeGateway();
+    const store = await chart(gateway);
+    store.reorderSeries('bars', 'send-to-back');
+    store.reorder(['a'], 'bring-to-front');
+    expect(stack(store)).toEqual(['bars', 'sma-1', 'b', 'a']);
+    store.undo();
+    expect(stack(store)).toEqual(['bars', 'sma-1', 'a', 'b']);
+    store.undo();
+    expect(stack(store)).toEqual(['sma-1', 'a', 'b', 'bars']);
+    store.redo();
+    store.redo();
+    expect(stack(store)).toEqual(['bars', 'sma-1', 'b', 'a']);
+    // Only the drawing's own edit, and its undo and redo, were saved.
+    await store.whenSaved();
+    expect(gateway.saves.length).toBeGreaterThan(0);
+    expect(gateway.saves.at(-1)?.drawings).toEqual(store.get().drawings);
+  });
+
+  it('saves the drawings that had to make room, and puts them back with undo', async () => {
+    const gateway = new FakeGateway();
+    const store = await chart(gateway);
+    // No number left between b and what's under it: they stand as near as numbers go.
+    const [a, b] = store.get().drawings;
+    if (!a || !b) throw new Error('not drawn');
+    const z = 1;
+    const next = 1 + Number.EPSILON;
+    store.edit([
+      { ...a, z },
+      { ...b, z: next },
+    ]);
+    const before = store.get().drawings;
+    expect(stack(store)).toEqual(['sma-1', 'bars', 'a', 'b']);
+    store.reorderSeries('bars', 'bring-forward');
+    expect(stack(store)).toEqual(['sma-1', 'a', 'bars', 'b']);
+    expect(store.get().drawings).not.toEqual(before);
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual(store.get().drawings);
+    store.undo();
+    expect(store.get().drawings).toEqual(before);
+    expect(stack(store)).toEqual(['sma-1', 'bars', 'a', 'b']);
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual(before);
+  });
+
+  it('moves an indicator among the drawings of its own pane', async () => {
+    const store = await chart();
+    store.edit([...store.get().drawings, line('r', 'rsi-1')]);
+    expect(stack(store, 'rsi-1')).toEqual(['r', 'rsi-1']);
+    store.reorderSeries('rsi-1', 'send-backward');
+    expect(stack(store, 'rsi-1')).toEqual(['rsi-1', 'r']);
+    expect(stack(store)).toEqual(['sma-1', 'a', 'b', 'bars']);
+  });
+
+  it('forgets a removed indicator’s moves, so a new one with its id isn’t moved by an undo', async () => {
+    const store = await chart();
+    store.edit([]);
+    store.reorderSeries('sma-1', 'bring-to-front');
+    store.reorderSeries('bars', 'bring-to-front');
+    store.reorderSeries('sma-1', 'bring-to-front');
+    store.undo();
+    expect(stack(store)).toEqual(['sma-1', 'bars']);
+    expect(store.get().canRedo).toBe(true);
+    // It's removed, and another added: "sma-1" again, at the back.
+    store.dropPanes(['sma-1']);
+    expect(store.get().canRedo).toBe(false);
+    series = [...series.filter((item) => item.id !== 'sma-1'), { id: 'sma-1', pane: null, z: -5 }];
+    placed = [];
+    // The undo left is the candles' move; the one after it, the drawings' removal.
+    store.undo();
+    expect(placed).toEqual([['bars']]);
+    expect(series[0]).toEqual(BARS);
+    store.undo();
+    expect(store.get().drawings.map((d) => d.id)).toEqual(['a', 'b']);
+    expect(series.at(-1)?.z).toBe(-5);
+  });
+
+  it('says there’s nothing left to undo once the only move’s indicator is gone', async () => {
+    const store = await chart();
+    store.setSymbol('BINANCE:BTCUSDT');
+    await settle();
+    expect(store.get().canUndo).toBe(false);
+    store.reorderSeries('sma-1', 'bring-to-front');
+    expect(store.get().canUndo).toBe(true);
+    store.dropPanes(['sma-1']);
+    expect(store.get().canUndo).toBe(false);
+  });
+
+  it('keeps a removed indicator’s step when drawings had made room for it, and drops its pane’s', async () => {
+    const store = await chart();
+    const [a, b] = store.get().drawings;
+    if (!a || !b) throw new Error('not drawn');
+    // The average between two drawings no number apart: b rises to make room.
+    store.edit([{ ...a, z: 1 }, { ...b, z: 1 + Number.EPSILON }, line('r', 'rsi-1')]);
+    store.moveSeries('sma-1', { kind: 'drawing', id: 'b' });
+    expect(stack(store)).toEqual(['bars', 'a', 'sma-1', 'b']);
+    const risen = store.get().drawings.find((d) => d.id === 'b')?.z;
+    expect(risen).toBeGreaterThan(1.5);
+    store.dropPanes(['sma-1']);
+    expect(store.get().canUndo).toBe(true);
+    placed = [];
+    store.undo();
+    // The drawing goes back; the average, gone, is given no place.
+    expect(store.get().drawings.find((d) => d.id === 'b')?.z).toBe(1 + Number.EPSILON);
+    expect(placed.flat()).toEqual([]);
+  });
+
+  it('says there’s nothing left to undo when a removed indicator’s drawings go with its move', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set('BINANCE:XRPUSDT', [line('r', 'rsi-1')]);
+    series = [BARS, { id: 'rsi-1', pane: 'rsi-1', z: -4e12 }];
+    const store = new DrawingStore(
+      gateway,
+      () => new Set(['rsi-1']),
+      new FakeLater().later,
+      null,
+      () => series,
+    );
+    await ready(store);
+    // Over its pane's one drawing, which goes with it.
+    store.reorderSeries('rsi-1', 'bring-to-front');
+    expect(store.get().canUndo).toBe(true);
+    store.dropPanes(['rsi-1']);
+    expect(store.get().drawings).toEqual([]);
+    expect(store.get().canUndo).toBe(false);
+  });
+
+  it('ends typing before a move, what was typed a step of its own', async () => {
+    const store = await chart();
+    store.beginTyping('t', line('t'));
+    store.typed('t', 'Text');
+    store.reorderSeries('bars', 'send-to-back');
+    expect(store.get().typing).toBeNull();
+    store.undo();
+    expect(store.get().drawings.some((d) => d.id === 't')).toBe(true);
+    store.undo();
+    expect(store.get().drawings.some((d) => d.id === 't')).toBe(false);
+  });
+});
+
 describe('the left toolbar’s state', () => {
   it('remembers the last line tool chosen and the modes, in this browser', () => {
     const store = new DrawingStore(new FakeGateway());

@@ -2,16 +2,16 @@
  * The chart's paint order (docs/SPEC.md §4.46, §5.27): one stack for a pane's drawings, its
  * indicators and the candles, as TradingView keeps one (its Charting Library's bringToFront puts
  * a thing "in front of all other chart objects"). Each has a place, a number, the higher painted
- * over the lower. The candles are at 0. By TradingView's own words of May 2015 "all drawings are
- * put behind data series, but every new drawing is in front of the old ones (though still behind
- * the data series)"; and by every image of its charts measured (§4.46) a new indicator goes to
- * the very back, and the first drawing of a pane too.
+ * over the lower. The candles are at 0 until they're moved (§4.47). By TradingView's own words of
+ * May 2015 "all drawings are put behind data series, but every new drawing is in front of the old
+ * ones (though still behind the data series)"; and by every image of its charts measured (§4.46)
+ * a new indicator goes to the very back, and the first drawing of a pane too.
  *
  * A place at the very back is the moment it's given, as a number below 0: so an indicator added
  * now is behind every drawing made before it, on every symbol, with nothing to look up.
  */
 
-/** The candles' place. */
+/** The candles' place until Visual order or the Object tree moves them. */
 export const BARS_PLACE = 0;
 /** The candles' id among a pane's series; no indicator's id is this (theirs end in "-1"). */
 export const BARS_ID = 'bars';
@@ -25,7 +25,7 @@ export interface StackSeries {
   z: number;
 }
 
-/** The candles, where every chart has them. */
+/** The candles, where every chart starts with them. */
 export const BARS: StackSeries = Object.freeze({ id: BARS_ID, pane: null, z: BARS_PLACE });
 
 /** A place as stored: any finite number a double keeps whole. */
@@ -124,4 +124,17 @@ export function settlePlaces(slots: readonly StackSlot[]): number[] {
     i = end - 1;
   }
   return places;
+}
+
+/**
+ * The place the candles or an indicator take between two others, the nearest one to where they
+ * came from (`up`: from under them), as the place is every symbol's while the drawings around it
+ * are one symbol's: a whole number just past what they passed, else half way, or null with no
+ * number left between.
+ */
+export function placeBetween(low: number, high: number, up: boolean): number | null {
+  const whole = up ? Math.floor(low) + 1 : Math.ceil(high) - 1;
+  if (whole > low && whole < high) return whole;
+  const half = (low + high) / 2;
+  return half > low && half < high ? half : null;
 }

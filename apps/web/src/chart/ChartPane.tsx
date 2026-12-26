@@ -1,5 +1,6 @@
 import { ChartController } from '@tradingnerd/chart';
 import {
+  BARS_ID,
   isEmoji,
   isImageFile,
   parseResolution,
@@ -7,7 +8,14 @@ import {
   type TableCell,
 } from '@tradingnerd/core';
 import type { SymbolContext } from '@tradingnerd/indicators';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { drawingAlertMarks, markAlert } from '../alerts/alertModel';
 import { alertStore } from '../alerts/alertStore';
 import { imageSrc, marketApi, searchApi } from '../data/api';
@@ -57,6 +65,7 @@ import { chartSettings, useChartSettings } from './chartSettings';
 import { toChartTheme } from './chartTheme';
 import { Legend } from './Legend';
 import { RequestLoader } from './requestLoader';
+import { hideIndicator, SeriesMenu } from './SeriesMenu';
 import { workerScripts } from './scriptRunner';
 
 const chartTheme = toChartTheme(darkTheme);
@@ -100,15 +109,19 @@ export function ChartPane({
   symbol,
   resolution,
   onInfo,
+  onSettings,
 }: {
   symbol: string;
   resolution: string;
   /** The chart's symbol, once resolved (Chart settings shows its fields). */
   onInfo?: (info: SymbolInfo) => void;
+  /** Opens Chart settings: the symbol's menu asks (§4.47). */
+  onSettings(): void;
 }) {
   const gateway = useGateway();
   const container = useRef<HTMLDivElement>(null);
   const legend = useRef<LegendView>(null);
+  const legends = useRef<HTMLDivElement>(null);
   const session = useRef<ChartSession | null>(null);
   const [chart, setChart] = useState<ChartController | null>(null);
   // A saved Alpaca key starts the session over, so a stock waiting for it loads.
@@ -160,6 +173,13 @@ export function ChartPane({
   } | null>(null);
   /** The drawings' menu, where it opened (a right-click, or the floating toolbar's ⋯; D3a). */
   const [drawingMenu, setDrawingMenu] = useState<{ x: number; y: number } | null>(null);
+  /** The candles' or an indicator's menu: its thing, its place, the "…" it's from (§4.47). */
+  const [seriesMenu, setSeriesMenu] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    anchor: HTMLElement | null;
+  } | null>(null);
   const interval = useMemo(() => parseResolution(resolution), [resolution]);
   /** The Object tree's requests (D3c): the chart owns the selection and the settings dialogs. */
   const { requests: treeRequests } = useObjectTree();
@@ -256,6 +276,12 @@ export function ChartPane({
           alertStore.openDialog(alert.id);
         },
       },
+      // A right-click on the candles or an indicator's plot: its menu, no drawing left selected,
+      // as TradingView selects one or the other (§4.47).
+      onSeriesMenu: (id, x, y) => {
+        created.selectDrawings([]);
+        setSeriesMenu({ id, x, y, anchor: null });
+      },
       // Zoom out's button shows while there's a view to go back to (D6a).
       onZoomSteps: (steps) => drawingStore.setZoomSteps(steps),
     });
@@ -344,6 +370,20 @@ export function ChartPane({
   useEffect(() => {
     chart?.setSeriesHidden(settings.seriesHidden);
   }, [chart, settings.seriesHidden]);
+
+  // The legends take the pointer for their buttons and menus; the wheel over them is the chart's.
+  useEffect(() => {
+    const element = legends.current;
+    if (!chart || !element) return;
+    const onWheel = (event: WheelEvent) => chart.wheelOver(event);
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, [chart]);
+
+  // The candles' place in the paint order, before the indicators' below (§4.47).
+  useEffect(() => {
+    chart?.setBarsPlace(indicators.bars);
+  }, [chart, indicators.bars]);
 
   // The indicators on the chart follow the store: added, changed, hidden and removed.
   useEffect(() => {
@@ -573,23 +613,33 @@ export function ChartPane({
 
   const actions = useMemo(
     (): RowActions => ({
-      onHide: (id, hidden) => {
-        // A row greyed by the Hide button: its crossed eye shows the indicators again (D3c3).
-        if (!hidden && indicatorsHidden(drawingStore.get().prefs)) {
-          drawingStore.setPrefs({ hideOn: false });
-          return;
-        }
-        indicatorStore.setHidden(id, hidden);
-      },
+      onHide: hideIndicator,
       onSettings: (id) => setEditing(id),
       onRemove: (id) => indicatorStore.remove(id),
       onSource: (id) => {
         const indicator = indicatorStore.get().list.find((item) => item.id === id);
         if (indicator) pineStore.openIndicator(indicator);
       },
+      // The legend's menus: where the pointer pressed the "…" or the name, as TradingView's
+      // images place them; under the "…" when the keyboard did. A second press closes it.
+      onMore: (id, event) => {
+        event.preventDefault();
+        const element = event.currentTarget;
+        const anchor = element instanceof HTMLButtonElement ? element : null;
+        const box = element.getBoundingClientRect();
+        const byKeys = event.clientX === 0 && event.clientY === 0;
+        const x = byKeys ? Math.round(box.left) : event.clientX;
+        const y = byKeys ? Math.round(box.bottom) : event.clientY;
+        chart?.selectDrawings([]);
+        setSeriesMenu((open) =>
+          open && anchor && open.anchor === anchor ? null : { id, x, y, anchor },
+        );
+      },
     }),
-    [],
+    [chart],
   );
+  const menuFor = seriesMenu?.anchor ? seriesMenu.id : null;
+  const onSymbolMenu = (event: ReactMouseEvent<HTMLElement>) => actions.onMore(BARS_ID, event);
   // Volume and overlays sit in the price pane: their rows join the legend's; the others' panes
   // have their own.
   const inPricePane = shownIndicators.filter((item) => definitionOf(item).placement !== 'pane');
@@ -645,11 +695,14 @@ export function ChartPane({
       )}
       {/* Hidden while a measurement shows, as TradingView's GIF of January 2025 hides its
           legend from the Shift+click until the measurement goes (D6a). */}
-      <div className={styles.legends} data-measuring={drawings.measure !== null}>
+      <div ref={legends} className={styles.legends} data-measuring={drawings.measure !== null}>
         <Legend
           ref={legend}
           seriesHidden={settings.seriesHidden}
           onShowSeries={() => chartSettings.set({ seriesHidden: false })}
+          onMore={onSymbolMenu}
+          menuOpen={menuFor === BARS_ID}
+          passive={tool !== null || mode !== null}
         >
           <PriceLegendRows
             indicators={inPricePane}
@@ -660,6 +713,7 @@ export function ChartPane({
             actions={actions}
             errors={errors}
             waiting={waiting}
+            menuFor={menuFor}
           />
         </Legend>
         <PaneLegends
@@ -670,8 +724,19 @@ export function ChartPane({
           actions={actions}
           errors={errors}
           waiting={waiting}
+          menuFor={menuFor}
         />
       </div>
+      {seriesMenu && (
+        <SeriesMenu
+          // One opened over another starts afresh, at its own place.
+          key={`${seriesMenu.id}:${seriesMenu.x}:${seriesMenu.y}`}
+          {...seriesMenu}
+          symbol={symbol}
+          onSettings={() => (seriesMenu.id === BARS_ID ? onSettings() : setEditing(seriesMenu.id))}
+          onClose={() => setSeriesMenu(null)}
+        />
+      )}
       {editing !== null && (
         <IndicatorSettingsDialog id={editing} onClose={() => setEditing(null)} />
       )}

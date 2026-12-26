@@ -1,4 +1,4 @@
-import { BARS_PLACE, isFibTool, seriesUnder, TOOL_OPTIONS } from '@tradingnerd/core';
+import { isFibTool, seriesUnder, TOOL_OPTIONS } from '@tradingnerd/core';
 import type {
   IPrimitivePaneView,
   ISeriesApi,
@@ -95,6 +95,8 @@ export interface DrawingLayerHost {
   pictures?: EmojiPictures;
   /** The Image's pictures (D5d2); without them an Image isn't drawn (a test's host). */
   images?: ImagePictures;
+  /** The candles' place in the paint order: 0 until they're moved (docs/SPEC.md §4.47). */
+  barsPlace(): number;
 }
 
 /**
@@ -149,10 +151,11 @@ const STILL_LAYERS_FROM = 12;
 
 /**
  * A line of another pane crossing this one (a crossline, a vertical line extended): under this
- * pane's own lines, as its drawings start, unless it was brought over the candles (ours: no
- * source shows it; provisional, docs/SPEC.md §11).
+ * pane's own lines, as its drawings start, unless it's over the candles, wherever they stand
+ * (ours: no source shows it; provisional, docs/SPEC.md §11).
  */
-const across = (z: number, places: readonly number[]) => (z > BARS_PLACE ? places.length : 0);
+const across = (z: number, bars: number, places: readonly number[]) =>
+  z > bars ? places.length : 0;
 
 interface StillLayer {
   canvas: HTMLCanvasElement;
@@ -257,6 +260,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     const pane = this.paneIndex();
     if (pane === null) return;
     const { engine } = this.host;
+    const bars = this.host.barsPlace();
     const resting: PlacedShape[] = [];
     const selected: PlacedShape[] = [];
     const hovered: PlacedShape[] = [];
@@ -264,7 +268,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
       const { id, z } = shape.drawing;
       if (engine.isHovered(id)) hovered.push(shape);
       else if (engine.isSelected(id)) selected.push(shape);
-      else if ((shape.own ? seriesUnder(z, this.places) : across(z, this.places)) === gap) {
+      else if ((shape.own ? seriesUnder(z, this.places) : across(z, bars, this.places)) === gap) {
         resting.push(shape);
       }
     }

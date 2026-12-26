@@ -54,6 +54,75 @@
 }
 
 /*
+ * The logo and the title. Under the pointer, or with its menu open, they get TradingView's box
+ * (its Help Center image of October 2025, 43000667881, at 2.5×): 24 px tall, its outline 5 px
+ * left of the logo, a 28 px button for the "…" after the title, and 1 px of outline past it. It
+ * covers the pill and the values under it rather than moving them. The outline's color is the
+ * fold button's, as TradingView's two are alike.
+ */
+.head {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  pointer-events: auto;
+}
+
+/* A drawing tool on: its clicks go through to the chart, as they do beside the title. */
+.head[data-passive] {
+  pointer-events: none;
+}
+
+.head:is(:hover, :focus-within, [data-menu]) {
+  z-index: 1;
+}
+
+.head:is(:hover, :focus-within, [data-menu])::before {
+  position: absolute;
+  z-index: -1;
+  inset: -3px -33px -3px -5px;
+  border: 1px solid var(--color-chip);
+  border-radius: 4px;
+  background: var(--color-bg);
+  content: "";
+}
+
+/* Kept in the page while it doesn't show, so the keyboard reaches it. */
+.more {
+  position: absolute;
+  top: -2px;
+  left: calc(100% + 4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.head:is(:hover, :focus-within, [data-menu]) .more {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.more:hover {
+  background: var(--color-gutter);
+}
+
+.more:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+/*
  * TradingView's status pill, measured from its screenshots at 2× (docs/SPEC.md §5.7): 18 px
  * tall and fully rounded, the market status icon in an 18 px circle, or in a 20 px half beside
  * the data's (D: delayed). Open is a 10 px dot on a tint of it; pre-market an orange sunrise on
