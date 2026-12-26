@@ -214,6 +214,20 @@ export interface FibAlert {
   levels: AlertLevel[];
   /** The drawing's Reverse setting, which turns its levels' prices round. */
   reverse: boolean;
+  /**
+   * Its levels even on a logarithmic scale, as last drawn: the drawing's "Fib levels based on log
+   * scale" on, and the chart's price scale logarithmic (D7f). Absent for levels even in price.
+   */
+  log?: true;
+}
+
+/** What a Fib alert keeps of its drawing beside the levels, on a chart of this scale. */
+export function fibBasis(
+  drawing: Pick<Drawing, 'style'>,
+  logScale: boolean,
+): Omit<FibAlert, 'levels'> {
+  const { fib } = drawing.style;
+  return { reverse: fib.reverse, ...(fib.logScale && logScale ? { log: true } : {}) };
 }
 
 /**
@@ -299,7 +313,12 @@ export const shownLevels = (drawing: Pick<Drawing, 'style'>): number[] =>
 
 /** A level's price on a Fib alert's drawing, as the chart works it out (fibs.ts, fibPrice). */
 export const levelPrice = (
-  on: { tool: FibAlertTool; points: readonly DrawingPoint[]; reverse: boolean },
+  on: {
+    tool: FibAlertTool;
+    points: readonly DrawingPoint[];
+    reverse: boolean;
+    log?: boolean | undefined;
+  },
   coeff: number,
 ): number =>
   fibPrice(
@@ -307,6 +326,7 @@ export const levelPrice = (
     on.points.map((p) => p.price),
     coeff,
     on.reverse,
+    on.log,
   );
 
 /** The shown row whose coefficient is nearest to one, among those allowed; −1 for none. */
@@ -348,6 +368,7 @@ export function firstLevels(
   );
   const { tool, points } = drawing;
   if (!isFibAlertTool(tool)) return [];
+  // Which of the two is higher is the same on a logarithmic scale.
   const priceOf = (row: number) =>
     levelPrice(
       { tool, points, reverse: drawing.style.fib.reverse },
@@ -391,13 +412,14 @@ export function levelRows(
 
 /**
  * An alert's condition on a drawing that takes one: its shape as it is now, and for a Fib tool the
- * levels at these rows (its first ones without any). Null for a Fib tool without the levels its
- * operator needs.
+ * levels at these rows (its first ones without any), as drawn on the chart's price scale,
+ * logarithmic or not. Null for a Fib tool without the levels its operator needs.
  */
 export function drawingConditionOf(
   drawing: Drawing,
   operator: DrawingOperator,
   rows?: readonly number[],
+  logScale = false,
 ): DrawingCondition | null {
   const condition: DrawingCondition = {
     kind: 'drawing',
@@ -411,7 +433,7 @@ export function drawingConditionOf(
     (row) => alertLevel(drawing, row) ?? [],
   );
   if (levels.length !== (isZoneOperator(operator) ? 2 : 1)) return null;
-  return { ...condition, fib: { levels, reverse: drawing.style.fib.reverse } };
+  return { ...condition, fib: { levels, ...fibBasis(drawing, logScale) } };
 }
 
 /**
@@ -425,6 +447,7 @@ export function markRow(condition: DrawingCondition): number | null {
   const [first, second] = fib.levels;
   if (!first) return null;
   if (!second) return first.row;
+  // The higher one is the same on a logarithmic scale.
   const on = { tool, points, reverse: fib.reverse };
   return levelPrice(on, second.coeff) > levelPrice(on, first.coeff) ? second.row : first.row;
 }

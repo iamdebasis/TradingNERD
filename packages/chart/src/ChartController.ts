@@ -84,6 +84,7 @@ import { CrosshairPrimitive } from './plugins/CrosshairPrimitive';
 import { ExtendedPricePrimitive, type ExtendedPriceState } from './plugins/ExtendedPricePrimitive';
 import { LastPricePrimitive } from './plugins/LastPricePrimitive';
 import { SessionShadePrimitive, type SessionShading } from './plugins/SessionShadePrimitive';
+import { isLogScale, readPriceAxis, setLogScale } from './priceAxis';
 import { type PriceRange, priceRangeShowing } from './priceZoom';
 import type { ChartTheme } from './theme';
 import {
@@ -232,6 +233,12 @@ export interface ChartControllerOptions {
    * is under the pointer: its menu opens there, in window px (docs/SPEC.md §4.47).
    */
   onSeriesMenu?: (id: string, x: number, y: number) => void;
+  /** The candles' price scale turned its auto-scale on or off, by whatever gesture (D7f). */
+  onAutoScale?: (on: boolean) => void;
+  /** A right-click on the candles' price scale: its menu opens there, in window px (D7f). */
+  onScaleMenu?: (x: number, y: number) => void;
+  /** ⌥L (Alt + L): the app turns its logarithmic scale on or off (setLogScale; D7f). */
+  onLogKey?: () => void;
   /**
    * Where an emoji's picture is, for the Emoji tool and the Signpost's Emoji pin (D5d1): the
    * app's own files; without it, emojis are written in the system's emoji font.
@@ -251,6 +258,8 @@ export interface ChartDebugState {
   width: number;
   priceRange: { from: number; to: number } | null;
   autoScale: boolean;
+  /** The candles' price scale is logarithmic (D7f). */
+  logScale: boolean;
   barCount: number;
   firstBarTime: number | null;
   lastBar: Bar | null;
@@ -271,8 +280,11 @@ export interface ChartDebugState {
   indicators: IndicatorDebugState[];
   /** The chart's bars a script's barcolor() colors: each one's index and body color. */
   barColors: { index: number; color: string }[];
-  /** Every pane, the price pane first: its height in CSS px, stretch factor and auto-scale. */
-  panes: { height: number; stretch: number; autoScale: boolean }[];
+  /**
+   * Every pane, the price pane first: its height in CSS px, stretch factor, auto-scale and
+   * whether its scale is logarithmic.
+   */
+  panes: { height: number; stretch: number; autoScale: boolean; logScale: boolean }[];
 }
 
 /**
@@ -358,6 +370,9 @@ export class ChartController {
   private extendedWanted: ExtendedPrice | null = null;
   /** The symbol's bars hidden (D3c3). */
   private seriesHidden = false;
+  /** The price scale's auto-scale as last told, and whether a check of it is on its way (D7f). */
+  private autoTold = true;
+  private autoCheck = false;
   /** The candles' place in the paint order (setBarsPlace). */
   private barsPlace: number = BARS_PLACE;
   private readonly sessionShade: SessionShadePrimitive;
@@ -506,6 +521,9 @@ export class ChartController {
     this.series.attachPrimitive(this.extendedPrice);
     this.series.attachPrimitive(this.lastPrice);
     this.series.attachPrimitive(this.crosshair);
+    // Every way the scale changes (the library's own drags and double-click too) asks the series
+    // for its views again: a change of its auto-scale is seen here.
+    this.series.attachPrimitive({ updateAllViews: () => this.watchAutoScale() });
     this.indicators = new IndicatorLayer(this.chart, theme, this.font, this.series, {
       ...(options.scriptRunner ? { runner: options.scriptRunner } : {}),
       onScripts: () => this.scriptsChanged(),
@@ -547,6 +565,10 @@ export class ChartController {
     this.chart.subscribeCrosshairMove(onCrosshairMove);
     const onRangeChange = (range: LogicalRange | null) => this.checkHistory(range);
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
+    // The price scale grows and shrinks with its labels: what's laid beside it, and its gear and
+    // buttons, follow (D7f).
+    const onTimeScaleSize = () => this.options.onLayout?.();
+    this.chart.timeScale().subscribeSizeChange(onTimeScaleSize);
     // The library resizes panes itself: while a separator is dragged, the panes' legends
     // follow it, and its new heights are told when the pointer is let go.
     let resizing = false;
@@ -592,6 +614,7 @@ export class ChartController {
     this.cleanups.push(
       () => this.chart.unsubscribeCrosshairMove(onCrosshairMove),
       () => this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange),
+      () => this.chart.timeScale().unsubscribeSizeChange(onTimeScaleSize),
       () => element.removeEventListener('pointerdown', onPointerDown, { capture: true }),
       () => window.removeEventListener('pointermove', onPointerMove),
       () => window.removeEventListener('pointerup', onPointerUp),
@@ -621,6 +644,7 @@ export class ChartController {
       ),
       installKeyboard({
         reset: () => this.resetView(),
+        ...(options.onLogKey ? { toggleLog: options.onLogKey } : {}),
         zoom: (notches) => this.zoom(notches),
         scrollBars: (bars) => this.scrollBars(bars),
         // Not while a dialog or a menu has the keys (a menu's arrows move through its items).
@@ -762,6 +786,30 @@ export class ChartController {
   }
 
   /**
+   * The candles' price scale, from the chart's top, and the corner under every pane's scale, in
+   * the time scale's row (CSS px), for its gear and its A and L (D7f). From the chart's left: the
+   * library draws on an even number of px, 1 short of an odd space's right and bottom edges.
+   */
+  priceScaleBox(): {
+    left: number;
+    width: number;
+    height: number;
+    corner: { top: number; height: number };
+  } {
+    const { width, height } = this.chart.paneSize(0);
+    const below = this.paneTops().at(-1) ?? 0;
+    return {
+      left: width,
+      width: this.priceAxisWidth(),
+      height,
+      corner: {
+        top: below + (this.chart.panes().at(-1)?.getHeight() ?? 0),
+        height: this.chart.timeScale().height(),
+      },
+    };
+  }
+
+  /**
    * Each pane's place in the chart (CSS px from its top), the price pane first, and the
    * indicator in it (none for the price pane), for the panes' legends.
    */
@@ -892,6 +940,35 @@ export class ChartController {
   }
 
   /**
+   * The candles' price scale logarithmic, or regular (the scale's menu and its L, D7f): auto-scale
+   * as it was, and with it off the prices at the scale's ends too. The indicators' own panes stay
+   * regular.
+   */
+  setLogScale(log: boolean): void {
+    setLogScale(this.series, this.chart.paneSize(0).height, log);
+  }
+
+  /** The price scale fits the bars shown, or stays at the prices it shows (its menu and its A). */
+  setAutoScale(on: boolean): void {
+    this.series.priceScale().setAutoScale(on);
+  }
+
+  /** Tells the app once the price scale's auto-scale changed, after the library's work is done. */
+  private watchAutoScale(): void {
+    const auto = () => this.series.priceScale().options().autoScale;
+    if (this.autoCheck || auto() === this.autoTold) return;
+    this.autoCheck = true;
+    queueMicrotask(() => {
+      this.autoCheck = false;
+      const on = auto();
+      // A gesture reading the scale turns it off for a moment (priceAxis.ts): no change.
+      if (on === this.autoTold) return;
+      this.autoTold = on;
+      this.options.onAutoScale?.(on);
+    });
+  }
+
+  /**
    * The candles' place in the paint order, among the indicators and the drawings (core's
    * paintOrder.ts): Visual order and the Object tree move them (docs/SPEC.md §4.47).
    */
@@ -948,7 +1025,11 @@ export class ChartController {
     if (series && pane !== null) {
       const scale = series.priceScale();
       if (view.autoScale) scale.setAutoScale(true);
-      else if (view.prices) scale.setVisibleRange(view.prices);
+      else if (view.prices) {
+        const axis = readPriceAxis(series, this.chart.panes()[pane]?.getHeight() ?? 0);
+        const { from, to } = view.prices;
+        axis?.setRange({ from: axis.toUnits(from), to: axis.toUnits(to) });
+      }
     }
     this.options.onZoomSteps?.(this.zoomViews.length);
     return true;
@@ -1006,6 +1087,7 @@ export class ChartController {
       width: timeScale.width(),
       priceRange: priceScale.getVisibleRange(),
       autoScale: priceScale.options().autoScale,
+      logScale: isLogScale(this.series),
       barCount: this.bars.length,
       firstBarTime: this.firstBarTime(),
       lastBar: this.bars.at(-1) ?? null,
@@ -1029,6 +1111,7 @@ export class ChartController {
           height: pane.getHeight(),
           stretch: pane.getStretchFactor(),
           autoScale: series ? series.priceScale().options().autoScale : true,
+          logScale: series !== null && isLogScale(series),
         };
       }),
     };
@@ -1562,23 +1645,24 @@ export class ChartController {
     const range = this.viewport.range();
     if (!range) return;
     const series = area.pane === 0 ? this.series : this.indicators.scaleSeries(area.pane);
-    const scale = series?.priceScale() ?? null;
-    this.zoomViews.push({
-      range,
-      series,
-      prices: scale?.getVisibleRange() ?? null,
-      autoScale: scale?.options().autoScale ?? true,
-    });
+    const height = this.chart.panes()[area.pane]?.getHeight() ?? 0;
+    const axis = series ? readPriceAxis(series, height) : null;
+    // Its prices, not its units: the scale may be switched to a logarithmic one meanwhile.
+    const prices = axis && {
+      from: axis.toPrice(axis.range.from),
+      to: axis.toPrice(axis.range.to),
+    };
+    const autoScale = series?.priceScale().options().autoScale ?? true;
+    this.zoomViews.push({ range, series, prices, autoScale });
     const width = this.viewport.width();
     this.viewport.set(rangeShowing(area.from, area.to, width, spacingLimits(this.chart)));
-    const now = scale?.getVisibleRange() ?? null;
-    const height = this.chart.panes()[area.pane]?.getHeight() ?? 0;
-    if (series && scale && now && area.low !== null && area.high !== null && height > 1) {
+    if (series && axis && prices && area.low !== null && area.high !== null && height > 1) {
       // Where the scale's highest and lowest prices show now: inside its margins.
-      const top = series.priceToCoordinate(now.to);
-      const bottom = series.priceToCoordinate(now.from);
+      const top = series.priceToCoordinate(prices.to);
+      const bottom = series.priceToCoordinate(prices.from);
       if (top !== null && bottom !== null && bottom > top) {
-        scale.setVisibleRange(priceRangeShowing(area.low, area.high, height, top, bottom));
+        const [low, high] = [axis.toUnits(area.low), axis.toUnits(area.high)];
+        axis.setRange(priceRangeShowing(low, high, height, top, bottom));
       }
     }
     this.options.onZoomSteps?.(this.zoomViews.length);
@@ -1682,6 +1766,7 @@ export class ChartController {
         pane === 0 ? this.series.priceToCoordinate(price) : this.indicators.paneY(pane, price),
       yToPrice: (pane, y) =>
         pane === 0 ? this.series.coordinateToPrice(y) : this.indicators.paneValue(pane, y),
+      isLog: (pane) => pane === 0 && isLogScale(this.series),
       paneKey: (pane) => (pane === 0 ? null : this.indicators.paneOwners().get(pane)),
       paneIndex: (key) => {
         if (key === null) return 0;
@@ -1859,7 +1944,7 @@ export class ChartController {
    * A right-click on a drawing opens its menu (D3a), and on the candles or an indicator theirs
    * (§4.47), in place of the browser's; elsewhere the browser's own stays. While drawing, it
    * finishes a Path or Polyline being placed, or leaves a Brush or Highlighter, and opens no menu
-   * (D4b).
+   * (D4b). One on the candles' price scale opens the scale's menu (D7f).
    */
   private drawingMenu(event: MouseEvent): void {
     if (this.drawings.rightClick()) {
@@ -1875,10 +1960,25 @@ export class ChartController {
       this.options.drawings?.onMenu?.(id, event.clientX, event.clientY);
       return;
     }
+    if (this.options.onScaleMenu && this.isOnPriceScale(event)) {
+      event.preventDefault();
+      this.options.onScaleMenu(event.clientX, event.clientY);
+      return;
+    }
     const series = input ? this.stack.hovered() : null;
     if (series === null || !this.options.onSeriesMenu) return;
     event.preventDefault();
     this.options.onSeriesMenu(series, event.clientX, event.clientY);
+  }
+
+  /** Whether a pointer is on the candles' price scale, beside the price pane. */
+  isOnPriceScale(event: MouseEvent): boolean {
+    const box = this.chart.chartElement().getBoundingClientRect();
+    return isOverPriceAxis(
+      event.clientX - box.left,
+      event.clientY - box.top,
+      this.chart.paneSize(0),
+    );
   }
 
   /**

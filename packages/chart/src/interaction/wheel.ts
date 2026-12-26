@@ -1,5 +1,6 @@
 import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
-import { type PriceRange, scalePriceRange } from '../priceZoom';
+import { type PriceAxis, readPriceAxis } from '../priceAxis';
+import { scalePriceRange } from '../priceZoom';
 import type { GestureTuning, TuningNumber } from '../tuning';
 import { normalizeWheel, panRange, type SpacingLimits, wheelZoomScale, zoomRange } from '../zoom';
 import type { TimeViewport } from './viewport';
@@ -15,10 +16,14 @@ const windowsChromium =
   /Windows/.test(navigator.userAgent) &&
   /Chrome\//.test(navigator.userAgent);
 
-/** The pane whose price scale the wheel stretches: its scale's series and the pointer's y in it. */
+/**
+ * The pane whose price scale the wheel stretches: its scale's series, the pointer's y in it and
+ * the pane's height.
+ */
 export interface PriceAxisTarget {
   series: ISeriesApi<SeriesType>;
   y: number;
+  height: number;
   /** The price pane, whose `lastPrice` anchor is the latest price. */
   main: boolean;
 }
@@ -66,23 +71,23 @@ export function installWheel(
 ): () => void {
   const element = chart.chartElement();
 
-  const anchorPrice = (tuning: GestureTuning, range: PriceRange, target: PriceAxisTarget) => {
-    const center = (range.from + range.to) / 2;
-    if (tuning.priceAnchor === 'pointer')
-      return target.series.coordinateToPrice(target.y) ?? center;
-    if (tuning.priceAnchor === 'lastPrice' && target.main) return options.lastPrice() ?? center;
-    return center;
+  // The price that keeps its place, in the scale's units (its logarithm on a logarithmic one).
+  const anchorOn = (tuning: GestureTuning, axis: PriceAxis, target: PriceAxisTarget) => {
+    const center = (axis.range.from + axis.range.to) / 2;
+    let price: number | null = null;
+    if (tuning.priceAnchor === 'pointer') price = target.series.coordinateToPrice(target.y);
+    else if (tuning.priceAnchor === 'lastPrice' && target.main) price = options.lastPrice();
+    return price === null ? center : axis.toUnits(price);
   };
 
   // Unlike the time scale, the price scale applies a new range at once, so every event in a
   // frame builds on the previous one without help.
   const scalePrice = (tuning: GestureTuning, dy: number, target: PriceAxisTarget) => {
-    const scale = target.series.priceScale();
-    const range = scale.getVisibleRange();
-    if (!range || !(range.to > range.from)) return;
+    const axis = readPriceAxis(target.series, target.height);
+    if (!axis || !(axis.range.to > axis.range.from)) return;
     const notches = wheelZoomScale(tuning.priceReversed ? -dy : dy);
     const factor = 1 + notches * tuning.priceStep;
-    scale.setVisibleRange(scalePriceRange(range, factor, anchorPrice(tuning, range, target)));
+    axis.setRange(scalePriceRange(axis.range, factor, anchorOn(tuning, axis, target)));
   };
 
   const onWheel = (event: WheelEvent) => {

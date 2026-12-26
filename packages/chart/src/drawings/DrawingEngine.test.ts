@@ -107,6 +107,11 @@ class FakeHost implements DrawingHost {
   setCursor(cursor: string | null) {
     this.cursor = cursor;
   }
+  /** The price pane's scale as a logarithmic one says it is; its ys stay as they are here. */
+  log = false;
+  isLog(pane: number) {
+    return pane === 0 && this.log;
+  }
   tooltip: string | null = null;
   setTooltip(text: string | null) {
     this.tooltip = text;
@@ -3865,6 +3870,29 @@ describe('the Fib retracement, extension and channel (D7a)', () => {
     if (!level) throw new Error(`no level ${index}`);
     return engine.levelTexts(shape, level);
   };
+
+  it('are drawn again when the price scale turns logarithmic, based on it only if so set (D7f)', () => {
+    const based = fib((style) => {
+      style.fib.logScale = true;
+    });
+    const half = () => {
+      const level = shapeOn('f').levels?.find((item) => item.index === HALF);
+      if (!level) throw new Error('no level');
+      return level.price;
+    };
+    // This host's ys stay even in price, so what tells the two apart is the price worked out: on a
+    // logarithmic scale from the level's place on the pane, on a regular one from the points'.
+    host.yToPrice = (_pane, y) => 1000 - y;
+    engine.setDrawings([based]);
+    expect(half()).toBe(200);
+    host.log = true;
+    expect(half()).toBe(700);
+    host.log = false;
+    expect(half()).toBe(200);
+    engine.setDrawings([fib()]);
+    host.log = true;
+    expect(half()).toBe(200);
+  });
 
   describe('their alerts’ marks, one a level (D7b)', () => {
     const alertOn = (coeff: number, state: AlertMark['state'] = 'active'): AlertMark => ({

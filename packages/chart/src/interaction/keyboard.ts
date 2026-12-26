@@ -1,6 +1,8 @@
 export interface KeyboardActions {
   /** Auto-scale on, default zoom, scrolled to the latest bar. */
   reset(): void;
+  /** The price scale logarithmic, or regular again. */
+  toggleLog?(): void;
   /** Zoom by notches, right edge fixed: +1 in, -1 out. */
   zoom(notches: number): void;
   /** Scroll by whole bars: negative toward older bars. */
@@ -17,8 +19,10 @@ export const FAST_SCROLL_BARS = 10;
 
 /**
  * TradingView's chart navigation keys (Charting Library shortcut list): ←/→ move one bar,
- * Ctrl/⌘ + ←/→ move further, Ctrl/⌘ + ↑/↓ zoom, Alt + R resets the chart. With drawings
- * selected, the plain arrows move them instead ("Move selected drawing left", and so on).
+ * Ctrl/⌘ + ←/→ move further, Ctrl/⌘ + ↑/↓ zoom, Alt + R resets the chart, Alt + L turns the
+ * logarithmic scale on, and off again ("press that combination again to return to a normal linear
+ * price chart": TradingView's idea of December 2020, SPEC §4.50). With drawings selected, the
+ * plain arrows move them instead ("Move selected drawing left", and so on).
  */
 export function installKeyboard(actions: KeyboardActions, target: Window = window): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
@@ -27,6 +31,13 @@ export function installKeyboard(actions: KeyboardActions, target: Window = windo
     if (event.altKey && !command && !event.shiftKey && event.code === 'KeyR') {
       event.preventDefault();
       actions.reset();
+      return;
+    }
+    if (event.altKey && !command && !event.shiftKey && event.code === 'KeyL') {
+      if (!actions.toggleLog) return;
+      event.preventDefault();
+      // Held down, it would flicker between the two.
+      if (!event.repeat) actions.toggleLog();
       return;
     }
     if (event.altKey || event.shiftKey) return;

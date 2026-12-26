@@ -59,8 +59,8 @@
  * as its dark theme turns that black (docs/reference/01-chart-layout.png: its chosen pill and
  * Trade button, measured #F2F2F2). Provisional (docs/SPEC.md §11).
  */
-.item[aria-checked="true"],
-.item[aria-checked="true"]:hover {
+.item[role="menuitemradio"][aria-checked="true"],
+.item[role="menuitemradio"][aria-checked="true"]:hover {
   background: var(--color-bright);
   color: var(--color-bg);
 }

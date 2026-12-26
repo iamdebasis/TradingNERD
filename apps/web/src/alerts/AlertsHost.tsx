@@ -2,6 +2,7 @@ import { symbolName } from '@tradingnerd/core';
 import { compileCached } from '@tradingnerd/pine';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { chartSettings } from '../chart/chartSettings';
 import { toChartTheme } from '../chart/chartTheme';
 import { RequestLoader } from '../chart/requestLoader';
 import { alertScripts } from '../chart/scriptRunner';
@@ -52,11 +53,19 @@ export function AlertsHost() {
       onError: (alert, message) => alertStore.setError(alert.id, message),
     });
     // The alerts on drawings follow their drawings (D6b), from the drawings shown now on.
-    const sync = new DrawingAlertSync(alertStore);
+    let log = chartSettings.get().logScale;
+    const sync = new DrawingAlertSync(alertStore, () => log);
     const shown = drawingStore.get();
     if (shown.symbol && shown.status === 'ready') sync.kept(shown.symbol, shown.drawings, true);
     const stopKept = drawingStore.onKept(sync.kept);
     const stopRemoved = drawingStore.onRemovedOn(sync.removedOn);
+    // And a Fib tool's levels as the price scale draws them, logarithmic or not (D7f).
+    const stopScale = chartSettings.subscribe(() => {
+      const { logScale } = chartSettings.get();
+      if (logScale === log) return;
+      log = logScale;
+      sync.scaleChanged();
+    });
     let alerts = alertStore.get().alerts;
     runner.setAlerts(alerts);
     const stopAlerts = alertStore.subscribe(() => {
@@ -75,6 +84,7 @@ export function AlertsHost() {
     return () => {
       stopKept();
       stopRemoved();
+      stopScale();
       stopAlerts();
       stopLibraries();
       runner.dispose();

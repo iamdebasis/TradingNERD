@@ -69,7 +69,7 @@ function bandOf(
   if (isFibAlertTool(tool)) {
     // The zone's bounds whichever is the higher: moving the drawing can turn them round.
     const prices = (fib?.levels ?? []).map((level) =>
-      levelPrice({ tool, points, reverse: fib?.reverse ?? false }, level.coeff),
+      levelPrice({ tool, points, reverse: fib?.reverse ?? false, log: fib?.log }, level.coeff),
     );
     if (prices.length === 0 || !prices.every(Number.isFinite)) return () => null;
     const band = { lower: Math.min(...prices), upper: Math.max(...prices) };

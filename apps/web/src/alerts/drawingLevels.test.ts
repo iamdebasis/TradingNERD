@@ -143,6 +143,25 @@ describe('a drawing’s place on its alert’s bars', () => {
     expect(at(extension, T0)).toEqual({ lower: 200, upper: 200 });
   });
 
+  it('a Fib tool’s level on a logarithmic scale is where its line is drawn there (D7f)', () => {
+    const at = (condition: DrawingCondition) =>
+      new DrawingLevels(condition, daily(10), '1D').at(T0) as Band;
+    const fib = (coeffs: number[], log?: true): DrawingCondition => ({
+      ...on('fib-retracement', [pt(T0 + 2 * DAY, 100), pt(T0 + 5 * DAY, 400)]),
+      fib: {
+        levels: coeffs.map((coeff, row) => ({ row, coeff, text: '' })),
+        reverse: false,
+        ...(log && { log }),
+      },
+    });
+    // Halfway in the logarithms of 100 and 400 is 200; in price it's 250.
+    expect(at(fib([0.5])).lower).toBe(250);
+    expect(at(fib([0.5], true)).lower).toBeCloseTo(200, 3);
+    const zone = at(fib([0.25, 0.75], true));
+    expect(zone.lower).toBeCloseTo(100 * Math.SQRT2, 3);
+    expect(zone.upper).toBeCloseTo(200 * Math.SQRT2, 3);
+  });
+
   it('a vertical line, a line standing on end and no bars have no price', () => {
     expect(new DrawingLevels(on('vertical-line', [pt(T0, 0)]), daily(5), '1D').at(T0)).toBeNull();
     const upright = on('trend-line', [pt(T0 + DAY, 100), pt(T0 + DAY, 120)]);

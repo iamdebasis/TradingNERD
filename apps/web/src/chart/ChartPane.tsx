@@ -64,6 +64,7 @@ import { ChartSession, type LegendView } from './ChartSession';
 import { chartSettings, useChartSettings } from './chartSettings';
 import { toChartTheme } from './chartTheme';
 import { Legend } from './Legend';
+import { PriceScaleControls, type ScaleMenuPlace, toggleLogScale } from './PriceScaleControls';
 import { RequestLoader } from './requestLoader';
 import { hideIndicator, SeriesMenu } from './SeriesMenu';
 import { workerScripts } from './scriptRunner';
@@ -180,6 +181,9 @@ export function ChartPane({
     y: number;
     anchor: HTMLElement | null;
   } | null>(null);
+  /** The price scale's auto-scale, as the chart tells it, and where its menu is open (D7f). */
+  const [autoScale, setAutoScale] = useState(true);
+  const [scaleMenu, setScaleMenu] = useState<ScaleMenuPlace | null>(null);
   const interval = useMemo(() => parseResolution(resolution), [resolution]);
   /** The Object tree's requests (D3c): the chart owns the selection and the settings dialogs. */
   const { requests: treeRequests } = useObjectTree();
@@ -282,6 +286,10 @@ export function ChartPane({
         created.selectDrawings([]);
         setSeriesMenu({ id, x, y, anchor: null });
       },
+      // The price scale's menu, its A and L, and ⌥L (D7f).
+      onAutoScale: setAutoScale,
+      onScaleMenu: (x, y) => setScaleMenu({ x, y }),
+      onLogKey: toggleLogScale,
       // Zoom out's button shows while there's a view to go back to (D6a).
       onZoomSteps: (steps) => drawingStore.setZoomSteps(steps),
     });
@@ -301,6 +309,8 @@ export function ChartPane({
       values.chart = null;
       created.destroy();
       setChart(null);
+      // The next chart starts at its defaults (D7f).
+      setAutoScale(true);
       if (import.meta.env.DEV) window.__tradingNerd = { ...window.__tradingNerd, chart: null };
     };
   }, [values]);
@@ -370,6 +380,11 @@ export function ChartPane({
   useEffect(() => {
     chart?.setSeriesHidden(settings.seriesHidden);
   }, [chart, settings.seriesHidden]);
+
+  // The price scale logarithmic or regular (D7f), whatever the session.
+  useEffect(() => {
+    chart?.setLogScale(settings.logScale);
+  }, [chart, settings.logScale]);
 
   // The legends take the pointer for their buttons and menus; the wheel over them is the chart's.
   useEffect(() => {
@@ -727,6 +742,15 @@ export function ChartPane({
           menuFor={menuFor}
         />
       </div>
+      {chart && (
+        <PriceScaleControls
+          chart={chart}
+          auto={autoScale}
+          log={settings.logScale}
+          menu={scaleMenu}
+          onMenu={setScaleMenu}
+        />
+      )}
       {seriesMenu && (
         <SeriesMenu
           // One opened over another starts afresh, at its own place.

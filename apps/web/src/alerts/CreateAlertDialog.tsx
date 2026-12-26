@@ -10,7 +10,7 @@ import {
 import { compileCached } from '@tradingnerd/pine';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { chartSettings } from '../chart/chartSettings';
+import { chartSettings, useChartSettings } from '../chart/chartSettings';
 import { Dropdown } from '../chart/Dropdown';
 import { useGateway } from '../data/GatewayContext';
 import { useDrawings } from '../drawings/drawingStore';
@@ -97,8 +97,8 @@ function levelLabel(
 ): string {
   const coeff = coeffText(level.coeff, false);
   if (!tool || !on) return coeff;
-  const reverse = on.fib?.reverse ?? false;
-  const price = levelPrice({ tool, points: on.points, reverse }, level.coeff);
+  const { reverse = false, log } = on.fib ?? {};
+  const price = levelPrice({ tool, points: on.points, reverse, log }, level.coeff);
   const decimals = info?.pricePrecision ?? pointDecimals(on.points);
   return `${coeff} (${formatValue(price, decimals, info?.format)})`;
 }
@@ -239,6 +239,8 @@ export function CreateAlertDialog({
       ? (shown.drawings.find((d) => d.id === editedDrawing.drawing) ?? null)
       : null);
   const offered = onFib ? offeredLevels(live, editedDrawing?.fib?.levels) : [];
+  // Its levels' prices are the ones drawn: on a logarithmic scale, based on it if it's so set.
+  const { logScale } = useChartSettings();
   const [chosen, setChosen] = useState(() => chosenLevels(editedDrawing));
   // A zone needs two levels: its operators are left out with one alone.
   const operators = (tool ? drawingOperators(tool) : PRICE_OPERATORS).filter(
@@ -252,10 +254,10 @@ export function CreateAlertDialog({
   const rows = onFib ? levelRows(live, offered, shownOperator, chosen) : [];
   const drawingCondition: DrawingCondition | null = editedDrawing
     ? live && onFib
-      ? drawingConditionOf(live, shownOperator, rows)
+      ? drawingConditionOf(live, shownOperator, rows, logScale)
       : withLevels(editedDrawing, shownOperator, rows)
     : target
-      ? drawingConditionOf(target, shownOperator, onFib ? rows : undefined)
+      ? drawingConditionOf(target, shownOperator, onFib ? rows : undefined, logScale)
       : null;
 
   // A price alert's value, which starts at the current price.

@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { MenuCheckIcon } from '../drawings/icons';
 import styles from './PopupMenu.module.css';
 
 export interface PopupMenuItem {
@@ -22,6 +23,8 @@ export interface PopupMenuItem {
    * TradingView marks it, its row filled.
    */
   checked?: boolean;
+  /** An option on or off: on, it has TradingView's ✓ in the icon column (the price scale's). */
+  ticked?: boolean;
   /** A submenu, opening beside the item (a › marks it); the item itself then does nothing. */
   items?: readonly PopupMenuEntry[];
   onSelect?(): void;
@@ -45,7 +48,7 @@ const SUBMENU_INSET = 6;
 
 /** A level's items: its rows, and those inside a removable row's wrapper. */
 const ROWS =
-  ':scope > [role="menuitem"], :scope > [role="menuitemradio"], :scope > [data-removable] > [role="menuitem"]';
+  ':scope > [role="menuitem"], :scope > [role="menuitemradio"], :scope > [role="menuitemcheckbox"], :scope > [data-removable] > [role="menuitem"]';
 
 /**
  * A menu at a point (right-click) or under a button: 32 px rows and full-width dividers. With
@@ -61,6 +64,7 @@ export function PopupMenu({
   items,
   note,
   anchor,
+  over = false,
   layer,
   onClose,
 }: {
@@ -72,6 +76,11 @@ export function PopupMenu({
   note?: string | undefined;
   /** The button it opened from: a press on it leaves the menu to the button, which toggles it. */
   anchor?: HTMLElement | null | undefined;
+  /**
+   * Opened over its anchor, 1 px clear of it, their right edges level: the price scale's menu
+   * from its gear (D7f). It opens at x, y else, or under its anchor.
+   */
+  over?: boolean;
   /** Its z-index, over a dialog it's opened in (the dialogs' 200); the page's menus' 150 else. */
   layer?: number | undefined;
   onClose(): void;
@@ -97,13 +106,14 @@ export function PopupMenu({
     const box = menu.current?.getBoundingClientRect();
     if (!box) return;
     const button = anchorRef.current?.getBoundingClientRect();
-    const roomBelow = y + box.height <= window.innerHeight - 4;
-    const top = button && !roomBelow ? button.top - 4 - box.height : y;
+    const roomBelow = !(button && over) && y + box.height <= window.innerHeight - 4;
+    const top = button && !roomBelow ? button.top - (over ? 1 : 4) - box.height : y;
+    const left = button && over ? button.right - box.width : x;
     setPosition({
-      left: Math.round(Math.max(4, Math.min(x, window.innerWidth - box.width - 4))),
+      left: Math.round(Math.max(4, Math.min(left, window.innerWidth - box.width - 4))),
       top: Math.round(Math.max(4, Math.min(top, window.innerHeight - box.height - 4))),
     });
-  }, [x, y]);
+  }, [x, y, over]);
 
   // A submenu beside its item, on the side with room for it.
   useLayoutEffect(() => {
@@ -295,12 +305,11 @@ function Entry({
   if (entry === 'separator') return <hr className={styles.separator} />;
   if ('custom' in entry) return <div className={styles.custom}>{entry.custom}</div>;
   const parent = entry.items !== undefined;
+  const icon = entry.ticked ? <MenuCheckIcon /> : entry.icon;
   const row = (
     <button
       type="button"
-      {...(entry.checked === undefined
-        ? { role: 'menuitem' }
-        : { role: 'menuitemradio', 'aria-checked': entry.checked })}
+      {...roleOf(entry)}
       className={styles.item}
       data-entry={index}
       disabled={entry.disabled}
@@ -309,7 +318,7 @@ function Entry({
       onPointerEnter={onHover}
       onClick={() => (parent ? onOpen() : onChoose(entry))}
     >
-      {entry.icon && <span className={styles.icon}>{entry.icon}</span>}
+      {icon && <span className={styles.icon}>{icon}</span>}
       <span>{entry.label}</span>
       {entry.shortcut && <span className={styles.shortcut}>{entry.shortcut}</span>}
       {parent && <ChevronIcon />}
@@ -333,9 +342,20 @@ function Entry({
   );
 }
 
-/** As in TradingView, a menu with icons keeps a column for them, labels or not. */
+/** An item's role: a plain one, one of a set of choices, or an option on or off. */
+function roleOf({ checked, ticked }: PopupMenuItem) {
+  if (checked !== undefined) return { role: 'menuitemradio', 'aria-checked': checked };
+  if (ticked !== undefined) return { role: 'menuitemcheckbox', 'aria-checked': ticked };
+  return { role: 'menuitem' };
+}
+
+/** As in TradingView, a menu with icons keeps a column for them, or for ✓s, labels or not. */
 const hasIcons = (items: readonly PopupMenuEntry[]) =>
-  items.some((item) => item !== 'separator' && ('custom' in item || item.icon !== undefined));
+  items.some(
+    (item) =>
+      item !== 'separator' &&
+      ('custom' in item || item.icon !== undefined || item.ticked !== undefined),
+  );
 
 const firstItem = (level: HTMLElement | null) =>
   [...(level?.querySelectorAll<HTMLButtonElement>(ROWS) ?? [])].find((row) => !row.disabled) ??

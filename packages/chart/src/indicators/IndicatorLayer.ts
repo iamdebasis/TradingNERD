@@ -41,6 +41,7 @@ import {
   LineType,
   type LineWidth,
   type PriceFormatCustom,
+  PriceScaleMode,
   type SeriesType,
   type Time,
   type UTCTimestamp,
@@ -477,6 +478,10 @@ export class IndicatorLayer {
       } else {
         this.build(view, view.ownPane ? this.chart.panes().length : 0);
       }
+      // A pane of its own is regular, whatever the candles' scale is: a scale's options become the
+      // chart's defaults too, so a pane added while the candles' is logarithmic is born so
+      // (Lightweight Charts 5.2.1; D7f).
+      if (view.ownPane) view.host?.priceScale().applyOptions({ mode: PriceScaleMode.Normal });
       next.push(view);
     }
     this.views = next;
