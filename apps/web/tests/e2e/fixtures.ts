@@ -1565,6 +1565,8 @@ export interface ChartState {
   width: number;
   priceRange: { from: number; to: number } | null;
   autoScale: boolean;
+  /** The candles' price scale is logarithmic (D7f). */
+  logScale: boolean;
   barCount: number;
   firstBarTime: number | null;
   lastBar: Bar | null;
@@ -1618,7 +1620,7 @@ export interface ChartState {
   }[];
   /** The chart's bars a script's barcolor() colors: each one's index and body color. */
   barColors: { index: number; color: string }[];
-  panes: { height: number; stretch: number; autoScale: boolean }[];
+  panes: { height: number; stretch: number; autoScale: boolean; logScale: boolean }[];
 }
 
 /** The chart's gesture constants (packages/chart/src/tuning.ts). */

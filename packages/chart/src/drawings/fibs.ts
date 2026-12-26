@@ -1,4 +1,5 @@
 import type { DrawingStyle, FibPriceTool, FibSettings, HAlign, VAlign } from '@tradingnerd/core';
+import { fromLogUnits, logDigits, toLogUnits } from '../logPrice';
 import { FILL_REACH, lineSegment, opacityOf, type Pt, type Rect, type Size } from './geometry';
 import { fontOf } from './paint';
 import type { FillArea, LookLine, PartHandle, ShapeParts } from './parts';
@@ -14,6 +15,8 @@ import { isBlank, type Measure, SIDE_OF, type TextField } from './textBox';
  *   counts from point 1.
  * - Trend-based extension: from point 3 (level 0), the move from point 1 to point 2 at level 1;
  *   Reverse the same move the other way.
+ * - Both, with "Fib levels based on log scale" on and the scale logarithmic (D7f): the same rule
+ *   in the logarithms of the prices, so the levels are apart on screen as on a regular scale.
  * - Channel: level 0 the line from point 1 to point 2, level 1 parallel to it through point 3,
  *   the others between and past them by their distance on screen, as the channels are built.
  */
@@ -29,6 +32,8 @@ export const FIB_DASH = [5, 6] as const;
 export interface PriceScale {
   y(price: number): number | null;
   price(y: number): number | null;
+  /** It's logarithmic (D7f). */
+  log?: boolean;
 }
 
 /** A shown level on a pane. */
@@ -53,8 +58,30 @@ export interface FibParts extends ShapeParts {
 /** Within what a canvas draws without losing pixels. */
 const within = (y: number): number => Math.min(FILL_REACH, Math.max(-FILL_REACH, y));
 
-/** A level's price in a retracement or an extension, from its points' prices. */
+/**
+ * A level's price in a retracement or an extension, from its points' prices: in the prices, or by
+ * their logarithms (`log`: "Fib levels based on log scale" on a logarithmic scale, D7f). For a
+ * level away from the chart (an alert's): the logarithms' offset is by the span of the points'
+ * own prices, where a chart's is by the prices it shows, so below a price of 1 the level can
+ * differ from the one drawn in its last decimals (provisional, §11).
+ */
 export function fibPrice(
+  tool: Exclude<FibPriceTool, 'fib-channel'>,
+  prices: readonly number[],
+  coeff: number,
+  reverse: boolean,
+  log = false,
+): number {
+  if (log) {
+    const digits = logDigits(Math.max(...prices) - Math.min(...prices));
+    const units = prices.map((price) => toLogUnits(price, digits));
+    return fromLogUnits(fibPlace(tool, units, coeff, reverse), digits);
+  }
+  return fibPlace(tool, prices, coeff, reverse);
+}
+
+/** Where a level is among its points: their prices, their logarithms, or their ys on a pane. */
+function fibPlace(
   tool: Exclude<FibPriceTool, 'fib-channel'>,
   prices: readonly number[],
   coeff: number,
@@ -161,11 +188,17 @@ function priceLevels(
   const [a, b] = points.slice(-2) as [Pt, Pt];
   const left = Math.min(a.x, b.x);
   const right = Math.max(a.x, b.x);
+  const { reverse, logScale } = style.fib;
+  // On a logarithmic scale the ys go evenly with the prices' logarithms, by the scale's own
+  // offset: a level based on them is as far between the points' ys as its coefficient says.
+  const byLog = logScale && scale.log === true;
+  const ys = points.map((point) => point.y);
   const out: FibLevel[] = [];
   style.levels.forEach((level, index) => {
     if (!level.visible) return;
-    const price = fibPrice(tool, prices, level.coeff, style.fib.reverse);
-    const y = scale.y(price);
+    const at = byLog ? fibPlace(tool, ys, level.coeff, reverse) : null;
+    const price = at === null ? fibPrice(tool, prices, level.coeff, reverse) : scale.price(at);
+    const y = at ?? scale.y(price ?? Number.NaN);
     if (y === null || !Number.isFinite(y)) return;
     out.push({
       index,

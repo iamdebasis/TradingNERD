@@ -263,6 +263,8 @@ export interface DrawingHost {
   /** Pane y of a price on pane `pane` (0 is the price pane). */
   priceToY(pane: number, price: number): number | null;
   yToPrice(pane: number, y: number): number | null;
+  /** A pane's price scale is logarithmic (D7f); a fake host may leave it out (it isn't, then). */
+  isLog?(pane: number): boolean;
   /** A pane's key: null for the price pane, its indicator's id for another; undefined if none. */
   paneKey(pane: number): string | null | undefined;
   /** The pane a key names now, or null when it isn't on the chart. */
@@ -1519,6 +1521,7 @@ export class DrawingEngine {
       this.host.logicalToX(1),
       this.host.priceToY(pane, 1),
       this.host.priceToY(pane, 2),
+      this.host.isLog?.(pane) ?? false,
     ].join('|');
     const cached = this.shapeCache.get(pane);
     if (
@@ -2629,6 +2632,7 @@ export class DrawingEngine {
     return {
       y: (price) => this.host.priceToY(pane, price),
       price: (y) => this.host.yToPrice(pane, y),
+      log: this.host.isLog?.(pane) ?? false,
     };
   }
 

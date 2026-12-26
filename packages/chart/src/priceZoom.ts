@@ -1,4 +1,7 @@
-/** A price range, low to high, as Lightweight Charts' price scale reports it. */
+/**
+ * A price scale's range, low to high, in its own units: prices, or their logarithms on a
+ * logarithmic scale (priceAxis.ts).
+ */
 export interface PriceRange {
   from: number;
   to: number;

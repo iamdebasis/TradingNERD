@@ -279,6 +279,46 @@ describe('the alerts on drawings, kept in step with them', () => {
     });
   });
 
+  it('follow a Fib tool’s levels as the price scale turns logarithmic and back (D7f)', async () => {
+    const { drawings, alerts, list } = await setup();
+    let log = false;
+    const sync = new DrawingAlertSync(alerts, () => log);
+    const stop = drawings.onKept(sync.kept);
+    const add = (id: string, logScale: boolean) => {
+      const drawing = newDrawing(id, 'fib-retracement', pts(100, 200), null);
+      drawing.style.fib.logScale = logScale;
+      drawings.addDrawing(drawing);
+      const { created, ...alert } = on('BINANCE:BTCUSDT', drawing, 9);
+      const condition = drawingConditionOf(drawing, 'crossing') as DrawingCondition;
+      return alerts.create({ ...alert, condition }, created).id;
+    };
+    const based = add('fib-log', true);
+    const plain = add('fib-even', false);
+    const find = (id: string) => list().find((alert) => alert.id === id) as AlertDef;
+    const basis = (id: string) => (find(id).condition as DrawingCondition).fib?.log;
+    const before = find(plain);
+    log = true;
+    sync.scaleChanged();
+    expect([basis(based), basis(plain)]).toEqual([true, undefined]);
+    // One whose levels stay even in price isn't touched, so it runs on.
+    expect(find(plain)).toBe(before);
+    // The option itself, turned off and on again on the logarithmic scale.
+    const option = (logScale: boolean) =>
+      drawings.update('fib-log', (d) => ({
+        ...d,
+        style: { ...d.style, fib: { ...d.style.fib, logScale } },
+      }));
+    option(false);
+    expect(basis(based)).toBeUndefined();
+    option(true);
+    expect(basis(based)).toBe(true);
+    log = false;
+    sync.scaleChanged();
+    expect(basis(based)).toBeUndefined();
+    expect(list()).toHaveLength(6);
+    stop();
+  });
+
   it('let go of an alert whose drawing can no longer take it', async () => {
     const { drawings, ids, second, eth } = await setup();
     drawings.update('line-1', (d) => ({ ...d, points: [{ time: T, price: 1 }] }));

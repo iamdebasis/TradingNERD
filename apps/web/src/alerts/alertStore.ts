@@ -79,7 +79,7 @@ const DRAWING_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A Fib alert's levels read back: as many as its operator needs, each on a row of its own. */
 function readFib(raw: unknown, count: number): FibAlert | null {
-  const { levels, reverse } = (raw ?? {}) as Partial<FibAlert>;
+  const { levels, reverse, log } = (raw ?? {}) as Partial<FibAlert>;
   if (!Array.isArray(levels) || levels.length !== count) return null;
   const read: AlertLevel[] = [];
   for (const level of levels as (Partial<AlertLevel> | null)[]) {
@@ -89,7 +89,8 @@ function readFib(raw: unknown, count: number): FibAlert | null {
     if (read.some((known) => known.row === row)) return null;
     read.push({ row, coeff, text: typeof text === 'string' ? levelText(text) : '' });
   }
-  return { levels: read, reverse: reverse === true };
+  // Alerts saved before D7f have no `log`: their levels were even in price.
+  return { levels: read, reverse: reverse === true, ...(log === true ? { log } : {}) };
 }
 
 /**

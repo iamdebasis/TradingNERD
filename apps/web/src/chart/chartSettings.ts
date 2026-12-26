@@ -29,6 +29,13 @@ export interface ChartSettings {
    * October 2025). Kept, as TradingView keeps it with the chart, across symbols and reloads.
    */
   seriesHidden: boolean;
+  /**
+   * The symbol's price scale logarithmic (D7f): from the scale's menu, its L or ⌥L. The main
+   * series' own setting, as its bars being hidden is (Charting Library, `mainSeriesProperties.
+   * priceAxisProperties.log`), so kept across symbols and reloads too; that TradingView keeps it
+   * for the next symbol is seen in one video's stills only (provisional, docs/SPEC.md §11).
+   */
+  logScale: boolean;
 }
 
 /**
@@ -42,6 +49,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   postMarketBackground: { color: '#2962FF', opacity: 0.08 },
   timezone: 'exchange',
   seriesHidden: false,
+  logScale: false,
 };
 
 const isColor = (value: unknown): value is string =>
@@ -76,6 +84,7 @@ export function sanitizeChartSettings(
         ? v.timezone
         : base.timezone,
     seriesHidden: typeof v.seriesHidden === 'boolean' ? v.seriesHidden : base.seriesHidden,
+    logScale: typeof v.logScale === 'boolean' ? v.logScale : base.logScale,
   };
 }
 
@@ -87,6 +96,7 @@ export function sameSettings(a: ChartSettings, b: ChartSettings): boolean {
     a.session === b.session &&
     a.timezone === b.timezone &&
     a.seriesHidden === b.seriesHidden &&
+    a.logScale === b.logScale &&
     sameFill(a.preMarketBackground, b.preMarketBackground) &&
     sameFill(a.postMarketBackground, b.postMarketBackground)
   );

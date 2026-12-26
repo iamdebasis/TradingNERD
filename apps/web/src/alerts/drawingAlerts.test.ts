@@ -643,6 +643,17 @@ describe('an alert on a Fib retracement or extension (D7b)', () => {
     expect(drawingConditionOf(drawing, 'crossing', [rowOf(1), rowOf(0)])).toBeNull();
   });
 
+  it('keeps its levels as drawn: based on log scale only when so set, on a scale that is (D7f)', () => {
+    const based = fib();
+    based.style.fib.logScale = true;
+    const kept = (drawing: Drawing, logScale: boolean) =>
+      drawingConditionOf(drawing, 'crossing', undefined, logScale)?.fib;
+    const half = { levels: [{ row: rowOf(0.5), coeff: 0.5, text: '' }], reverse: false };
+    expect(kept(based, true)).toEqual({ ...half, log: true });
+    expect(kept(based, false)).toEqual(half);
+    expect(kept(fib(), true)).toEqual(half);
+  });
+
   it('offers the drawing’s shown levels in its settings’ order, and those the alert is on', () => {
     const drawing = fib(only(1, 0.618, 0));
     const listed = (levels: readonly { coeff: number }[]) => levels.map((level) => level.coeff);
@@ -795,6 +806,28 @@ describe('an alert on a Fib retracement or extension (D7b)', () => {
     ]);
     expect(errors).toEqual([null, null]);
   });
+
+  it('triggers where its level is drawn on a logarithmic scale, afresh when the scale turns', () => {
+    const feed = fakeFeed(daily([90, 91, 92, 93, 140]));
+    const { r, fired, errors } = runner(feed);
+    const based = fib();
+    based.style.fib.logScale = true;
+    const on = (logScale: boolean) =>
+      drawingConditionOf(based, 'crossing', undefined, logScale) as DrawingCondition;
+    const alert = def(on(true), { trigger: 'bar' });
+    r.setAlerts([alert]);
+    // 0.5 of 100 to 200 is at 141.42 there, not at 150.
+    feed.tick(141.4);
+    expect(fired).toEqual([]);
+    feed.tick(141.5);
+    expect(fired).toHaveLength(1);
+    r.setAlerts([{ ...alert, condition: on(false) }]);
+    expect(errors).toEqual([null, null]);
+    feed.tick(149.9);
+    expect(fired).toHaveLength(1);
+    feed.tick(150);
+    expect(fired).toHaveLength(2);
+  });
 });
 
 describe('the clock marks of a chart’s drawings', () => {
@@ -906,6 +939,16 @@ describe('drawing alerts in the store', () => {
     );
     expect(new AlertStore().get().alerts).toEqual([one, zone, turned]);
     expect((turned.condition as DrawingCondition).fib?.reverse).toBe(true);
+    // Its levels even on a logarithmic scale (D7f), kept as true alone.
+    const logged = { levels: [{ row: 4, coeff: 0.5, text: '' }], reverse: false };
+    const read = (log: unknown) => {
+      const alert = { ...one, condition: { ...one.condition, fib: { ...logged, log } } };
+      stored.set(ALERTS_KEY, JSON.stringify([alert]));
+      const [back] = new AlertStore().get().alerts;
+      return (back as AlertDef & { condition: DrawingCondition }).condition.fib;
+    };
+    expect(read(true)).toEqual({ ...logged, log: true });
+    expect(read('yes')).toEqual(logged);
     const bad = (alert: AlertDef, fib: unknown) => ({
       ...alert,
       condition: { ...alert.condition, fib },

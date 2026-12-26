@@ -1547,6 +1547,18 @@ export function MenuCheckIcon() {
   );
 }
 
+/**
+ * Reset price scale (D7f): an arrow back round a circle. Fitted to TradingView's in its Help Center
+ * image of the scale's menu (43000748166, March 2025, at 1.25×; docs/SPEC.md §7.8).
+ */
+export function ResetScaleIcon() {
+  return (
+    <Icon>
+      <path d="M5.5 15a8.5 8.5 0 1 0 8.5-8.5H7.5M11 3 7.5 6.5l3.5 3.5" />
+    </Icon>
+  );
+}
+
 /** Rename: a pencil (TradingView's Object tree menu and settings title). */
 export function RenameIcon() {
   return (

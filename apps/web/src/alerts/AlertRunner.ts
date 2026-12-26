@@ -131,7 +131,7 @@ const drawingRunKey = (def: AlertDef): string => {
     c.operator,
     c.points,
     // A Fib tool's levels: their prices are what it runs on, their texts aren't (D7b).
-    c.fib ? [c.fib.reverse, c.fib.levels.map((level) => level.coeff)] : null,
+    c.fib ? [c.fib.reverse, c.fib.log, c.fib.levels.map((level) => level.coeff)] : null,
     def.trigger,
   ]);
 };

@@ -1,4 +1,5 @@
 import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
+import { type PriceAxis, readPriceAxis } from '../priceAxis';
 
 /** Vertical travel (px) before a drag counts as moving the price scale. */
 const THRESHOLD_PX = 8;
@@ -38,7 +39,7 @@ export function installVerticalDrag(
     const scale = series.priceScale();
     if (!scale.options().autoScale) return;
 
-    let start: { from: number; to: number; pricePerPixel: number } | null = null;
+    let start: { axis: PriceAxis; perPixel: number } | null = null;
     let libraryDragStarted = false;
     const onMove = (move: PointerEvent) => {
       // Lightweight Charts starts its own drag on the first move (pointer events fire before
@@ -52,17 +53,19 @@ export function installVerticalDrag(
       if (!start) {
         const dx = move.clientX - down.clientX;
         if (Math.abs(dy) < THRESHOLD_PX || Math.abs(dy) < Math.abs(dx) * MIN_STEEPNESS) return;
-        // Price per pixel from the chart's own mapping, which leaves room for the scale margins.
-        const range = scale.getVisibleRange();
+        // The scale's units per pixel (prices, or their logarithms on a logarithmic one), from
+        // the chart's own mapping, which leaves room for the scale margins.
+        const axis = readPriceAxis(series, pane.height);
         const top = series.coordinateToPrice(0);
         const bottom = series.coordinateToPrice(pane.height);
-        if (!range || top === null || bottom === null) return;
-        start = { ...range, pricePerPixel: (top - bottom) / pane.height };
+        if (!axis || top === null || bottom === null) return;
+        start = { axis, perPixel: (axis.toUnits(top) - axis.toUnits(bottom)) / pane.height };
         scale.setAutoScale(false);
       }
       // The price that was under the pointer stays under it.
-      const shift = dy * start.pricePerPixel;
-      scale.setVisibleRange({ from: start.from + shift, to: start.to + shift });
+      const shift = dy * start.perPixel;
+      const { range, setRange } = start.axis;
+      setRange({ from: range.from + shift, to: range.to + shift });
     };
     const onEnd = () => {
       window.removeEventListener('pointermove', onMove);

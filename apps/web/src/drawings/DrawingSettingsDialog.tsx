@@ -59,6 +59,7 @@ import {
 } from '@tradingnerd/core';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useChartSettings } from '../chart/chartSettings';
 import { Dropdown } from '../chart/Dropdown';
 import frame from '../indicators/IndicatorSettingsDialog.module.css';
 import { CloseIcon } from '../toolbar/icons';
@@ -1501,8 +1502,8 @@ const LEVEL_NAMES = { values: 'Values', percents: 'Percents' } as const;
  * line, one thickness and style for every level; Extend; the levels, 24 in two columns; Use one
  * color; Background, its opacity; Reverse; Prices; Levels, as values or percents; Labels and
  * Text, where they're written; Font size, the labels' and the text's; "Fib levels based on log
- * scale", greyed while the price scale isn't logarithmic, as every one here is (docs/SPEC.md §8,
- * D7f). A channel's has no Trend line, Reverse, Text or log scale.
+ * scale", greyed while the price scale isn't logarithmic, as its images of 2024 and 2025 have it
+ * (D7f). A channel's has no Trend line, Reverse, Text or log scale.
  */
 function FibStyle({
   drawing,
@@ -1517,6 +1518,7 @@ function FibStyle({
   const { fib, levels } = style;
   const options = TOOL_OPTIONS[drawing.tool];
   const setFib = (change: Partial<FibSettings>) => onStyle({ fib: { ...fib, ...change } });
+  const { logScale } = useChartSettings();
   const [first] = levels;
   return (
     <>
@@ -1609,9 +1611,15 @@ function FibStyle({
         </div>
       </div>
       {options.reverse && (
-        <div className={frame.row} data-disabled="">
+        <div className={frame.row} data-disabled={logScale ? undefined : ''}>
           <label className={frame.checkLabel}>
-            <input type="checkbox" className={frame.checkbox} checked={fib.logScale} disabled />
+            <input
+              type="checkbox"
+              className={frame.checkbox}
+              checked={fib.logScale}
+              disabled={!logScale}
+              onChange={(event) => setFib({ logScale: event.target.checked })}
+            />
             Fib levels based on log scale
           </label>
         </div>

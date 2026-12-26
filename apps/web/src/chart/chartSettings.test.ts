@@ -50,6 +50,18 @@ describe('chart settings', () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
+  it('keep a logarithmic price scale across a reload, Regular being the default (D7f)', () => {
+    const settings = new ChartSettingsStore();
+    expect(settings.get().logScale).toBe(false);
+    const heard = vi.fn();
+    settings.subscribe(heard);
+    settings.set({ logScale: true });
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(new ChartSettingsStore().get().logScale).toBe(true);
+    settings.set({ logScale: false });
+    expect(stored.has(CHART_SETTINGS_KEY)).toBe(false);
+  });
+
   it('ignore anything off, keeping the current values', () => {
     const base = { ...DEFAULT_CHART_SETTINGS, session: 'extended' as const };
     expect(
@@ -59,6 +71,7 @@ describe('chart settings', () => {
           timezone: 'Mars/Olympus',
           preMarketBackground: { color: 'orange', opacity: 2 },
           postMarketBackground: null,
+          logScale: 'yes',
         },
         base,
       ),

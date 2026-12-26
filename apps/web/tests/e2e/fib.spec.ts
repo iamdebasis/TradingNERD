@@ -883,8 +883,8 @@ test('sets a retracement in its dialog, row by row as TradingView’s', async ({
   await expect.poll(async () => (await style()).fill.color).toMatch(/80$/);
   await dialog.getByRole('checkbox', { name: 'Background' }).uncheck();
   await expect.poll(async () => (await shapeOf(page, 'f')).fills.length).toBe(0);
-  // "Fib levels based on log scale" waits for a logarithmic scale, greyed as TradingView's is
-  // on any other (its images of 2024 and 2025).
+  // "Fib levels based on log scale" is greyed on a regular scale, as TradingView's is (its images
+  // of 2024 and 2025); on a logarithmic one, log-scale.spec.ts.
   await expect(
     dialog.getByRole('checkbox', { name: 'Fib levels based on log scale' }),
   ).toBeDisabled();

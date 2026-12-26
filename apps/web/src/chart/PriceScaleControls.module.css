@@ -1,0 +1,93 @@
+/*
+ * The price scale's gear and its A and L (D7f), measured from TradingView's own images at 2× (CSS
+ * px; docs/SPEC.md §7.8): its Help Center's "How to enable Autoscale" (43000762826, August 2025)
+ * for the buttons, and the user's screenshot (docs/reference/01-chart-layout.png) for the gear in
+ * the dark theme.
+ */
+
+/*
+ * The two buttons over the scale's foot, 4 px clear of the pane's end, the pair in the middle; on
+ * the chart's own background, so no price shows between or behind them. The gaps leave the
+ * pointer to the scale.
+ */
+.modes {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 4px 0;
+  background: var(--color-bg);
+  pointer-events: none;
+}
+
+/*
+ * 20 × 22 px each. TradingView's light theme has them white with a #EAEAEA edge when off, and
+ * #2E2E2E (#4B4B4B under the pointer) with a white letter when on. No source shows the dark
+ * theme's: these are its colors turned round (provisional, docs/SPEC.md §11).
+ */
+.mode {
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--color-gutter);
+  border-radius: 4px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.mode:hover {
+  background: var(--color-gutter);
+}
+
+.mode[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--color-bright);
+  color: var(--color-bg);
+}
+
+.mode[aria-pressed="true"]:hover {
+  background-color: var(--color-text);
+}
+
+/*
+ * The corner under the scale, in the time scale's row: the gear in its middle, over the chart's own
+ * background (one of its own would show at the chart's rounded corner).
+ */
+.gear {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+/*
+ * With the pointer on the gear, its corner and the whole scale light up: #EBEBEB and #F5F5F5 in
+ * TradingView's light theme (its Help Center's images of 2025, 43000480183), the first #2E2E2E in
+ * the dark one, as its other #EBEBEB is; the second is a fainter #1F1F1F (provisional, §11).
+ */
+.gear:hover {
+  background: var(--color-gutter);
+}
+
+.lit {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  background: var(--color-popup);
+  mix-blend-mode: lighten;
+  pointer-events: none;
+}

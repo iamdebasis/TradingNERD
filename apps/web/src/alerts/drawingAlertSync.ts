@@ -4,6 +4,7 @@ import {
   type DrawingCondition,
   drawingMessage,
   type FibAlert,
+  fibBasis,
   fitsTool,
   isAlertTool,
 } from './alertModel';
@@ -25,7 +26,9 @@ const onDrawing = (alert: AlertDef): alert is OnDrawing => alert.condition.kind 
  * - an edited drawing's alerts follow it: "Adjust the box, and the alert follows" (TradingView's
  *   blog, Rectangle alerts now support Greater than and Less than conditions, 21 August 2026),
  *   and a Fib tool's "move with the tool whenever you reposition it or change its settings" (its
- *   blog of 27 May 2026; D7b). The runner starts each afresh on its new shape;
+ *   blog of 27 May 2026; D7b), as they do when the price scale turns logarithmic or back under a
+ *   tool with "Fib levels based on log scale" (scaleChanged, D7f). The runner starts each afresh
+ *   on its new shape;
  * - a removed drawing's go with it: "Alerts set on the drawings will be removed too" (Help
  *   Center, How can I remove all drawings & indicators from the chart?). Removed on the chart,
  *   they're held while it shows the symbol, so undo brings them back with their drawing;
@@ -39,15 +42,28 @@ const onDrawing = (alert: AlertDef): alert is OnDrawing => alert.condition.kind 
  */
 export class DrawingAlertSync {
   private readonly alerts: AlertList;
+  /** Whether the chart's price scale is logarithmic now. */
+  private readonly isLog: () => boolean;
   /** The symbol whose drawings were last kept, and their ids then. */
   private symbol: string | null = null;
   private ids = new Set<string>();
+  /** That symbol and its drawings, as last kept. */
+  private last: { symbol: string; drawings: readonly Drawing[] } | null = null;
   /** Alerts whose drawing was removed on the chart, by its id, as they were. */
   private readonly held = new Map<string, OnDrawing[]>();
 
-  constructor(alerts: AlertList) {
+  constructor(alerts: AlertList, isLog: () => boolean = () => false) {
     this.alerts = alerts;
+    this.isLog = isLog;
   }
+
+  /**
+   * The chart's price scale turned logarithmic, or back: the alerts on the chart's drawings follow
+   * their levels as they're drawn now. Another symbol's follow when it's next on the chart.
+   */
+  scaleChanged = (): void => {
+    if (this.last) this.kept(this.last.symbol, this.last.drawings, true);
+  };
 
   /** A symbol's drawings as they're kept: once loaded (`loaded`), then after each change. */
   kept = (symbol: string, drawings: readonly Drawing[], loaded: boolean): void => {
@@ -58,6 +74,8 @@ export class DrawingAlertSync {
       this.ids = new Set();
       this.held.clear();
     }
+    this.last = { symbol, drawings };
+    const log = this.isLog();
     const byId = new Map(drawings.map((drawing) => [drawing.id, drawing]));
     let list: AlertDef[] = [];
     let changed = false;
@@ -69,7 +87,7 @@ export class DrawingAlertSync {
       const id = alert.condition.drawing;
       const drawing = byId.get(id);
       if (drawing) {
-        const next = follow(alert, drawing);
+        const next = follow(alert, drawing, log);
         if (next !== alert) changed = true;
         if (next) list.push(next);
         continue;
@@ -88,7 +106,7 @@ export class DrawingAlertSync {
       if (!drawing) continue;
       this.held.delete(id);
       for (const alert of held) {
-        const next = follow(alert, drawing);
+        const next = follow(alert, drawing, log);
         if (!next) continue;
         list = placed(list, next);
         changed = true;
@@ -121,16 +139,16 @@ export class DrawingAlertSync {
  * provisional, docs/SPEC.md §11). A row the drawing no longer has is kept as it was. The same
  * object when nothing changed.
  */
-function followLevels(fib: FibAlert, drawing: Drawing): FibAlert {
-  const { reverse } = drawing.style.fib;
-  let changed = reverse !== fib.reverse;
+function followLevels(fib: FibAlert, drawing: Drawing, logScale: boolean): FibAlert {
+  const basis = fibBasis(drawing, logScale);
+  let changed = basis.reverse !== fib.reverse || basis.log !== fib.log;
   const levels = fib.levels.map((level) => {
     const now = drawing.style.levels[level.row];
     if (!now || (now.coeff === level.coeff && now.text === level.text)) return level;
     changed = true;
     return { row: level.row, coeff: now.coeff, text: now.text };
   });
-  return changed ? { levels, reverse } : fib;
+  return changed ? { levels, ...basis } : fib;
 }
 
 /**
@@ -139,12 +157,12 @@ function followLevels(fib: FibAlert, drawing: Drawing): FibAlert {
  * still is the alert's own follows too, so it never names a level the alert is no longer on; one
  * typed stays as typed.
  */
-function follow(alert: OnDrawing, drawing: Drawing): OnDrawing | null {
+function follow(alert: OnDrawing, drawing: Drawing, logScale: boolean): OnDrawing | null {
   const c = alert.condition;
   if (drawing.pane !== null || !isAlertTool(drawing.tool) || drawing.tool !== c.tool) return null;
   const points = drawing.points.map((p) => ({ time: p.time, price: p.price }));
   if (!fitsTool(c.tool, points)) return null;
-  const fib = c.fib && followLevels(c.fib, drawing);
+  const fib = c.fib && followLevels(c.fib, drawing, logScale);
   const same =
     fib === c.fib &&
     c.points.length === points.length &&

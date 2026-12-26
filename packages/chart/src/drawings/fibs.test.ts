@@ -1,5 +1,6 @@
 import { type DrawingStyle, defaultDrawingStyle, type FibPriceTool } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
+import { fromLogUnits, toLogUnits } from '../logPrice';
 import {
   coeffText,
   type FibLevel,
@@ -15,6 +16,12 @@ import type { Pt } from './geometry';
 const SIZE = { width: 1000, height: 600 };
 /** 1 px a price unit, 600 at the pane's top: a price's y is 600 less it. */
 const LINEAR: PriceScale = { y: (price) => 600 - price, price: (y) => 600 - y };
+/** A logarithmic one: 100 px for a price ten times another. */
+const LOG: PriceScale = {
+  y: (price) => 1_000 - 100 * toLogUnits(price, 4),
+  price: (y) => fromLogUnits((1_000 - y) / 100, 4),
+  log: true,
+};
 /** 6 px a character, whatever the font. */
 const measure = (text: string) => text.length * 6;
 const FAMILY = 'sans-serif';
@@ -97,6 +104,95 @@ describe('a Fib level’s price (D7a)', () => {
     expect(fibPrice('fib-retracement', [100, 200], 1, true)).toBe(200);
     expect(fibPrice('trend-based-fib-extension', [100, 200, 150], 1, false)).toBe(250);
     expect(fibPrice('trend-based-fib-extension', [100, 200, 150], 1, true)).toBe(50);
+  });
+
+  // Charts published on tradingview.com with "Fib levels based on log scale" on, their labels as
+  // written (docs/SPEC.md §4.50): ETHBTC by the month (H4iFC5W3), whose digits tell a scale's
+  // offset of 0.00001 from any other, and Bitcoin by the month (VYmnYtJd).
+  it('is TradingView’s based on log scale, to the last decimal it writes', () => {
+    const eth = (coeff: number) =>
+      fibPrice('fib-retracement', [0.0015748, 0.156357], coeff, false, true);
+    for (const [coeff, price] of [
+      [0, '0.15635700'],
+      [0.5, '0.01573200'],
+      [0.618, '0.00914688'],
+      [0.786, '0.00422377'],
+      [1, '0.00157480'],
+    ] as const) {
+      expect(eth(coeff).toFixed(8), String(coeff)).toBe(price);
+    }
+    const btc = fibPrice('fib-retracement', [68_997.75, 15_473.78], 0.886, false, true);
+    expect(btc).toBeCloseTo(58_186.43355663, 7);
+  });
+
+  it('is an extension’s move in the logarithms based on log scale, and Reverse’s', () => {
+    const at = (coeff: number, reverse: boolean) =>
+      fibPrice('trend-based-fib-extension', [100, 200, 150], coeff, reverse, true);
+    expect(at(1, false)).toBeCloseTo(300, 3);
+    expect(at(2, false)).toBeCloseTo(600, 3);
+    expect(at(1, true)).toBeCloseTo(75, 3);
+  });
+});
+
+describe('the levels on a logarithmic scale (D7f)', () => {
+  const POINTS: [number, number][] = [
+    [200, 1_000],
+    [500, 100],
+  ];
+  const byLog = (style: DrawingStyle) => {
+    only(0, 0.236, 0.5, 1, 1.618)(style);
+    style.fib.logScale = true;
+  };
+  const ysOf = (levels: readonly FibLevel[]) => levels.map((level) => level.ends[0].y);
+
+  it('are as far apart as their coefficients on screen with the option on', () => {
+    const { levels } = partsOf('fib-retracement', POINTS, byLog, LOG);
+    const [y0 = 0, y1 = 0] = [LOG.y(100) ?? 0, LOG.y(1_000) ?? 0];
+    levels.forEach((level, i) => {
+      expect(ysOf(levels)[i]).toBeCloseTo(y0 + level.coeff * (y1 - y0), 9);
+      const price = fibPrice('fib-retracement', [1_000, 100], level.coeff, false, true);
+      expect((level.price ?? 0) / price).toBeCloseTo(1, 10);
+    });
+    expect(levels.map((level) => level.price?.toFixed(2))).toEqual([
+      '100.00',
+      '172.19',
+      '316.23',
+      '1000.00',
+      '4149.54',
+    ]);
+  });
+
+  it('stay at their prices with the option off, as they do on a regular scale with it on', () => {
+    const off = partsOf('fib-retracement', POINTS, only(0, 0.236, 0.5, 1, 1.618), LOG).levels;
+    const regular = partsOf('fib-retracement', POINTS, byLog).levels;
+    const prices = [100, 312.4, 550, 1_000, 1_556.2];
+    for (const levels of [off, regular]) {
+      levels.forEach((level, i) => {
+        expect(level.price).toBeCloseTo(prices[i] ?? 0, 9);
+      });
+    }
+    expect(ysOf(off)).toEqual(prices.map((price) => expect.closeTo(LOG.y(price) ?? 0, 9)));
+    expect(ysOf(regular)).toEqual(prices.map((price) => expect.closeTo(600 - price, 9)));
+  });
+
+  it('are an extension’s too, from its third point, and with Reverse', () => {
+    const three: [number, number][] = [
+      [200, 100],
+      [400, 1_000],
+      [600, 500],
+    ];
+    const prices = (reverse: boolean) =>
+      partsOf(
+        'trend-based-fib-extension',
+        three,
+        (style) => {
+          only(0, 0.5, 1)(style);
+          Object.assign(style.fib, { logScale: true, reverse });
+        },
+        LOG,
+      ).levels.map((level) => level.price?.toFixed(1));
+    expect(prices(false)).toEqual(['500.0', '1581.1', '5000.0']);
+    expect(prices(true)).toEqual(['500.0', '158.1', '50.0']);
   });
 });
 
