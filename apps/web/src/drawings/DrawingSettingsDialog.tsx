@@ -1,4 +1,4 @@
-import type { ChartController } from '@tradingnerd/chart';
+import { type ChartController, gannRatio, gannRatioText } from '@tradingnerd/chart';
 import {
   applyDrawingStyle,
   type DisplacementAxis,
@@ -14,6 +14,11 @@ import {
   displayName,
   drawingName,
   type FibSettings,
+  GANN_ARCS,
+  GANN_FANS,
+  type GannLine,
+  type GannSettings,
+  gannName,
   groupPath,
   H_ALIGNS,
   type HAlign,
@@ -21,12 +26,14 @@ import {
   isFibRoundTool,
   isFibTimeTool,
   isFibTool,
+  isGannSquareTool,
   isGeometricTool,
   isLineTool,
   isMeasurerTool,
   isNoteTool,
   isPitchforkTool,
   type LineEnd,
+  levelName,
   MAX_DEVIATION,
   MAX_DRAWING_NAME,
   MAX_DRAWING_TEXT,
@@ -264,7 +271,9 @@ export function DrawingSettingsDialog({
               }
             />
           )}
-          {tab === 'style' && <StyleTab drawing={drawing} onStyle={setStyle} onDrawing={set} />}
+          {tab === 'style' && (
+            <StyleTab drawing={drawing} chart={chart} onStyle={setStyle} onDrawing={set} />
+          )}
           {tab === 'text' && (
             <TextTab
               text={drawing.style.text}
@@ -797,10 +806,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function StyleTab({
   drawing,
+  chart,
   onStyle,
   onDrawing,
 }: {
   drawing: Drawing;
+  chart: ChartController | null;
   onStyle(change: Partial<DrawingStyle>): void;
   onDrawing(drawing: Drawing): void;
 }) {
@@ -838,6 +849,17 @@ function StyleTab({
     return <FibFanStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
   }
   if (drawing.tool === 'fib-spiral') return <FibSpiralStyle style={style} onStyle={onStyle} />;
+  if (drawing.tool === 'gann-box') {
+    return <GannBoxStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
+  }
+  if (isGannSquareTool(drawing.tool)) {
+    return (
+      <GannSquareStyle drawing={drawing} chart={chart} onStyle={onStyle} onDrawing={onDrawing} />
+    );
+  }
+  if (drawing.tool === 'gann-fan') {
+    return <GannFanStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
+  }
   if (isFibTool(drawing.tool)) {
     return <FibLinesStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
   }
@@ -1101,7 +1123,8 @@ interface LineLook {
 
 /**
  * A line's color, thickness and style in one swatch, as TradingView's rows have them; its color
- * and thickness alone when it isn't `styled`; greyed while it's `disabled`.
+ * and thickness alone when it isn't `styled`; greyed while it's `disabled`. `editorAt`: the side its
+ * editor opens on, in a grid of two columns.
  */
 function LineSwatch({
   label,
@@ -1109,18 +1132,21 @@ function LineSwatch({
   onLook,
   styled = true,
   disabled = false,
+  editorAt,
 }: {
   label: string;
   look: LineLook;
   onLook(change: Partial<LineLook>): void;
   styled?: boolean;
   disabled?: boolean;
+  editorAt?: 'left' | 'right';
 }) {
   return (
     <ColorField
       label={label}
       color={look.color}
       disabled={disabled}
+      {...(editorAt ? { editorAt } : {})}
       onChange={(color) => onLook({ color })}
       line={{
         width: look.width,
@@ -1221,15 +1247,17 @@ function LevelRows({
 /**
  * The Background row: on or off, and a color with its opacity (the channels), or an opacity
  * over the lines' own colors (the pitchforks: Help Center, "the slider beside adjusts its
- * opacity").
+ * opacity"). `name` begins its slider's name where a dialog has two of them (a Gann box's, D7e).
  */
 function BackgroundRow({
   fill,
   opacityOnly,
+  name = 'Background',
   onFill,
 }: {
   fill: DrawingFill;
   opacityOnly: boolean;
+  name?: string;
   onFill(fill: DrawingFill): void;
 }) {
   const { hex, opacity } = splitColor(fill.color);
@@ -1244,7 +1272,7 @@ function BackgroundRow({
             min={0}
             max={100}
             value={percent}
-            aria-label="Background opacity"
+            aria-label={`${name} opacity`}
             onChange={(event) =>
               onFill({ ...fill, color: joinColor(hex, Number(event.target.value) / 100) })
             }
@@ -1601,8 +1629,8 @@ const levelSet = (
 
 /**
  * A Fib tool's levels in two columns, read across (D7a, a speed resistance fan's two lists too,
- * D7c): each a checkbox, its coefficient and its color, greyed while it's off. `name` begins
- * their controls' names ("Price level 2 coefficient").
+ * D7c, and a Gann box's, D7e): each a checkbox, its coefficient and its color, greyed while it's
+ * off. `name` begins their controls' names ("Price level 2 coefficient").
  */
 function FibLevelGrid({
   name: list,
@@ -1649,7 +1677,10 @@ function FibLevelGrid({
   );
 }
 
-/** A Fib tool's Use one color (D7a, D7c): half red, half green while its lines' colors differ. */
+/**
+ * A Fib or Gann tool's Use one color (D7a, D7c, D7e): half red, half green while its lines' colors
+ * differ.
+ */
 function OneColorRow({
   drawing,
   onDrawing,
@@ -1816,8 +1847,11 @@ function FibLinesStyle({
   );
 }
 
-/** A speed resistance fan's label checkboxes, under the levels they're for (its dialog, 2025). */
-const FAN_SIDES = {
+/**
+ * A speed resistance fan's and a Gann box's label checkboxes, under the levels they're for (their
+ * dialogs, 2025).
+ */
+const LABEL_SIDES = {
   price: [
     ['left', 'Left labels'],
     ['right', 'Right labels'],
@@ -1827,6 +1861,26 @@ const FAN_SIDES = {
     ['bottom', 'Bottom labels'],
   ],
 } as const;
+
+function LabelSideRows({
+  of,
+  style,
+  onStyle,
+}: {
+  of: keyof typeof LABEL_SIDES;
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { labelSides } = style;
+  return LABEL_SIDES[of].map(([side, label]) => (
+    <Check
+      key={side}
+      label={label}
+      checked={labelSides[side]}
+      onChange={(on) => onStyle({ labelSides: { ...labelSides, [side]: on } })}
+    />
+  ));
+}
 
 /**
  * A Fib speed resistance fan's Style (D7c), as TradingView's Help Center has it (its page: its
@@ -1844,16 +1898,7 @@ function FibFanStyle({
   onDrawing(drawing: Drawing): void;
 }) {
   const { style } = drawing;
-  const { fib, grid, labelSides } = style;
-  const sides = (which: keyof typeof FAN_SIDES) =>
-    FAN_SIDES[which].map(([side, label]) => (
-      <Check
-        key={side}
-        label={label}
-        checked={labelSides[side]}
-        onChange={(on) => onStyle({ labelSides: { ...labelSides, [side]: on } })}
-      />
-    ));
+  const { fib, grid } = style;
   return (
     <>
       <h3 className={frame.section}>Price levels</h3>
@@ -1862,14 +1907,14 @@ function FibFanStyle({
         levels={style.levels}
         onLevels={(levels) => onStyle({ levels })}
       />
-      {sides('price')}
+      <LabelSideRows of="price" style={style} onStyle={onStyle} />
       <h3 className={frame.section}>Time levels</h3>
       <FibLevelGrid
         name="Time level"
         levels={style.timeLevels}
         onLevels={(timeLevels) => onStyle({ timeLevels })}
       />
-      {sides('time')}
+      <LabelSideRows of="time" style={style} onStyle={onStyle} />
       <OneColorRow drawing={drawing} onDrawing={onDrawing} />
       <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
       <CheckRow
@@ -1887,6 +1932,300 @@ function FibFanStyle({
         label="Reverse"
         checked={fib.reverse}
         onChange={(reverse) => onStyle({ fib: { ...fib, reverse } })}
+      />
+    </>
+  );
+}
+
+/**
+ * A Gann box's Style (D7e), as TradingView's Help Center has it (its page: its text, and its image
+ * of 2025): Price levels, with Left and Right labels and their Background's opacity; Time levels,
+ * with Top and Bottom labels and theirs; Use one color; Angles, off at first, and their color;
+ * Reverse. Its lines' one thickness and style are on its floating toolbar alone.
+ */
+function GannBoxStyle({
+  drawing,
+  onStyle,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const { style } = drawing;
+  const { fib, gann } = style;
+  const { angles, timeFill } = gann;
+  const setGann = (change: Partial<GannSettings>) => onStyle({ gann: { ...gann, ...change } });
+  return (
+    <>
+      <h3 className={frame.section}>Price levels</h3>
+      <FibLevelGrid
+        name="Price level"
+        levels={style.levels}
+        onLevels={(levels) => onStyle({ levels })}
+      />
+      <LabelSideRows of="price" style={style} onStyle={onStyle} />
+      <BackgroundRow
+        name="Price background"
+        fill={style.fill}
+        opacityOnly
+        onFill={(fill) => onStyle({ fill })}
+      />
+      <h3 className={frame.section}>Time levels</h3>
+      <FibLevelGrid
+        name="Time level"
+        levels={style.timeLevels}
+        onLevels={(timeLevels) => onStyle({ timeLevels })}
+      />
+      <LabelSideRows of="time" style={style} onStyle={onStyle} />
+      <BackgroundRow
+        name="Time background"
+        fill={timeFill}
+        opacityOnly
+        onFill={(fill) => setGann({ timeFill: fill })}
+      />
+      <OneColorRow drawing={drawing} onDrawing={onDrawing} />
+      <CheckRow
+        label="Angles"
+        checked={angles.on}
+        onChecked={(on) => setGann({ angles: { ...angles, on } })}
+      >
+        <ColorField
+          label="Angles"
+          color={angles.color}
+          onChange={(color) => setGann({ angles: { ...angles, color } })}
+        />
+      </CheckRow>
+      <Check
+        label="Reverse"
+        checked={fib.reverse}
+        onChange={(reverse) => onStyle({ fib: { ...fib, reverse } })}
+      />
+    </>
+  );
+}
+
+/**
+ * One of a Gann square's three lists (D7e), in two columns read across: each line a checkbox, its
+ * name ("2", "1.5x0"), which doesn't change, and its color and thickness, greyed while it's off.
+ * `name` begins their controls' names ("Fan 2x1").
+ */
+function GannLineGrid<T extends GannLine>({
+  name: list,
+  names,
+  lines,
+  onLines,
+}: {
+  name: string;
+  names: readonly string[];
+  lines: readonly T[];
+  onLines(lines: T[]): void;
+}) {
+  const set = (index: number, change: Partial<GannLine>) =>
+    onLines(lines.map((line, i) => (i === index ? { ...line, ...change } : line)));
+  return (
+    <div className={styles.fibLevels}>
+      {lines
+        .map((line, index) => ({ line, index, called: names[index] ?? '' }))
+        .map(({ line, index, called }) => (
+          <div key={called} className={styles.gannLine}>
+            <label className={frame.checkLabel}>
+              <input
+                type="checkbox"
+                className={frame.checkbox}
+                aria-label={`${list} ${called}`}
+                checked={line.visible}
+                onChange={(event) => set(index, { visible: event.target.checked })}
+              />
+              {called}
+            </label>
+            <LineSwatch
+              label={`${list} ${called}`}
+              look={{ ...line, lineStyle: 'solid' }}
+              styled={false}
+              disabled={!line.visible}
+              editorAt={index % 2 === 0 ? 'left' : 'right'}
+              onLook={({ color = line.color, width = line.width }) => set(index, { color, width })}
+            />
+          </div>
+        ))}
+    </div>
+  );
+}
+
+const FAN_NAMES = GANN_FANS.map(gannName);
+const ARC_NAMES = GANN_ARCS.map(gannName);
+
+/**
+ * A Gann square's and a Gann square fixed's Style (D7e), as TradingView's Help Center has them
+ * (their pages: their text, and their images of 2025 and 2026): Levels, Fans and Arcs, each line
+ * its own; Use one color; Background, its opacity; Reverse; and the Gann square's alone, Price/bar
+ * ratio, and Ranges and ratio, on or off, their size, Bold and Italic.
+ */
+function GannSquareStyle({
+  drawing,
+  chart,
+  onStyle,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  chart: ChartController | null;
+  onStyle(change: Partial<DrawingStyle>): void;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const { tool, style } = drawing;
+  const { fib, gann, levels } = style;
+  const { metrics } = gann;
+  const setGann = (change: Partial<GannSettings>) => onStyle({ gann: { ...gann, ...change } });
+  return (
+    <>
+      <h3 className={frame.section}>Levels</h3>
+      <GannLineGrid
+        name="Level"
+        names={levels.map((_, index) => levelName(tool, index) ?? '')}
+        lines={levels}
+        onLines={(next) => onStyle({ levels: next })}
+      />
+      <h3 className={frame.section}>Fans</h3>
+      <GannLineGrid
+        name="Fan"
+        names={FAN_NAMES}
+        lines={gann.fans}
+        onLines={(fans) => setGann({ fans })}
+      />
+      <h3 className={frame.section}>Arcs</h3>
+      <GannLineGrid
+        name="Arc"
+        names={ARC_NAMES}
+        lines={gann.arcs}
+        onLines={(arcs) => setGann({ arcs })}
+      />
+      <OneColorRow drawing={drawing} onDrawing={onDrawing} />
+      <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
+      <Check
+        label="Reverse"
+        checked={fib.reverse}
+        onChange={(reverse) => onStyle({ fib: { ...fib, reverse } })}
+      />
+      {tool === 'gann-square' && (
+        <>
+          {chart && <GannRatioRow drawing={drawing} chart={chart} onDrawing={onDrawing} />}
+          <CheckRow
+            label="Ranges and ratio"
+            checked={metrics.on}
+            onChecked={(on) => setGann({ metrics: { ...metrics, on } })}
+          >
+            <TextLook
+              look={{ ...metrics, color: '' }}
+              label="Ranges and ratio"
+              colored={false}
+              onLook={({ size, bold, italic }) =>
+                setGann({
+                  metrics: {
+                    ...metrics,
+                    size: size ?? metrics.size,
+                    bold: bold ?? metrics.bold,
+                    italic: italic ?? metrics.italic,
+                  },
+                })
+              }
+            />
+          </CheckRow>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * A Gann square's Price/bar ratio (D7e): its price range over its bars, to the 7 decimals its own
+ * label has. One typed keeps its bars and moves its second point's price, to the side of the first
+ * it's on (up for a flat one); greyed with both points on one bar, which has no ratio. No source
+ * says which point moves: provisional (docs/SPEC.md §11).
+ */
+function GannRatioRow({
+  drawing,
+  chart,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  chart: ChartController;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const [typed, setTyped] = useState<number | null>(null);
+  const [first, second] = drawing.points;
+  if (!first || !second) return null;
+  const bars = [first, second].map((point) => chart.drawingBarOf(point.time));
+  const [from = 0, to = 0] = bars;
+  const ratio = gannRatio([first.price, second.price], bars);
+  // What was typed stays as it was typed, whatever its digits, for as long as it's the ratio.
+  const kept = typed !== null && ratio !== null && Math.abs(ratio - typed) <= typed * 1e-9;
+  return (
+    <div className={frame.row}>
+      <span className={frame.label}>Price/bar ratio</span>
+      <div className={frame.control}>
+        <NumberField
+          label="Price/bar ratio"
+          value={kept ? typed : Number(gannRatioText(ratio ?? 0))}
+          min={1e-15}
+          disabled={ratio === null}
+          onChange={(next) => {
+            setTyped(next);
+            const range = next * Math.abs(to - from) * (second.price < first.price ? -1 : 1);
+            onDrawing({
+              ...drawing,
+              points: [first, { ...second, price: first.price + range }],
+            });
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A Gann fan's Style (D7e), as TradingView's Help Center has it (its page: its text, and its image
+ * of 2025): its nine lines, "1/8" to "8/1", one in each row, each with its own color, thickness and
+ * style, greyed while it's off; Use one color; Background, its opacity; Labels.
+ */
+function GannFanStyle({
+  drawing,
+  onStyle,
+  onDrawing,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+  onDrawing(drawing: Drawing): void;
+}) {
+  const { style } = drawing;
+  const { fib, levels } = style;
+  const set = (index: number, change: Partial<DrawingLevel>) =>
+    onStyle({ levels: levelSet(levels, index, change) });
+  return (
+    <>
+      {levels
+        .map((level, index) => ({ level, index, name: levelName(drawing.tool, index) ?? '' }))
+        .map(({ level, index, name }) => (
+          <CheckRow
+            key={name}
+            label={name}
+            checked={level.visible}
+            onChecked={(visible) => set(index, { visible })}
+          >
+            <LineSwatch
+              label={name}
+              look={level}
+              disabled={!level.visible}
+              onLook={(change) => set(index, change)}
+            />
+          </CheckRow>
+        ))}
+      <OneColorRow drawing={drawing} onDrawing={onDrawing} />
+      <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
+      <Check
+        label="Labels"
+        checked={fib.showLevels}
+        onChange={(showLevels) => onStyle({ fib: { ...fib, showLevels } })}
       />
     </>
   );

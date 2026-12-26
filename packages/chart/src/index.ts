@@ -20,6 +20,7 @@ export {
   type ZoomArea,
 } from './drawings/DrawingEngine';
 export { coeffText, fibPrice } from './drawings/fibs';
+export { gannRatio, gannRatioText } from './drawings/gannSquare';
 export type { ImageUrl } from './drawings/imagePictures';
 export type { MagnetMode } from './drawings/magnet';
 export { fieldBaseline } from './drawings/paint';

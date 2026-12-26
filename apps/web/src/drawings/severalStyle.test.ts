@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   anchoredAs,
   displaceDrawings,
-  fillOf,
+  fillsOf,
   hasLine,
   hasLineStyle,
   hasText,
@@ -222,6 +222,64 @@ describe('the round Fib tools’ and the spiral’s lines on the toolbar (D7d)',
   });
 });
 
+describe('the Gann tools’ lines and backgrounds (D7e)', () => {
+  const box = make('b', 'gann-box');
+  const square = make('q', 'gann-square');
+  const fixed = make('x', 'gann-square-fixed');
+  const fan = make('f', 'gann-fan');
+
+  it('are all their lines, a box’s Angles too, one color once it’s set', () => {
+    // 7 price levels, 7 time levels and Angles; 6 levels, 11 fans and 11 arcs; 9 angles.
+    expect([box, square, fixed, fan].map((drawing) => lineColors(drawing).length)).toEqual([
+      15, 28, 28, 9,
+    ]);
+    for (const drawing of [box, square, fixed, fan]) {
+      expect(severalStyle([drawing]).line?.color.mixed, drawing.tool).toBe(true);
+      const [one] = withLineColor([drawing], '#2962FF');
+      expect([...new Set(one ? lineColors(one) : [])], drawing.tool).toEqual(['#2962FF']);
+    }
+  });
+
+  it('take a thickness together, and a box its one line style', () => {
+    const [set] = withLine([box], { width: 3, lineStyle: 'dashed' });
+    expect(set?.style).toMatchObject({ width: 3, lineStyle: 'dashed' });
+    expect(severalStyle([box]).line?.lineStyle).toEqual({ value: 'solid', mixed: false });
+    for (const drawing of [square, fixed]) {
+      const [thick] = withLine([drawing], { width: 3, lineStyle: 'dashed' });
+      const { levels, gann } = (thick ?? drawing).style;
+      expect(new Set([...levels, ...gann.fans, ...gann.arcs].map((line) => line.width))).toEqual(
+        new Set([3]),
+      );
+      expect(severalStyle([thick ?? drawing]).line?.width).toEqual({ value: 3, mixed: false });
+      expect(thick?.style.lineStyle).toBe('solid');
+    }
+    // A square's one thicker arc shows as mixed, and so does a fan's one thicker line.
+    const { gann } = square.style;
+    const arcs = gann.arcs.map((arc, i) => (i === 4 ? { ...arc, width: 4 } : arc));
+    const arced = { ...square, style: { ...square.style, gann: { ...gann, arcs } } };
+    expect(severalStyle([arced]).line?.width?.mixed).toBe(true);
+    const levels = fan.style.levels.map((level, i) => (i === 4 ? { ...level, width: 4 } : level));
+    const lined = { ...fan, style: { ...fan.style, levels } };
+    expect(severalStyle([lined]).line).toMatchObject({ width: { mixed: true }, lineStyle: null });
+  });
+
+  it('set a box’s two backgrounds together, half on while one is off', () => {
+    const { gann } = box.style;
+    const half = {
+      ...box,
+      style: { ...box.style, gann: { ...gann, timeFill: { ...gann.timeFill, on: false } } },
+    };
+    expect(fillsOf(half)).toEqual([box.style.fill, { ...gann.timeFill, on: false }]);
+    expect(severalStyle([half]).fill?.on).toEqual({ value: true, mixed: true });
+    const [off] = withFill([half], { on: false });
+    expect([off?.style.fill.on, off?.style.gann.timeFill.on]).toEqual([false, false]);
+    const [on] = withFill([half], { on: true });
+    expect([on?.style.fill.on, on?.style.gann.timeFill.on]).toEqual([true, true]);
+    const [plain] = withFill([square], { on: false });
+    expect([plain?.style.fill.on, plain?.style.gann]).toEqual([false, square.style.gann]);
+  });
+});
+
 describe('Displacement (D3c2)', () => {
   // A chart of minute bars: bar n at time 60 n.
   const chart = {
@@ -313,7 +371,7 @@ describe('the notes on the floating toolbar and in Selected Drawings (D5b)', () 
     expect(off[0]?.style.text.background.on).toBe(false);
     // A Callout's is always shown: its dialog has a swatch alone (its image of 2025).
     expect(off[1]?.style.text.background).toEqual(b.style.text.background);
-    expect(fillOf(b)).toBe(b.style.text.background);
+    expect(fillsOf(b)).toEqual([b.style.text.background]);
     expect(severalStyle([b, a]).fill?.color).toEqual({
       value: b.style.text.background.color,
       mixed: true,

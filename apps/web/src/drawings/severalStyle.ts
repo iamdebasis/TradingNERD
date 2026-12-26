@@ -4,11 +4,11 @@ import {
   type DisplacementAxis,
   type Drawing,
   type DrawingFill,
-  type DrawingLevel,
   type DrawingLineStyle,
   type DrawingTool,
   displace,
-  isFibTool,
+  isFibOrGannTool,
+  isGannTool,
   isGeometricTool,
   isNoteTool,
   recolorDrawing,
@@ -44,13 +44,14 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * rectangle, a circle and an ellipse, its GIFs of November 2024: the line's color and thickness;
  * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
  * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b);
- * every Fib tool, its levels (D7a, D7c, D7d). Which have a line style too: `hasLineStyle`.
+ * every Fib tool, its levels (D7a, D7c, D7d), and every Gann tool, all its lines (D7e). Which have
+ * a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
   return (
     isGeometricTool(tool) ||
-    isFibTool(tool) ||
+    isFibOrGannTool(tool) ||
     options.extend ||
     options.extendMenu ||
     options.extendLines ||
@@ -78,7 +79,8 @@ export const hasWidth = (tool: DrawingTool) =>
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
  * item 292), and most Fib tools', whose toolbars have the thickness without the style (D7a, D7c,
- * D7d: a time zone's and a speed resistance fan's have both).
+ * D7d: a time zone's and a speed resistance fan's have both), as the Gann tools' do but a box's
+ * (D7e).
  */
 export const hasLineStyle = (tool: DrawingTool) =>
   hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;
@@ -89,25 +91,35 @@ export const hasLineStyle = (tool: DrawingTool) =>
  * shows as a rainbow under the pencil while they differ (its Help Center's images; D7a, D7c, D7d);
  * a spiral's, with no levels, and any other's main line alone. A time zone's line between its
  * points has no row of its own and isn't one of them, though Use one color reaches it too (core's
- * recolorDrawing).
+ * recolorDrawing). A Gann square's fans and arcs are, with its levels, and a Gann box's Angles,
+ * shown or not, as its levels are (D7e).
  */
 export function lineColors({ tool, style }: Drawing): string[] {
-  const levels = isFibTool(tool) ? [...style.levels, ...style.timeLevels] : [];
-  if (levels.length === 0) return [style.color];
-  const colors = levels.map((level) => level.color);
+  const { fans, arcs, angles } = style.gann;
+  const colors = isFibOrGannTool(tool)
+    ? [...style.levels, ...style.timeLevels, ...fans, ...arcs].map((line) => line.color)
+    : [];
+  if (tool === 'gann-box') colors.push(angles.color);
+  if (colors.length === 0) return [style.color];
   return TOOL_OPTIONS[tool].hideLine ? [style.color, ...colors] : colors;
 }
 
 /**
  * The lines whose thickness and style the toolbar shows and sets: a time zone's levels, each its
  * own (its toolbar says "2px" over levels 2 px thick and a line between its points 1 px thin; its
- * Help Center's video, May 2025; D7c); any other's main line.
+ * Help Center's video, May 2025; D7c); a Gann square's levels, fans and arcs and a Gann fan's
+ * levels, which have no main line (D7e); any other's main line, a Gann box's too, whose lines all
+ * have the one thickness and style.
  */
-const styledLines = ({
+function styledLines({
   tool,
   style,
-}: Drawing): readonly Pick<DrawingLevel, 'width' | 'lineStyle'>[] =>
-  tool === 'fib-time-zone' ? style.levels : [style];
+}: Drawing): readonly { width: number; lineStyle?: DrawingLineStyle }[] {
+  if (isGannTool(tool) && tool !== 'gann-box') {
+    return [...style.levels, ...style.gann.fans, ...style.gann.arcs];
+  }
+  return tool === 'fib-time-zone' ? style.levels : [style];
+}
 
 /**
  * Its background is its text box's (`style.text.background`): a note's whose toolbar has
@@ -121,9 +133,14 @@ const boxFilled = (tool: DrawingTool) =>
 /** A drawing with a background: the channels' color, the pitchforks' opacity, the notes' box's. */
 export const hasFill = (tool: DrawingTool) => TOOL_OPTIONS[tool].fill !== 'none' || boxFilled(tool);
 
-/** A drawing's background: its text box's for the notes (see `boxFilled`), else its own. */
-export const fillOf = (drawing: Drawing): DrawingFill =>
-  boxFilled(drawing.tool) ? drawing.style.text.background : drawing.style.fill;
+/**
+ * A drawing's backgrounds: its text box's for the notes (see `boxFilled`), a Gann box's two, its
+ * price levels' and its time levels' (D7e), else its own.
+ */
+export function fillsOf({ tool, style }: Drawing): DrawingFill[] {
+  if (boxFilled(tool)) return [style.text.background];
+  return tool === 'gann-box' ? [style.fill, style.gann.timeFill] : [style.fill];
+}
 
 /**
  * A drawing with text of its own, or whose toolbar has Text color: a Price label's price (D5b), a
@@ -164,10 +181,10 @@ export function severalStyle(drawings: readonly Drawing[]): SeveralStyle {
     sized
       .filter((drawing) => hasLineStyle(drawing.tool))
       .flatMap(styledLines)
-      .map((line) => line.lineStyle),
+      .map((line) => line.lineStyle ?? 'solid'),
   );
-  const on = shared(filled.map((drawing) => fillOf(drawing).on));
-  const fillColor = shared(filled.map((drawing) => fillOf(drawing).color));
+  const on = shared(filled.flatMap(fillsOf).map((fill) => fill.on));
+  const fillColor = shared(filled.flatMap(fillsOf).map((fill) => fill.color));
   return {
     line: color ? { color, width, lineStyle } : null,
     fill: on && fillColor ? { on, color: fillColor } : null,
@@ -215,7 +232,8 @@ export function withLine(drawings: readonly Drawing[], change: LineChange): Draw
 /**
  * The background, on or off or its color, on each drawing with one: a note's its text box's, on
  * or off only a Note's, whose dialog has the checkbox (its Label background); a Callout's, a
- * Comment's and a Price label's is always shown (their dialogs: a swatch alone; D5b).
+ * Comment's and a Price label's is always shown (their dialogs: a swatch alone; D5b). A Gann box's
+ * both (D7e).
  */
 export function withFill(
   drawings: readonly Drawing[],
@@ -225,7 +243,10 @@ export function withFill(
     if (!hasFill(drawing.tool)) return drawing;
     const { style } = drawing;
     if (!boxFilled(drawing.tool)) {
-      return { ...drawing, style: { ...style, fill: { ...style.fill, ...change } } };
+      const fill = { ...style.fill, ...change };
+      if (drawing.tool !== 'gann-box') return { ...drawing, style: { ...style, fill } };
+      const timeFill = { ...style.gann.timeFill, ...change };
+      return { ...drawing, style: { ...style, fill, gann: { ...style.gann, timeFill } } };
     }
     const kept = change.color === undefined ? {} : { color: change.color };
     const background = { ...style.text.background, ...(drawing.tool === 'note' ? change : kept) };

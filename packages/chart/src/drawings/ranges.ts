@@ -186,7 +186,7 @@ function outside(from: number, to: number, low: number, high: number): [number, 
 
 // ---- the label ----
 
-const MINUS = '−';
+export const MINUS = '−';
 /** A narrow space, between a volume and its unit ("Vol 3.58 T": TradingView's images, 2026). */
 const NARROW_SPACE = '\u202F';
 

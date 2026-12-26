@@ -2,8 +2,7 @@ import type { DrawingLevel, DrawingStyle, FibRoundTool } from '@tradingnerd/core
 import {
   type Arc,
   arcRuns,
-  areaWithin,
-  type Curve,
+  bandLoops,
   FULL_TURN,
   lineRuns,
   onRightOf,
@@ -121,15 +120,9 @@ function band(
   area: readonly Pt[],
   { style }: Pane,
 ): void {
-  if (!style.fill.on || ring.reach === ring.before) return;
-  const { centre, rx, ry } = ellipse;
-  const loops = [ring.reach, ring.before].flatMap((reach): Curve[] => {
-    const loop = areaWithin({ centre, rx: rx * reach, ry: ry * reach }, area);
-    return loop ? [loop] : [];
-  });
-  // None of it, or all of it twice: the pane is outside both, or inside the smaller one.
-  const straight = loops.every((loop) => loop.pieces.every((piece) => !piece.by));
-  if (loops.length === 0 || (loops.length === 2 && straight)) return;
+  if (!style.fill.on) return;
+  const loops = bandLoops(ellipse, ring.reach, ring.before, area);
+  if (loops.length === 0) return;
   const { color } = ring.level;
   parts.steps.push({ band: { loops, color, opacity: opacityOf(style.fill.color) } });
 }

@@ -2,7 +2,7 @@ import type { DrawingLevel, DrawingStyle } from '@tradingnerd/core';
 import { coeffText, fibPrice, type PriceScale } from './fibs';
 import { lineSegment, opacityOf, type Pt, rectOf, type Size, wedge } from './geometry';
 import { fontOf } from './paint';
-import type { FillArea, LookLine, PaintStep, PartHandle, ShapeParts } from './parts';
+import type { FillArea, LevelList, LookLine, PaintStep, PartHandle, ShapeParts } from './parts';
 import { type Measure, plainField, type TextField } from './textBox';
 
 /**
@@ -121,7 +121,7 @@ export function fibFan(
 
   const opacity = opacityOf(style.fill.color);
   const { width, lineStyle } = style;
-  const side = (levels: readonly Placed[], through: (at: number) => Pt, time?: true) => {
+  const side = (levels: readonly Placed[], through: (at: number) => Pt, list: LevelList) => {
     let before: Pt | null = null;
     for (const { level, index, at } of levels) {
       const target = through(at);
@@ -134,14 +134,13 @@ export function fibFan(
       // On point 1 itself (both points on one bar, or at one price) it has no way to run.
       if (target.x !== p1.x || target.y !== p1.y) {
         const { color, coeff } = level;
-        const own = { color, width, lineStyle, coeff, level: index };
-        stroke(p1, target, true, time ? { ...own, time } : own);
+        stroke(p1, target, true, { color, width, lineStyle, coeff, level: index, list });
       }
       before = target;
     }
   };
-  side(priceLevels, (y) => ({ x: p2.x, y }));
-  side(timeLevels, (x) => ({ x, y: p2.y }), true);
+  side(priceLevels, (y) => ({ x: p2.x, y }), 'levels');
+  side(timeLevels, (x) => ({ x, y: p2.y }), 'timeLevels');
   const handles: PartHandle[] = [p1, p2].map((at, point) => ({ ...at, point, square: false }));
   return {
     lines: [],

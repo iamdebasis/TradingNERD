@@ -162,6 +162,24 @@ export function cutArea(corners: readonly Pt[], depth: (p: Pt) => number): Pt[] 
   return kept;
 }
 
+/**
+ * The part of a box that shows on the pane (and `margin` beyond it), its corners clockwise from
+ * its top left; null where none of it does, or where it has no width or no height (D7e).
+ */
+export function cutRect(rect: Rect, size: Size, margin = MARGIN): Pt[] | null {
+  const left = Math.max(rect.left, -margin);
+  const right = Math.min(rect.right, size.width + margin);
+  const top = Math.max(rect.top, -margin);
+  const bottom = Math.min(rect.bottom, size.height + margin);
+  if (left >= right || top >= bottom) return null;
+  return [
+    { x: left, y: top },
+    { x: right, y: top },
+    { x: right, y: bottom },
+    { x: left, y: bottom },
+  ];
+}
+
 /** Whether any part of the segment from a to b lies in the box (Liang–Barsky's clipping). */
 export function segmentTouchesRect(a: Pt, b: Pt, rect: Rect): boolean {
   const dx = b.x - a.x;

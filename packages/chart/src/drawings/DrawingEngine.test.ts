@@ -6,6 +6,10 @@ import {
   type DrawingText,
   type DrawingTool,
   defaultDrawingStyle,
+  GANN_ARCS,
+  GANN_FANS,
+  GANN_TOOLS,
+  gannName,
   MAX_DRAWING_POINTS,
   newDrawing,
   newGlyph,
@@ -4922,6 +4926,318 @@ describe('the Fib circles, spiral, speed resistance arcs and wedge (D7d)', () =>
       wipe(405, 220);
       expect(edits).toEqual([]);
       expect(shapeOn('s').drawing).toEqual(spiral);
+    });
+  });
+});
+
+describe('the Gann box, square, square fixed and fan (D7e)', () => {
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const hit = (x: number, y: number) => engine.hitTest(0, x, y)?.id ?? null;
+  const styled = (drawing: Drawing, change: (style: DrawingStyle) => void): Drawing => {
+    const style = structuredClone(drawing.style);
+    change(style);
+    return { ...drawing, style };
+  };
+
+  // From (105, 400) to (505, 200): its level 0.5 at y 300, and at x 305, bar 30.
+  const box = given('b', 'gann-box', [
+    [10, 100],
+    [50, 300],
+  ]);
+  // From (105, 400) to (605, 150): a unit is 100 px across and 50 up; 250 over 50 bars, so 5 a bar.
+  const square = given('q', 'gann-square', [
+    [10, 100],
+    [60, 350],
+  ]);
+  // Its two points 50 px apart, so 250 px a side: from (105, 400) to (355, 150).
+  const fixed = given('x', 'gann-square-fixed', [
+    [10, 100],
+    [14, 130],
+  ]);
+  // Its 1/1 through (105, 400) and (305, 300).
+  const fan = given('f', 'gann-fan', [
+    [10, 100],
+    [30, 200],
+  ]);
+
+  describe('placing', () => {
+    it('places each with two clicks, whole from the first as it follows the pointer', () => {
+      for (const tool of GANN_TOOLS) {
+        engine.setSettings({ tool });
+        click(105, 400);
+        // Its two points in one place: its handles alone.
+        expect(shapeOn('preview')).toMatchObject({ steps: null, looks: [] });
+        expect(shapeOn('preview').handles).toHaveLength(2);
+        engine.pointerMove(input(285, 310), false);
+        expect(shapeOn('preview').looks.length).toBeGreaterThan(5);
+        expect(shapeOn('preview').handles).toHaveLength(tool === 'gann-box' ? 4 : 2);
+        click(305, 300);
+        expect(lastEdit().at(-1)).toMatchObject({
+          tool,
+          points: [
+            { time: at(10), price: 100 },
+            { time: at(30), price: 200 },
+          ],
+        });
+      }
+      expect(toolDone).toBe(4);
+    });
+
+    it('keeps none whose two points are in one place, and holds none with Shift', () => {
+      for (const tool of GANN_TOOLS) {
+        engine.setSettings({ tool });
+        click(105, 400);
+        click(105, 400);
+        expect(edits).toEqual([]);
+        engine.setSettings({ tool });
+        click(105, 400);
+        engine.pointerMove(input(305, 390, { shift: true }), false);
+        expect(engine.debug().placing?.points[1]).toEqual({ time: at(30), price: 110 });
+        engine.cancel();
+      }
+    });
+
+    it('stands on the pane it was drawn in, its prices by that pane’s own scale', () => {
+      // The RSI pane's 20 is at y 160, its 80 at y 40, 50 between them.
+      const points = [
+        { time: at(10), price: 20 },
+        { time: at(50), price: 80 },
+      ];
+      engine.setDrawings([{ ...box, points, pane: 'rsi' }]);
+      expect(engine.shapes(0)).toEqual([]);
+      const half = shapeOn('b', 1).looks.find(
+        (look) => look.list === 'levels' && look.coeff === 0.5,
+      );
+      expect([half?.a.y, half?.b.y]).toEqual([100, 100]);
+    });
+  });
+
+  describe('a square’s texts', () => {
+    const texts = (id = 'q') => shapeOn(id).labels.map((label) => label.lines[0]);
+
+    it('says its price range, its ratio and its bars, the way it was drawn', () => {
+      engine.setDrawings([square]);
+      expect(texts()).toEqual(['250', '5.0000000', '50']);
+      const [p1, p2] = square.points as [DrawingPoint, DrawingPoint];
+      engine.setDrawings([{ ...square, points: [p2, p1] }]);
+      // The fake host has no price format of its own, so its minus is a hyphen: the bars' is ours.
+      expect(texts()).toEqual(['-250', '5.0000000', '\u221250']);
+    });
+
+    it('has none with Ranges and ratio off, and a fixed one never has', () => {
+      const off = styled(square, (style) => {
+        style.gann.metrics.on = false;
+      });
+      engine.setDrawings([off, fixed]);
+      expect([texts(), texts('x')]).toEqual([[], []]);
+    });
+  });
+
+  describe('clicks', () => {
+    it('take a box by its lines, labels and bands', () => {
+      engine.setDrawings([box]);
+      expect([hit(200, 302), hit(303, 330)]).toEqual(['b', 'b']);
+      // Its 0.5's labels, right of it and over it; then inside a band, off every line.
+      expect([hit(522, 300), hit(305, 188), hit(380, 375)]).toEqual(['b', 'b', 'b']);
+      expect([hit(700, 300), hit(305, 460), hit(60, 250)]).toEqual([null, null, null]);
+      const bare = styled(box, (style) => {
+        style.fill.on = false;
+        style.gann.timeFill.on = false;
+      });
+      engine.setDrawings([bare]);
+      expect([hit(200, 302), hit(480, 380)]).toEqual(['b', null]);
+    });
+
+    it('take a line under a box’s or a square’s bands before them', () => {
+      const line = given('l', 'horizontal-line', [[0, 115]]);
+      engine.setDrawings([line, box]);
+      expect([hit(180, 385), hit(180, 375)]).toEqual(['l', 'b']);
+      engine.setDrawings([line, square]);
+      expect(hit(455, 385)).toBe('l');
+    });
+
+    it('take a square by its lines, fans, arcs and bands, as far as its last arc', () => {
+      engine.setDrawings([square]);
+      // Its side and its 2 across, its 1x1, its arc through 5x0, and in the band under that.
+      expect([hit(605, 190), hit(590, 300), hit(435, 235)]).toEqual(['q', 'q', 'q']);
+      expect([hit(322.9, 175), hit(420, 225)]).toEqual(['q', 'q']);
+      // Past the last arc, in the corner by its second point; and outside the square.
+      expect([hit(575, 225), hit(105, 450)]).toEqual([null, null]);
+    });
+
+    it('take a fixed square as far as it goes, five times its two points’ distance', () => {
+      engine.setDrawings([fixed]);
+      expect(shapeOn('x').handles.map(({ x, y }) => [x, y])).toEqual([
+        [105, 400],
+        [145, 370],
+      ]);
+      expect([hit(355, 200), hit(200, 150), hit(370, 200)]).toEqual(['x', 'x', null]);
+    });
+
+    it('take a fan by its rays, however far on, and never by a band', () => {
+      engine.setDrawings([fan]);
+      expect(shapeOn('f').fills.length).toBeGreaterThan(0);
+      expect([hit(305, 301), hit(705, 101)]).toEqual(['f', 'f']);
+      // Between its 1/1 and its 1/2; and before its first point.
+      expect([hit(305, 325), hit(90, 407)]).toEqual([null, null]);
+    });
+  });
+
+  describe('drags', () => {
+    it('size a box from each of its four corners', () => {
+      const dragged = (from: [number, number], to: [number, number]) => {
+        engine.setDrawings([box]);
+        engine.select(['b']);
+        drag(from, to);
+        return lastEdit()[0]?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+      };
+      const by = ([x, y]: [number, number]): [number, number] => [x + 20, y - 30];
+      const first: [number, number] = [105, 400];
+      const second: [number, number] = [505, 200];
+      expect(dragged(first, by(first))).toEqual([
+        [12, 130],
+        [50, 300],
+      ]);
+      expect(dragged(second, by(second))).toEqual([
+        [10, 100],
+        [52, 330],
+      ]);
+      // Its foot's other corner: the second point's bar, the first one's price; then the last.
+      expect(dragged([505, 400], [525, 370])).toEqual([
+        [10, 130],
+        [52, 300],
+      ]);
+      expect(dragged([105, 200], [125, 170])).toEqual([
+        [12, 100],
+        [50, 330],
+      ]);
+    });
+
+    it('keep the magnet on a box’s corners, and Shift out of them', () => {
+      engine.setDrawings([box]);
+      engine.select(['b']);
+      engine.setSettings({ magnetOn: true, magnet: 'strong' });
+      // Bar 52's low, 142, is its price nearest 130.
+      drag([505, 400], [525, 370], { shift: true });
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(10), price: 142 },
+        { time: at(52), price: 300 },
+      ]);
+    });
+
+    it('keep a square’s ratio with Shift, on the pointer’s bar and its side', () => {
+      const dragged = (from: [number, number], to: [number, number], shift = true) => {
+        engine.setDrawings([square]);
+        engine.select(['q']);
+        drag(from, to, { shift });
+        return lastEdit()[0]?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+      };
+      engine.setSettings({ magnetOn: true, magnet: 'strong' });
+      // 40 bars from its first point: 5 a bar is 200 over it, and 200 under with the pointer there.
+      expect(dragged([605, 150], [505, 300])).toEqual([
+        [10, 100],
+        [50, 300],
+      ]);
+      expect(dragged([605, 150], [505, 450])).toEqual([
+        [10, 100],
+        [50, -100],
+      ]);
+      // Its first point the same way, from its second.
+      expect(dragged([105, 400], [205, 380])).toEqual([
+        [20, 150],
+        [60, 350],
+      ]);
+      expect(shapeOn('q').labels[1]?.lines[0]).toBe('5.0000000');
+      engine.setSettings({ magnetOn: false });
+      // Without Shift, and on the other point's own bar, it goes where the pointer is.
+      expect(dragged([605, 150], [505, 300], false)).toEqual([
+        [10, 100],
+        [50, 200],
+      ]);
+      expect(dragged([605, 150], [105, 200])).toEqual([
+        [10, 100],
+        [10, 300],
+      ]);
+    });
+
+    it('hold nothing with Shift on a fixed square or a fan', () => {
+      for (const drawing of [fixed, fan]) {
+        engine.setDrawings([drawing]);
+        engine.select([drawing.id]);
+        const { x, y } = shapeOn(drawing.id).handles[1] as { x: number; y: number };
+        drag([x, y], [405, 290], { shift: true });
+        expect(lastEdit()[0]?.points[1]).toEqual({ time: at(40), price: 210 });
+      }
+    });
+
+    it('move the whole of one by a band, both points the same way', () => {
+      engine.setDrawings([box]);
+      drag([380, 375], [410, 355]);
+      expect(lastEdit()[0]?.points).toEqual([
+        { time: at(13), price: 120 },
+        { time: at(53), price: 320 },
+      ]);
+    });
+  });
+
+  describe('removing one level', () => {
+    /** What the last save's drawing no longer shows, by its list and its name. */
+    const gone = (from: Drawing) => {
+      const next = lastEdit()[0];
+      if (!next) return ['all'];
+      const lists = (drawing: Drawing) => {
+        const { style } = drawing;
+        const { fans, arcs } = style.gann;
+        return [
+          ...style.levels.map((level) => [`level ${level.coeff}`, level.visible] as const),
+          ...style.timeLevels.map((level) => [`time ${level.coeff}`, level.visible] as const),
+          ...fans.map(
+            (line, i) => [`fan ${gannName(GANN_FANS[i] as never)}`, line.visible] as const,
+          ),
+          ...arcs.map(
+            (line, i) => [`arc ${gannName(GANN_ARCS[i] as never)}`, line.visible] as const,
+          ),
+        ];
+      };
+      const now = lists(next);
+      return lists(from).flatMap(([name, shown], i) => (shown && !now[i]?.[1] ? [name] : []));
+    };
+    const wipe = (drawing: Drawing, x: number, y: number) => {
+      edits.length = 0;
+      engine.setDrawings([drawing]);
+      engine.setSettings({ cursor: 'eraser' });
+      engine.pointerDown(input(x, y, { mod: true }));
+      engine.pointerUp(input(x, y, { mod: true }));
+      return edits.length === 0 ? null : gone(drawing);
+    };
+
+    it('hides the line pressed, from the list it is one of', () => {
+      expect(wipe(box, 400, 300)).toEqual(['level 0.5']);
+      expect(wipe(box, 305, 385)).toEqual(['time 0.5']);
+      expect(wipe(square, 590, 300)).toEqual(['level 2']);
+      expect(wipe(square, 435, 235)).toEqual(['fan 1x1']);
+      expect(wipe(square, 322.9, 175)).toEqual(['arc 5x0']);
+      // A fixed square's arc through 1x0 is 50 px round (105, 400).
+      expect(wipe(fixed, 105 + 48, 400 - 14)).toEqual(['arc 1x0']);
+      expect(wipe(fan, 705, 100)).toEqual(['level 1']);
+    });
+
+    it('leaves the drawing whole off its levels: in a band, and on an Angles line', () => {
+      expect(wipe(box, 380, 375)).toBeNull();
+      expect(wipe(square, 420, 225)).toBeNull();
+      const angles = styled(box, (style) => {
+        style.gann.angles.on = true;
+        for (const level of [...style.levels, ...style.timeLevels]) {
+          level.visible = level.coeff === 0 || level.coeff === 1;
+        }
+      });
+      // On its diagonal, from (105, 400) to (505, 200).
+      expect(wipe(angles, 345, 280)).toBeNull();
+      expect(hit(345, 280)).toBe('b');
     });
   });
 });

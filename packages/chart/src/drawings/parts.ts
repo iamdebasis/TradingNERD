@@ -11,6 +11,12 @@ import type { TextField } from './textBox';
  * and `regression.ts`, so each construction is tested on its own.
  */
 
+/**
+ * Which of its style's lists a level's line is from: its levels; a fan's or a Gann box's time
+ * levels (D7c, D7e); a Gann square's fans or arcs (D7e).
+ */
+export type LevelList = 'levels' | 'timeLevels' | 'fans' | 'arcs';
+
 /** A line with its own look. */
 export interface LookLine {
   a: Pt;
@@ -22,11 +28,11 @@ export interface LookLine {
   coeff?: number;
   /** Which of the style's levels it is: a Fib tool's, whose texts cut their own line (D7a). */
   level?: number;
-  /** That level is one of the fan's time levels, not of its price levels (D7c). */
-  time?: true;
+  /** The list it's one of, `levels` if none is named (D7c, D7e). */
+  list?: LevelList;
 }
 
-/** A level's circle, or an arc of one, with its own look (D7d's round Fib tools). */
+/** A level's circle, or an arc of one, with its own look (D7d's round Fib tools, D7e's squares). */
 export interface LookArc extends Arc {
   color: string;
   width: number;
@@ -34,6 +40,8 @@ export interface LookArc extends Arc {
   /** The level it draws, and which of the style's levels that is. */
   coeff: number;
   level: number;
+  /** The list it's one of, `levels` if none is named (D7e). */
+  list?: LevelList;
 }
 
 /** A filled area: its corners in order, its color and that color's opacity on top of its own. */
@@ -131,9 +139,9 @@ export interface ShapeParts {
   arrows?: [Pt, Pt][];
   /** Its solid parts (D4c's arrows). */
   bodies?: ShapeBody[];
-  /** Its levels' circles and arcs (D7d's). */
+  /** Its levels' circles and arcs (D7d's, a Gann square's: D7e). */
   arcs?: LookArc[];
-  /** What to paint, in its order, in place of the lines and fills above (D7c's fans, D7d's). */
+  /** What to paint, in its order, in place of the lines and fills above (D7c's fans, D7d, D7e). */
   steps?: PaintStep[];
   /** The texts among its steps, where a click takes the drawing (D7c's fan's labels, D7d's). */
   labels?: TextField[];
