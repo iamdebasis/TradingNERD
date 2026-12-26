@@ -496,6 +496,36 @@ export function verticalLineTextField(
   );
 }
 
+/** One short line of text at a place of its own, never typed in: a level's label (D7c, D7d). */
+export function plainField(
+  text: string,
+  place: { left: number; top: number; width: number },
+  font: string,
+  size: number,
+  color: string,
+): TextField {
+  const { left, top, width } = place;
+  return {
+    left,
+    top,
+    width,
+    height: size,
+    lines: [text],
+    lineHeight: size,
+    font,
+    size,
+    color,
+    wrapWidth: null,
+    breakWords: false,
+    align: 'left',
+    placeholder: false,
+    box: null,
+    gap: null,
+    angle: 0,
+    pivot: { x: left, y: top },
+  };
+}
+
 /** A field moved by some pixels: its lines, its box, its gap and its turn's pivot with it. */
 export function moveField(field: TextField, dx: number, dy: number): TextField {
   const { box, gap, pivot } = field;

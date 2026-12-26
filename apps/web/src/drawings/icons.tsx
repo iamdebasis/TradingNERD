@@ -242,6 +242,63 @@ export function PitchfanIcon() {
   );
 }
 
+// D7d's four, fitted to TradingView's own images of its toolbar and menu (its Help Center's pages on
+// each tool, 2025 and 2026; docs/SPEC.md §7.8).
+
+export function FibCirclesIcon() {
+  return (
+    <Icon>
+      <circle cx="14.5" cy="14.5" r="5" />
+      <circle cx="14.5" cy="14.5" r="8" />
+      <path
+        d="M23.53 8.21A11 11 0 0 1 8.21 23.53M5.47 20.79A11 11 0 0 1 20.79 5.47"
+        strokeLinecap="butt"
+      />
+      <Point x={22.5} y={6.5} />
+      <Point x={6.5} y={22.5} />
+    </Icon>
+  );
+}
+
+export function FibSpiralIcon() {
+  return (
+    <Icon>
+      <path d="M4.2 9.6C5.7 7.9 8.4 6 11.8 6c2.8 0 5 1.2 6.5 2.9" />
+      <path d="M20.4 12.3c.3.9.4 1.8.4 2.6 0 4.2-3.8 7.7-7.7 7.7-3.7 0-6.2-2.6-6.2-5.8 0-2.4 1.7-5.2 4.8-5.2 1.4 0 4.2 1.2 4 4.5" />
+      <path d="m15 15 3.1-3.1M20.9 9.1l2.6-2.6" />
+      <Point x={13.5} y={16.5} />
+      <Point x={19.5} y={10.5} />
+    </Icon>
+  );
+}
+
+export function FibArcsIcon() {
+  return (
+    <Icon>
+      <path
+        d="M18.47 9A5 5 0 1 1 8.53 9M22.49 9A9 9 0 0 1 15.49 18.28M11.51 18.28A9 9 0 0 1 4.51 9M26.49 9A13 13 0 1 1 .51 9"
+        strokeLinecap="butt"
+      />
+      <Point x={13.5} y={9.5} />
+      <Point x={13.5} y={18.5} />
+    </Icon>
+  );
+}
+
+export function FibWedgeIcon() {
+  return (
+    <Icon>
+      <path
+        d="M5.5 7.5v14M7.5 23.5h14M6 17.5a5.5 5.5 0 0 1 5.5 5.5M6 13.5a9.5 9.5 0 0 1 9.5 9.5M6 9.5A13.5 13.5 0 0 1 19.5 23"
+        strokeLinecap="butt"
+      />
+      <Point x={5.5} y={5.5} />
+      <Point x={5.5} y={23.5} />
+      <Point x={23.5} y={23.5} />
+    </Icon>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -927,6 +984,10 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'fib-time-zone': FibTimeZoneIcon,
   'fib-speed-resistance-fan': FibFanIcon,
   'trend-based-fib-time': TrendFibTimeIcon,
+  'fib-circles': FibCirclesIcon,
+  'fib-spiral': FibSpiralIcon,
+  'fib-speed-resistance-arcs': FibArcsIcon,
+  'fib-wedge': FibWedgeIcon,
   pitchfan: PitchfanIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,

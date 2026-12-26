@@ -1,5 +1,6 @@
 import type { DrawingLineStyle } from '@tradingnerd/core';
 import { luminance } from '../plugins/ValueLabelsPrimitive';
+import type { Curve, Run } from './ellipses';
 import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt, type Rect } from './geometry';
 import { RANGE_LABEL, type RangeLabelLayout } from './ranges';
 import type { StatsIcon, StatsRow } from './stats';
@@ -654,6 +655,55 @@ export function fillArea(
   for (const point of rest) ctx.lineTo(point.x, point.y);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+}
+
+/** A curve's pieces from where it starts, added to the canvas's path. */
+function trace(ctx: CanvasRenderingContext2D, { from, pieces, closed }: Curve): void {
+  ctx.moveTo(from.x, from.y);
+  for (const { to, by } of pieces) {
+    if (by) ctx.bezierCurveTo(by[0].x, by[0].y, by[1].x, by[1].y, to.x, to.y);
+    else ctx.lineTo(to.x, to.y);
+  }
+  if (closed) ctx.closePath();
+}
+
+/**
+ * The parts of a curve that show on the pane (D7d), in one look: each part's dashes where they'd
+ * be were the whole curve drawn, so they stay put on it as the chart is dragged.
+ */
+export function strokeCurve(
+  ctx: CanvasRenderingContext2D,
+  runs: readonly Run[],
+  look: LineLook,
+): void {
+  ctx.save();
+  ctx.strokeStyle = look.color;
+  ctx.lineWidth = look.width;
+  ctx.setLineDash(dashOf(look.lineStyle, look.width, look.dash));
+  ctx.lineCap = look.lineStyle === 'solid' ? 'round' : 'butt';
+  ctx.lineJoin = 'round';
+  for (const run of runs) {
+    ctx.lineDashOffset = run.before;
+    ctx.beginPath();
+    trace(ctx, run);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** What's between two edges, filled as one, the inner one's inside left out (a ring's band, D7d). */
+export function fillBand(
+  ctx: CanvasRenderingContext2D,
+  loops: readonly Curve[],
+  color: string,
+  opacity: number,
+): void {
+  ctx.save();
+  ctx.fillStyle = withAlpha(color, opacity);
+  ctx.beginPath();
+  for (const loop of loops) trace(ctx, loop);
+  ctx.fill('evenodd');
   ctx.restore();
 }
 

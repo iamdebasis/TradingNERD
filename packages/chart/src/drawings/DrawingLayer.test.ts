@@ -147,6 +147,7 @@ describe('a Fib tool’s painting (D7a)', () => {
         ctx.from = `${x} ${y}`;
       },
       lineTo() {},
+      bezierCurveTo() {},
       fill: () => calls.push(`band ${ctx.fillStyle}`),
       stroke: () => calls.push(`line ${ctx.strokeStyle} ${ctx.from} [${ctx.dash}]`),
       fillText: (text: string) => calls.push(`text ${text} ${ctx.fillStyle}`),
@@ -282,6 +283,60 @@ describe('a Fib tool’s painting (D7a)', () => {
       ...side,
       ...side,
     ]);
+  });
+
+  it('paints a round tool’s bands and rings from the inside out, its trend line last (D7d)', () => {
+    const points = [
+      { time: 600, price: 100 },
+      { time: 1200, price: 200 },
+    ];
+    // TradingView's images: a band over the ring before it and under its own.
+    expect(painted(only(1, 1.618), undefined, newDrawing('c', 'fib-circles', points))).toEqual([
+      'band rgba(128, 128, 128, 0.2)',
+      'line #808080 200 350 []',
+      'text 1 #808080',
+      'band rgba(41, 98, 255, 0.2)',
+      expect.stringMatching(/^line #2962FF 230\.9\d* 350 \[\]$/),
+      'text 1.618 #2962FF',
+      'line #808080 100 400 [10 12]',
+    ]);
+  });
+
+  it('paints a wedge’s sides, every band, then its arcs with their labels (D7d)', () => {
+    const wedge = newDrawing('w', 'fib-wedge', [
+      { time: 600, price: 400 },
+      { time: 1800, price: 400 },
+      { time: 600, price: 200 },
+    ]);
+    const change = (style: DrawingStyle) => {
+      only(0.5, 1)(style);
+      for (const level of style.levels) if (level.coeff === 1) level.lineStyle = 'dashed';
+    };
+    expect(painted(change, undefined, wedge)).toEqual([
+      'line #808080 100 100 []',
+      'line #808080 100 100 []',
+      'band rgba(76, 175, 80, 0.2)',
+      'band rgba(128, 128, 128, 0.2)',
+      'line #4CAF50 200 100 []',
+      'text 0.5 #4CAF50',
+      // An arc's dashes are the Fib tools' own.
+      'line #808080 300 100 [10 12]',
+      'text 1 #808080',
+    ]);
+  });
+
+  it('paints a spiral’s ray and curve in its one look (D7d)', () => {
+    const spiral = newDrawing('s', 'fib-spiral', [
+      { time: 1800, price: 250 },
+      { time: 2400, price: 250 },
+    ]);
+    const change = (style: DrawingStyle) => {
+      style.color = '#FF9800';
+    };
+    const calls = painted(change, undefined, spiral);
+    expect(calls[0]).toBe('line #FF9800 300 250 []');
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.every((call) => call.startsWith('line #FF9800'))).toBe(true);
   });
 
   it('is painted afresh among the still drawings when the level under the pointer changes', () => {

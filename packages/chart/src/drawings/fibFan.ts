@@ -3,7 +3,7 @@ import { coeffText, fibPrice, type PriceScale } from './fibs';
 import { lineSegment, opacityOf, type Pt, rectOf, type Size, wedge } from './geometry';
 import { fontOf } from './paint';
 import type { FillArea, LookLine, PaintStep, PartHandle, ShapeParts } from './parts';
-import type { Measure, TextField } from './textBox';
+import { type Measure, plainField, type TextField } from './textBox';
 
 /**
  * TradingView's Fib speed resistance fan on a pane (docs/SPEC.md §6.24, D7c), its two points a
@@ -101,26 +101,8 @@ export function fibFan(
   const write = (level: DrawingLevel, place: (width: number) => { left: number; top: number }) => {
     const text = coeffText(level.coeff, false);
     const width = measure(text, font);
-    const { left, top } = place(width);
-    const field: TextField = {
-      left,
-      top,
-      width,
-      height,
-      lines: [text],
-      lineHeight: height,
-      font,
-      size: FAN_LABEL_SIZE,
-      color: level.color,
-      wrapWidth: null,
-      breakWords: false,
-      align: 'left',
-      placeholder: false,
-      box: null,
-      gap: null,
-      angle: 0,
-      pivot: { x: left, y: top },
-    };
+    const at = { ...place(width), width };
+    const field = plainField(text, at, font, FAN_LABEL_SIZE, level.color);
     labels.push(field);
     steps.push({ text: field });
   };

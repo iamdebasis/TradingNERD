@@ -27,9 +27,12 @@ import {
   FIB_FAN_LEVELS,
   FIB_LEVELS,
   FIB_PRICE_TOOLS,
+  FIB_RING_LEVELS,
+  FIB_ROUND_TOOLS,
   FIB_TIME_TOOLS,
   FIB_TIME_ZONE_LEVELS,
   FIB_TOOLS,
+  FIB_WEDGE_LEVELS,
   GEOMETRIC_TOOLS,
   HIGHLIGHTER_WIDTH,
   hasAnyPoints,
@@ -43,6 +46,7 @@ import {
   isClickTool,
   isContentTool,
   isFibPriceTool,
+  isFibRoundTool,
   isFibTimeTool,
   isFibTool,
   isGeometricTool,
@@ -99,6 +103,7 @@ import {
 } from './drawings.ts';
 import { styleWithoutText } from './drawingTemplates.ts';
 import { BARS, OLDER } from './paintOrder.ts';
+import { PROTOCOL_VERSION } from './protocol.ts';
 import { parseResolution } from './resolution.ts';
 
 const res = (text: string) => {
@@ -2356,6 +2361,8 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
         textV: 'middle',
         size: 12,
         logScale: false,
+        fullCircles: false,
+        counterclockwise: false,
       });
     }
   });
@@ -2426,6 +2433,8 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
       textV: 'top',
       size: 20,
       logScale: true,
+      fullCircles: true,
+      counterclockwise: true,
     };
     expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
   });
@@ -2505,7 +2514,7 @@ describe('the Fib time zone, speed resistance fan, Trend-based fib time and Pitc
       .join(' ');
 
   it('come after the Fib channel, in the order and with the names TradingView’s menu has', () => {
-    expect(FIB_TOOLS.slice(3)).toEqual([...D7C]);
+    expect(FIB_TOOLS.slice(3).filter((tool) => !isFibRoundTool(tool))).toEqual([...D7C]);
     expect(D7C.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Fib time zone',
       'Fib speed resistance fan',
@@ -2719,6 +2728,153 @@ describe('the Fib time zone, speed resistance fan, Trend-based fib time and Pitc
       width: 2,
       lineStyle: 'solid',
     });
+  });
+});
+
+describe('the Fib circles, spiral, speed resistance arcs and wedge (D7d)', () => {
+  const at = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + i }));
+  /** A tool's levels as "coefficient color", an off one's in brackets. */
+  const shown = (levels: readonly DrawingLevel[]) =>
+    levels
+      .map(({ coeff, color, visible }) => (visible ? `${coeff} ${color}` : `(${coeff} ${color})`))
+      .join(' ');
+
+  it('are protocol 34, between the Trend-based fib time and the Pitchfan as in TradingView’s menu', () => {
+    expect(PROTOCOL_VERSION).toBe(34);
+    expect([...FIB_TOOLS]).toEqual([
+      ...FIB_TOOLS.slice(0, 5),
+      'trend-based-fib-time',
+      ...FIB_ROUND_TOOLS,
+      'pitchfan',
+    ]);
+    expect(FIB_TOOLS).toHaveLength(11);
+    expect(FIB_ROUND_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Fib circles',
+      'Fib spiral',
+      'Fib speed resistance arcs',
+      'Fib wedge',
+    ]);
+    expect(FIB_ROUND_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 2, 3]);
+    expect(FIB_ROUND_TOOLS.map((tool) => toolClicks(tool))).toEqual([2, 2, 2, 3]);
+    expect(FIB_ROUND_TOOLS.every(isFibTool)).toBe(true);
+    expect(DRAWING_TOOLS.filter(isFibRoundTool)).toEqual([...FIB_ROUND_TOOLS]);
+    expect(FIB_ROUND_TOOLS.some((tool) => isFibPriceTool(tool) || isFibTimeTool(tool))).toBe(false);
+  });
+
+  it('start with TradingView’s levels and colors, each solid and 2 px', () => {
+    expect(shown(FIB_RING_LEVELS)).toBe(
+      '0.236 #F23645 0.382 #FF9800 0.5 #089981 0.618 #4CAF50 0.786 #00BCD4 1 #808080 ' +
+        '1.618 #2962FF 2.618 #E91E63 3.618 #2962FF 4.236 #E91E63 4.618 #F23645',
+    );
+    expect(shown(FIB_WEDGE_LEVELS)).toBe(
+      '0.236 #F23645 0.382 #FF9800 0.5 #4CAF50 0.618 #089981 0.786 #00BCD4 1 #808080 ' +
+        '(1.618 #2962FF) (2.618 #F23645) (3.618 #673AB7) (4.236 #E91E63) (4.618 #E91E63)',
+    );
+    const own = {
+      'fib-circles': FIB_RING_LEVELS,
+      'fib-spiral': [],
+      'fib-speed-resistance-arcs': FIB_RING_LEVELS,
+      'fib-wedge': FIB_WEDGE_LEVELS,
+    };
+    for (const tool of FIB_ROUND_TOOLS) {
+      const { levels, timeLevels } = defaultDrawingStyle(tool);
+      expect(levels).toEqual(own[tool]);
+      expect(levels.every((l) => l.width === 2 && l.lineStyle === 'solid' && l.text === '')).toBe(
+        true,
+      );
+      expect(timeLevels).toEqual([]);
+    }
+    // Each drawing's its own, nothing shared with the list.
+    (defaultDrawingStyle('fib-circles').levels[0] as DrawingLevel).visible = false;
+    expect(FIB_RING_LEVELS[0]?.visible).toBe(true);
+  });
+
+  it('start as TradingView’s: dashed trend line, solid sides, a 2 px cyan spiral, bands at 20%', () => {
+    const look = (tool: DrawingTool) => {
+      const { color, width, lineStyle, lineVisible, fill } = defaultDrawingStyle(tool);
+      return [color, width, lineStyle, lineVisible, fill.on, fill.color];
+    };
+    expect(look('fib-circles')).toEqual(['#808080', 2, 'dashed', true, true, '#00000033']);
+    expect(look('fib-speed-resistance-arcs')).toEqual(look('fib-circles'));
+    expect(look('fib-wedge')).toEqual(['#808080', 2, 'solid', true, true, '#00000033']);
+    expect(look('fib-spiral').slice(0, 5)).toEqual(['#00BCD4', 2, 'solid', true, false]);
+    for (const tool of FIB_ROUND_TOOLS) {
+      expect(defaultDrawingStyle(tool).fib).toMatchObject({
+        showLevels: true,
+        percents: false,
+        fullCircles: false,
+        counterclockwise: false,
+      });
+    }
+  });
+
+  it('offer what each dialog and toolbar has', () => {
+    const rings = {
+      text: false,
+      typing: false,
+      levelText: false,
+      reverse: false,
+      extendMenu: false,
+      levels: true,
+      fill: 'opacity',
+      hideLine: true,
+      coordinates: true,
+      // "— 2px" on the floating toolbar, no Line style.
+      toolbarWidth: true,
+      toolbarLineStyle: false,
+      toolbarText: 'none',
+      toolbarFill: false,
+    };
+    expect(TOOL_OPTIONS['fib-circles']).toMatchObject(rings);
+    expect(TOOL_OPTIONS['fib-speed-resistance-arcs']).toMatchObject(rings);
+    // Its dialog has Style and Visibility alone.
+    expect(TOOL_OPTIONS['fib-wedge']).toMatchObject({ ...rings, coordinates: false });
+    expect(TOOL_OPTIONS['fib-spiral']).toMatchObject({
+      ...rings,
+      levels: false,
+      fill: 'none',
+      hideLine: false,
+      styledLine: true,
+    });
+  });
+
+  it('read back as written, the arcs’ Full circles and the spiral’s Counterclockwise with them', () => {
+    for (const tool of FIB_ROUND_TOOLS) {
+      const drawing = newDrawing('a', tool, at(TOOL_POINTS[tool]), null);
+      drawing.style.fib.fullCircles = true;
+      drawing.style.fib.counterclockwise = true;
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: drawing.points.slice(1) })).toBeNull();
+    }
+  });
+
+  it('read an older file’s Fib settings (before protocol 34) with both off, a wrong one too', () => {
+    const drawing = newDrawing('a', 'pitchfan', at(3), null);
+    const stored = JSON.parse(JSON.stringify(drawing));
+    delete stored.style.fib.fullCircles;
+    delete stored.style.fib.counterclockwise;
+    expect(parseDrawing(stored)).toEqual(drawing);
+    const { fib } = parseDrawingStyle(
+      { fib: { fullCircles: 'yes', counterclockwise: 1 } },
+      'fib-spiral',
+    );
+    expect([fib.fullCircles, fib.counterclockwise]).toEqual([false, false]);
+  });
+
+  it('take one color and one thickness on their line and every level, the bands’ opacity kept', () => {
+    for (const tool of FIB_ROUND_TOOLS) {
+      const drawing = newDrawing('a', tool, at(TOOL_POINTS[tool]), null);
+      const { style } = recolorDrawing(drawing, '#123456');
+      expect([style.color, ...style.levels.map((level) => level.color)]).toEqual(
+        Array.from({ length: style.levels.length + 1 }, () => '#123456'),
+      );
+      expect(style.fill).toEqual(drawing.style.fill);
+      const thick = withLineWidth(drawing.style, tool, 4);
+      expect([thick.width, ...thick.levels.map((level) => level.width)]).toEqual(
+        Array.from({ length: thick.levels.length + 1 }, () => 4),
+      );
+    }
   });
 });
 

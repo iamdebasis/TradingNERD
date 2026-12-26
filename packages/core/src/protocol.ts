@@ -63,8 +63,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     1,000 either way (it was 100).
  * 33: one paint order for the drawings, the indicators and the candles: a drawing's place in it
  *     (`z`) in place of `below`; an older file's drawings go behind the candles, once.
+ * 34: the round Fib tools (D7d): the Fib circles, spiral, speed resistance arcs and wedge; the
+ *     arcs' Full circles (`fib.fullCircles`) and the spiral's Counterclockwise
+ *     (`fib.counterclockwise`) in every drawing's style.
  */
-export const PROTOCOL_VERSION = 33;
+export const PROTOCOL_VERSION = 34;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

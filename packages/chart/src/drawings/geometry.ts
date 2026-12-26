@@ -132,28 +132,34 @@ export function wedge(from: Pt, first: Pt, second: Pt, size: Size, margin = MARG
   const reach = 4 * (Math.abs(from.x) + Math.abs(from.y) + size.width + size.height + margin);
   const far = (d: Pt): Pt => ({ x: from.x + d.x * reach, y: from.y + d.y * reach });
   let corners: Pt[] = [from, far(u), far(between), far(v)];
-  // Each edge of the pane in turn cuts off what's past it (Sutherland–Hodgman's clipping).
+  // Each edge of the pane in turn cuts off what's past it.
   const inside: ((p: Pt) => number)[] = [
     (p) => p.x + margin,
     (p) => size.width + margin - p.x,
     (p) => p.y + margin,
     (p) => size.height + margin - p.y,
   ];
-  for (const depth of inside) {
-    const kept: Pt[] = [];
-    corners.forEach((b, i) => {
-      const a = corners[(i + corners.length - 1) % corners.length] as Pt;
-      const da = depth(a);
-      const db = depth(b);
-      if (da >= 0 !== db >= 0) {
-        const t = da / (da - db);
-        kept.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      }
-      if (db >= 0) kept.push(b);
-    });
-    corners = kept;
-  }
+  for (const depth of inside) corners = cutArea(corners, depth);
   return corners.length < 3 ? null : corners;
+}
+
+/**
+ * What's left of an area with no dents where `depth`, a line's distance with its sign, isn't
+ * negative (one edge of Sutherland–Hodgman's clipping): its corners in the order they were in.
+ */
+export function cutArea(corners: readonly Pt[], depth: (p: Pt) => number): Pt[] {
+  const kept: Pt[] = [];
+  corners.forEach((b, i) => {
+    const a = corners[(i + corners.length - 1) % corners.length] as Pt;
+    const da = depth(a);
+    const db = depth(b);
+    if (da >= 0 !== db >= 0) {
+      const t = da / (da - db);
+      kept.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+    if (db >= 0) kept.push(b);
+  });
+  return kept;
 }
 
 /** Whether any part of the segment from a to b lies in the box (Liang–Barsky's clipping). */

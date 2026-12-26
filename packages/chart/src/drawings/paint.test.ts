@@ -4,7 +4,9 @@ import {
   drawField,
   drawRangeLabel,
   fillArea,
+  fillBand,
   markerTextSide,
+  strokeCurve,
   strokeLevel,
   strokePath,
   textOn,
@@ -400,5 +402,70 @@ describe('drawRangeLabel (D6a)', () => {
     const look = { font: '12px x', color: '#FFFFFF', background: '#2962FF', shadow: false };
     drawRangeLabel(plain.ctx, layout, look);
     expect(plain.calls[1]).toBe('fill #2962FF transparent 0 0');
+  });
+});
+
+describe('a curve and the band between two (D7d)', () => {
+  /** A context that writes down what it's told. */
+  function recorder() {
+    const calls: string[] = [];
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      lineWidth: 0,
+      lineCap: '',
+      lineJoin: '',
+      lineDashOffset: 0,
+      save() {},
+      restore() {},
+      beginPath: () => calls.push('begin'),
+      closePath: () => calls.push('close'),
+      setLineDash: (dash: number[]) => calls.push(`dash ${dash.join(' ')}`),
+      moveTo: (x: number, y: number) => calls.push(`move ${x} ${y}`),
+      lineTo: (x: number, y: number) => calls.push(`line ${x} ${y}`),
+      bezierCurveTo: (...at: number[]) => calls.push(`curve ${at.join(' ')}`),
+      stroke: () => calls.push(`stroke ${ctx.strokeStyle} ${ctx.lineWidth} +${ctx.lineDashOffset}`),
+      fill: (rule: string) => calls.push(`fill ${ctx.fillStyle} ${rule}`),
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+  }
+  const by: [{ x: number; y: number }, { x: number; y: number }] = [
+    { x: 1, y: 2 },
+    { x: 3, y: 4 },
+  ];
+  const run = { from: { x: 0, y: 0 }, pieces: [{ to: { x: 5, y: 6 }, by }], closed: false };
+
+  it('draws each part that shows with its dashes where the whole curve’s would be', () => {
+    const { ctx, calls } = recorder();
+    const look = {
+      color: '#2962FF',
+      width: 2,
+      lineStyle: 'dashed' as const,
+      dash: [5, 6] as const,
+    };
+    strokeCurve(
+      ctx,
+      [
+        { ...run, before: 0 },
+        { ...run, before: 321.5, closed: true },
+      ],
+      look,
+    );
+    expect(calls).toEqual([
+      'dash 10 12',
+      ...['begin', 'move 0 0', 'curve 1 2 3 4 5 6', 'stroke #2962FF 2 +0'],
+      ...['begin', 'move 0 0', 'curve 1 2 3 4 5 6', 'close', 'stroke #2962FF 2 +321.5'],
+    ]);
+  });
+
+  it('fills what’s between two edges in one go, the inner one’s inside left out', () => {
+    const { ctx, calls } = recorder();
+    const inner = { from: { x: 9, y: 9 }, pieces: [{ to: { x: 8, y: 7 } }], closed: true };
+    fillBand(ctx, [{ ...run, closed: true }, inner], '#2962FF', 0.2);
+    expect(calls).toEqual([
+      ...['begin', 'move 0 0', 'curve 1 2 3 4 5 6', 'close'],
+      ...['move 9 9', 'line 8 7', 'close'],
+      'fill rgba(41, 98, 255, 0.2) evenodd',
+    ]);
   });
 });

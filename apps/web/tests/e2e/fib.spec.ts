@@ -258,6 +258,10 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
     'Fib time zone',
     'Fib speed resistance fan',
     'Trend-based fib time',
+    'Fib circles',
+    'Fib spiral',
+    'Fib speed resistance arcs',
+    'Fib wedge',
     'Pitchfan',
   ]);
   await expect(rows.first()).toContainText(/(⌥ F|Alt \+ F)$/);
@@ -273,7 +277,7 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   const heading = await box(menu.getByRole('heading'));
   const [first, second] = [await box(rows.nth(0)), await box(rows.nth(1))];
   expect([heading.y - menuBox.y, heading.height]).toEqual([6, 24]);
-  expect(menuBox.height).toBe(6 + 24 + 7 * 40 + 6);
+  expect(menuBox.height).toBe(6 + 24 + 11 * 40 + 6);
   expect([first.height, second.y - first.y]).toEqual([40, 40]);
   // Its shortcut ends 67 px from the menu's right edge, its star is centred 24 px from it, white
   // while it's a favorite (#F2F2F2 there, not the orange ours was until D7a).
@@ -299,20 +303,20 @@ test('lists the Fibonacci tools under a button of their own, after the trend lin
   );
 });
 
-test('draws the menu’s icons as the user’s screenshot of TradingView’s has them', async ({
-  page,
-}) => {
+test('draws the menu’s icons as TradingView’s menu has them', async ({ page }) => {
   await openChart(page);
   const menu = await openFibs(page);
   await page.mouse.move(900, 800);
   // Each icon's level lines (their middle, on its 28 px grid, looked for at `across`), upright
-  // lines (`posts`, looked for at `down`) and rings, measured from the screenshot.
+  // lines (`posts`, looked for at `down`), places on its curves (`curves`) and rings, measured from
+  // the user's screenshot, the round tools' four from the Help Center's images (D7d).
   const icons: {
     name: string;
     lines: number[];
     across: number;
     posts?: number[];
     down?: number;
+    curves?: [number, number][];
     rings: [number, number][];
   }[] = [
     {
@@ -379,6 +383,70 @@ test('draws the menu’s icons as the user’s screenshot of TradingView’s has
       ],
     },
     {
+      name: 'Fib circles',
+      lines: [],
+      across: 0,
+      curves: [
+        [14.5, 3.5],
+        [14.5, 6.5],
+        [14.5, 9.5],
+        [25.5, 14.5],
+        [3.5, 14.5],
+      ],
+      rings: [
+        [22.5, 6.5],
+        [6.5, 22.5],
+      ],
+    },
+    {
+      name: 'Fib spiral',
+      lines: [],
+      across: 0,
+      curves: [
+        [11.8, 6],
+        [20.8, 14.9],
+        [13.1, 22.6],
+        [6.9, 16.8],
+        [22.2, 7.8],
+      ],
+      rings: [
+        [13.5, 16.5],
+        [19.5, 10.5],
+      ],
+    },
+    {
+      name: 'Fib speed resistance arcs',
+      lines: [],
+      across: 0,
+      curves: [
+        [13.5, 14.5],
+        [13.5, 22.5],
+        [19.9, 15.9],
+        [7.1, 15.9],
+      ],
+      rings: [
+        [13.5, 9.5],
+        [13.5, 18.5],
+      ],
+    },
+    {
+      name: 'Fib wedge',
+      lines: [23.5],
+      across: 12.9,
+      posts: [5.5],
+      down: 15.5,
+      curves: [
+        [9.9, 19.1],
+        [12.7, 16.3],
+        [15.5, 13.5],
+      ],
+      rings: [
+        [5.5, 5.5],
+        [5.5, 23.5],
+        [23.5, 23.5],
+      ],
+    },
+    {
       name: 'Pitchfan',
       lines: [],
       across: 0,
@@ -392,7 +460,7 @@ test('draws the menu’s icons as the user’s screenshot of TradingView’s has
   const wrong: string[] = [];
   const png = PNG.sync.read(await page.screenshot());
   const scale = png.width / (page.viewportSize()?.width ?? png.width);
-  for (const { name, lines, across, posts = [], down = 0, rings } of icons) {
+  for (const { name, lines, across, posts = [], down = 0, curves = [], rings } of icons) {
     const icon = await menu
       .getByRole('menuitemradio', { name: new RegExp(`^${name}`) })
       .locator('svg')
@@ -407,6 +475,7 @@ test('draws the menu’s icons as the user’s screenshot of TradingView’s has
     };
     for (const y of lines) if (!ink(across, y)) wrong.push(`${name}: no line at ${y}`);
     for (const x of posts) if (!ink(x, down)) wrong.push(`${name}: no upright line at ${x}`);
+    for (const [x, y] of curves) if (!ink(x, y)) wrong.push(`${name}: no curve at ${x}, ${y}`);
     for (const [x, y] of rings) {
       if (ink(x, y)) wrong.push(`${name}: the ring at ${x}, ${y} is filled`);
       // Its edge, over and under its middle.

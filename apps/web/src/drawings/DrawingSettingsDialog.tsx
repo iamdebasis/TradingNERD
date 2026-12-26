@@ -18,6 +18,7 @@ import {
   H_ALIGNS,
   type HAlign,
   isFibPriceTool,
+  isFibRoundTool,
   isFibTimeTool,
   isFibTool,
   isGeometricTool,
@@ -836,6 +837,7 @@ function StyleTab({
   if (drawing.tool === 'fib-speed-resistance-fan') {
     return <FibFanStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
   }
+  if (drawing.tool === 'fib-spiral') return <FibSpiralStyle style={style} onStyle={onStyle} />;
   if (isFibTool(drawing.tool)) {
     return <FibLinesStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
   }
@@ -1671,11 +1673,40 @@ function OneColorRow({
 }
 
 /**
+ * A Fib spiral's Style (D7d), as TradingView's Help Center has it (its page of August 2026): Line,
+ * its color, thickness and style, the ray's with it; Counterclockwise, the way it turns.
+ */
+function FibSpiralStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { fib } = style;
+  return (
+    <>
+      <LineRow name="Line" style={style} onStyle={onStyle} ends={false} styled />
+      <Check
+        label="Counterclockwise"
+        checked={fib.counterclockwise}
+        onChange={(counterclockwise) => onStyle({ fib: { ...fib, counterclockwise } })}
+      />
+    </>
+  );
+}
+
+/**
  * A Fib time zone's, a Trend-based fib time's and a Pitchfan's Style (D7c), as TradingView's Help
  * Center has them (each tool's page: its text, and its images of 2025): the Trend line, a
  * Pitchfan's Median (a time zone's dialog has neither); the levels, one in each row, each with
  * its own line, greyed while it's off; Use one color; Background, its opacity; and the time tools'
  * Labels, on or off, left, center or right of their line, at the top, middle or bottom of the pane.
+ *
+ * The Fib circles', speed resistance arcs' and wedge's too (D7d; their pages, images of 2025):
+ * Background, then Levels, the numbers beside them, and the arcs' Full circles. The circles' page
+ * lists Levels and Coeffs as percents before Background (in its text's order; no image shows the
+ * dialog's foot: provisional, §11).
  */
 function FibLinesStyle({
   drawing,
@@ -1691,10 +1722,14 @@ function FibLinesStyle({
   const setFib = (change: Partial<FibSettings>) => onStyle({ fib: { ...fib, ...change } });
   const setLevel = (index: number, change: Partial<DrawingLevel>) =>
     onStyle({ levels: levelSet(levels, index, change) });
-  const line = drawing.tool === 'pitchfan' ? 'Median' : 'Trend line';
+  const { tool } = drawing;
+  const line = tool === 'pitchfan' ? 'Median' : 'Trend line';
+  const background = (
+    <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
+  );
   return (
     <>
-      {TOOL_OPTIONS[drawing.tool].hideLine && (
+      {TOOL_OPTIONS[tool].hideLine && (
         <CheckRow
           label={line}
           checked={style.lineVisible}
@@ -1735,8 +1770,32 @@ function FibLinesStyle({
           </div>
         ))}
       <OneColorRow drawing={drawing} onDrawing={onDrawing} />
-      <BackgroundRow fill={style.fill} opacityOnly onFill={(fill) => onStyle({ fill })} />
-      {isFibTimeTool(drawing.tool) && (
+      {tool !== 'fib-circles' && background}
+      {isFibRoundTool(tool) && (
+        <Check
+          label="Levels"
+          checked={fib.showLevels}
+          onChange={(showLevels) => setFib({ showLevels })}
+        />
+      )}
+      {tool === 'fib-circles' && (
+        <>
+          <Check
+            label="Coeffs as percents"
+            checked={fib.percents}
+            onChange={(percents) => setFib({ percents })}
+          />
+          {background}
+        </>
+      )}
+      {tool === 'fib-speed-resistance-arcs' && (
+        <Check
+          label="Full circles"
+          checked={fib.fullCircles}
+          onChange={(fullCircles) => setFib({ fullCircles })}
+        />
+      )}
+      {isFibTimeTool(tool) && (
         <CheckRow
           label="Labels"
           checked={fib.showLevels}
