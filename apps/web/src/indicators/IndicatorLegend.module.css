@@ -88,7 +88,8 @@
   cursor: pointer;
 }
 
-/* Hide, Settings and Remove, on the row under the mouse (or with focus in it). */
+/* Hide, Settings, Source code, Remove and More, on the row under the mouse (or with focus in it,
+   or its menu open). */
 .buttons {
   display: none;
   align-items: center;
@@ -97,7 +98,8 @@
 }
 
 .row:hover .buttons,
-.row:focus-within .buttons {
+.row:focus-within .buttons,
+.row[data-menu] .buttons {
   display: flex;
 }
 

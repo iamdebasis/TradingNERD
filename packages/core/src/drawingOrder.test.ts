@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   availableMoves,
+  availableSeriesMoves,
   moveItems,
+  moveSeries,
   reorderDrawings,
   reorderItems,
+  reorderSeries,
+  type SeriesMove,
   type StackItem,
   VISUAL_ORDER_MOVES,
   VISUAL_ORDER_NAMES,
 } from './drawingOrder.ts';
 import { type Drawing, type DrawingGroup, type DrawingTool, newDrawing } from './drawings.ts';
-import { BARS, type StackSeries } from './paintOrder.ts';
+import { BARS, BARS_ID, type StackSeries } from './paintOrder.ts';
 
 /** A drawing at a place, on a pane (null: the price pane). */
 const make = (id: string, z: number, pane: string | null = null, tool: DrawingTool = 'ray') => ({
@@ -342,6 +346,267 @@ describe('the Object tree’s drag (D3c, D3c2, §4.46)', () => {
   it('keeps the list in its paint order', () => {
     for (const target of [into(null), into('g1'), into(null, { kind: 'series', id: 'ema-1' })]) {
       expect(rises(drop([drawing('u'), drawing('e')], target))).toBe(true);
+    }
+  });
+});
+
+describe('the candles and the indicators moved themselves (§4.47)', () => {
+  const list = [make('a', -4), make('b', -3), make('c', -2)];
+  const chart = [sma, ema, BARS];
+  /** The chart after a move: its drawings, its series at their new places, and its order. */
+  const after = (
+    move: SeriesMove | null,
+    drawings: readonly Drawing[],
+    series: readonly StackSeries[],
+  ) => {
+    const places = move?.places ?? new Map<string, number>();
+    const next = series.map((item) => ({ ...item, z: places.get(item.id) ?? item.z }));
+    const order = [
+      ...(move?.drawings ?? drawings).map((d) => ({ z: d.z, name: d.id })),
+      ...next.map((item) => ({ z: item.z, name: item.id === BARS_ID ? '|' : item.id })),
+    ]
+      .sort((x, y) => x.z - y.z)
+      .map((item) => item.name)
+      .join(' ');
+    return { drawings: move?.drawings ?? drawings, series: next, order };
+  };
+  const show = (
+    id: string,
+    how: (typeof VISUAL_ORDER_MOVES)[number],
+    drawings: readonly Drawing[] = list,
+    series: readonly StackSeries[] = chart,
+  ) => after(reorderSeries(drawings, id, how, series), drawings, series).order;
+
+  it('starts with the candles over every drawing and the drawings over the indicators', () => {
+    expect(after(null, list, chart).order).toBe('sma-1 ema-1 a b c |');
+  });
+
+  it('sends the candles to the back under everything, and brings them to the front again', () => {
+    const sent = after(reorderSeries(list, BARS_ID, 'send-to-back', chart), list, chart);
+    expect(sent.order).toBe('| sma-1 ema-1 a b c');
+    expect(show(BARS_ID, 'bring-to-front', sent.drawings, sent.series)).toBe('sma-1 ema-1 a b c |');
+  });
+
+  it('steps the candles past each thing in turn, a drawing then an indicator', () => {
+    let now = after(null, list, chart);
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      now = after(
+        reorderSeries(now.drawings, BARS_ID, 'send-backward', now.series),
+        now.drawings,
+        now.series,
+      );
+      seen.push(now.order);
+    }
+    expect(seen).toEqual([
+      'sma-1 ema-1 a b | c',
+      'sma-1 ema-1 a | b c',
+      'sma-1 ema-1 | a b c',
+      'sma-1 | ema-1 a b c',
+      '| sma-1 ema-1 a b c',
+      '| sma-1 ema-1 a b c',
+    ]);
+    // And back up the same way.
+    expect(show(BARS_ID, 'bring-forward', now.drawings, now.series)).toBe('sma-1 | ema-1 a b c');
+  });
+
+  it('steps an indicator forward past an indicator, the drawings and the candles', () => {
+    expect(show('sma-1', 'bring-forward')).toBe('ema-1 sma-1 a b c |');
+    expect(show('ema-1', 'bring-forward')).toBe('sma-1 a ema-1 b c |');
+    expect(show('ema-1', 'bring-to-front')).toBe('sma-1 a b c | ema-1');
+    expect(show('ema-1', 'send-backward')).toBe('ema-1 sma-1 a b c |');
+  });
+
+  it('leaves every drawing and every other series as it was', () => {
+    const move = reorderSeries(list, BARS_ID, 'send-backward', chart);
+    expect(move?.drawings).toBe(list);
+    expect([...(move?.places ?? [])]).toEqual([[BARS_ID, -2.5]]);
+  });
+
+  it('goes to the place nearest where it came from, as other symbols share it', () => {
+    const apart = [make('a', -100), make('b', -50)];
+    const placed = (id: string, how: (typeof VISUAL_ORDER_MOVES)[number]) =>
+      reorderSeries(apart, id, how, [{ ...sma, z: -300 }, BARS])?.places.get(id);
+    expect(placed(BARS_ID, 'send-backward')).toBe(-51);
+    expect(placed('sma-1', 'bring-forward')).toBe(-99);
+  });
+
+  it('goes over or under every symbol’s things at its pane’s front and back', () => {
+    const now = Date.now();
+    expect(
+      reorderSeries(list, 'ema-1', 'bring-to-front', chart)?.places.get('ema-1'),
+    ).toBeGreaterThanOrEqual(now);
+    expect(
+      reorderSeries(list, BARS_ID, 'send-to-back', chart)?.places.get(BARS_ID),
+    ).toBeLessThanOrEqual(-now);
+    // Reached by a step, or by a drag, the same.
+    const one = [make('a', -4)];
+    expect(
+      reorderSeries(one, BARS_ID, 'send-backward', [BARS])?.places.get(BARS_ID),
+    ).toBeLessThanOrEqual(-now);
+    expect(moveSeries(one, BARS_ID, drawing('a'), [BARS])?.places.get(BARS_ID)).toBeLessThanOrEqual(
+      -now,
+    );
+  });
+
+  it('passes a group as a whole, never into it', () => {
+    const grouped = [
+      inGroups(make('a', -5), g('one')),
+      inGroups(make('b', -4), g('one')),
+      make('c', -3),
+    ];
+    const once = after(reorderSeries(grouped, BARS_ID, 'send-backward', chart), grouped, chart);
+    expect(once.order).toBe('sma-1 ema-1 a b | c');
+    expect(show(BARS_ID, 'send-backward', once.drawings, once.series)).toBe('sma-1 ema-1 | a b c');
+    expect(show('ema-1', 'bring-forward', grouped)).toBe('sma-1 a b ema-1 c |');
+  });
+
+  it('passes what’s on its own pane only', () => {
+    // The RSI's own pane: its drawing r. A vertical line across every pane stays where the
+    // candles are over or under it, so an indicator doesn't step past it.
+    const panes = [make('p', -160), make('r', -140, 'rsi-1'), make('v', -3, null, 'vertical-line')];
+    const crossing = panes.map((d) =>
+      d.id === 'v' ? { ...d, style: { ...d.style, extendPanes: true } } : d,
+    );
+    const both = [rsi, BARS];
+    expect(show('rsi-1', 'bring-forward', crossing, both)).toBe('p r v | rsi-1');
+    expect(availableSeriesMoves(crossing, 'rsi-1', both)).toEqual({
+      'bring-to-front': true,
+      'send-to-back': false,
+      'bring-forward': true,
+      'send-backward': false,
+    });
+    expect(show(BARS_ID, 'send-backward', crossing, both)).toBe('p rsi-1 r | v');
+    expect(show(BARS_ID, 'send-to-back', crossing, both)).toBe('| p rsi-1 r v');
+    // That line just over the RSI: one step still goes past its own pane's drawing.
+    const over = crossing.map((d) => (d.id === 'v' ? { ...d, z: -145 } : d));
+    expect(show('rsi-1', 'bring-forward', over, both)).toBe('p v r | rsi-1');
+  });
+
+  it('goes over or under what crosses from another pane too, at its pane’s front and back', () => {
+    const far = 9e12;
+    const lines = [
+      make('low', -far, 'rsi-1', 'vertical-line'),
+      make('high', far, 'rsi-1', 'vertical-line'),
+    ].map((d) => ({ ...d, style: { ...d.style, extendPanes: true } }));
+    const placed = (how: (typeof VISUAL_ORDER_MOVES)[number]) =>
+      reorderSeries(lines, 'ema-1', how, [...chart, rsi])?.places.get('ema-1');
+    expect(placed('bring-to-front')).toBeGreaterThan(far);
+    expect(placed('send-to-back')).toBeLessThan(-far);
+    expect(placed('send-backward')).toBeLessThan(-far);
+  });
+
+  it('says which moves would change anything, for the greyed ones', () => {
+    // A new average, at the very back: as TradingView's menu greys it (its GIF, October 2025).
+    expect(availableSeriesMoves(list, 'sma-1', chart)).toEqual({
+      'bring-to-front': true,
+      'send-to-back': false,
+      'bring-forward': true,
+      'send-backward': false,
+    });
+    expect(availableSeriesMoves([], BARS_ID, [BARS])).toEqual({
+      'bring-to-front': false,
+      'send-to-back': false,
+      'bring-forward': false,
+      'send-backward': false,
+    });
+    expect(availableSeriesMoves(list, 'gone', chart)['bring-to-front']).toBe(false);
+    expect(reorderSeries(list, 'gone', 'bring-to-front', chart)).toBeNull();
+    expect(reorderSeries(list, BARS_ID, 'bring-to-front', chart)).toBeNull();
+  });
+
+  it('is dropped just behind another thing of its pane, or at its front', () => {
+    const drop = (
+      id: string,
+      behind: StackItem | null,
+      drawings: readonly Drawing[] = list,
+      series: readonly StackSeries[] = chart,
+    ) => after(moveSeries(drawings, id, behind, series), drawings, series).order;
+    // TradingView's GIF of October 2025: the symbol's row under the average's.
+    expect(drop(BARS_ID, { kind: 'series', id: 'sma-1' })).toBe('| sma-1 ema-1 a b c');
+    expect(drop(BARS_ID, { kind: 'series', id: 'ema-1' })).toBe('sma-1 | ema-1 a b c');
+    expect(drop(BARS_ID, drawing('b'))).toBe('sma-1 ema-1 a | b c');
+    expect(drop('sma-1', null)).toBe('ema-1 a b c | sma-1');
+    expect(drop('sma-1', { kind: 'series', id: BARS_ID })).toBe('ema-1 a b c sma-1 |');
+    // A drawing and an indicator of the same id are told apart.
+    const alike = [make('sma-1', -4), make('b', -3)];
+    const named = (kind: 'series' | 'drawing') =>
+      moveSeries(alike, BARS_ID, { kind, id: 'sma-1' }, chart)?.places.get(BARS_ID) ?? 0;
+    expect(named('series')).toBeLessThan(sma.z);
+    expect(named('drawing')).toBeGreaterThan(ema.z);
+  });
+
+  it('is dropped behind a group as a whole, even with one of its drawings named', () => {
+    const grouped = [
+      inGroups(make('a', -5), g('one')),
+      inGroups(make('b', -4), g('one'), g('two')),
+      make('c', -3),
+    ];
+    for (const behind of [group('one'), group('two'), drawing('b')]) {
+      expect(after(moveSeries(grouped, BARS_ID, behind, chart), grouped, chart).order).toBe(
+        'sma-1 ema-1 | a b c',
+      );
+    }
+  });
+
+  it('is dropped nowhere where it is, behind itself, or behind another pane’s thing', () => {
+    expect(moveSeries(list, BARS_ID, null, chart)).toBeNull();
+    expect(moveSeries(list, BARS_ID, { kind: 'series', id: BARS_ID }, chart)).toBeNull();
+    expect(moveSeries(list, 'ema-1', drawing('a'), chart)).toBeNull();
+    expect(moveSeries(list, 'gone', null, chart)).toBeNull();
+    const panes = [...list, make('r', -1, 'rsi-1')];
+    expect(moveSeries(panes, BARS_ID, drawing('r'), [rsi, BARS])).toBeNull();
+    expect(moveSeries(panes, BARS_ID, { kind: 'series', id: 'rsi-1' }, [rsi, BARS])).toBeNull();
+  });
+
+  it('makes room where no number is left, moving as few as it can', () => {
+    const tight = [make('a', 1), make('b', 1 + Number.EPSILON), make('c', 2.5), make('d', 9)];
+    const move = reorderSeries(tight, BARS_ID, 'bring-forward', [BARS, { ...ema, z: 3.2 }]);
+    // Past a: at 2, b then at 3, c at 4, the average at 5, d where it was.
+    expect([...(move?.places ?? [])]).toEqual([
+      [BARS_ID, 2],
+      ['ema-1', 5],
+    ]);
+    expect(move?.drawings.map((d) => d.z)).toEqual([1, 3, 4, 9]);
+    expect(move?.drawings[0]).toBe(tight[0]);
+    expect(move?.drawings[3]).toBe(tight[3]);
+    // Two at one place (another symbol's drawing at the candles' place): it goes between them.
+    const level = [make('a', 0), make('b', 0)];
+    expect(show(BARS_ID, 'send-backward', level, [BARS])).toBe('a | b');
+  });
+
+  it('gives the order asked for through a thousand moves of anything', () => {
+    let seed = 7;
+    const next = (count: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % count;
+    };
+    let drawings: readonly Drawing[] = [...list, make('d', -1), make('e', 1)];
+    let series: readonly StackSeries[] = chart;
+    let wanted = ['sma-1', 'ema-1', 'a', 'b', 'c', 'd', BARS_ID, 'e'];
+    const apply = (order: string[], id: string, how: (typeof VISUAL_ORDER_MOVES)[number]) => {
+      const at = order.indexOf(id);
+      const rest = order.filter((item) => item !== id);
+      const to = {
+        'bring-to-front': rest.length,
+        'send-to-back': 0,
+        'bring-forward': Math.min(rest.length, at + 1),
+        'send-backward': Math.max(0, at - 1),
+      }[how];
+      return [...rest.slice(0, to), id, ...rest.slice(to)];
+    };
+    for (let i = 0; i < 1_000; i++) {
+      const id = wanted[next(wanted.length)] as string;
+      const how = VISUAL_ORDER_MOVES[next(4)] as (typeof VISUAL_ORDER_MOVES)[number];
+      wanted = apply(wanted, id, how);
+      if (series.some((item) => item.id === id)) {
+        const done = after(reorderSeries(drawings, id, how, series), drawings, series);
+        drawings = done.drawings;
+        series = done.series;
+      } else drawings = reorderDrawings(drawings, [id], how, series);
+      const order = [...drawings, ...series].sort((x, y) => x.z - y.z);
+      expect(order.map((item) => item.id)).toEqual(wanted);
+      expect(new Set(order.map((item) => item.z)).size).toBe(order.length);
     }
   });
 });

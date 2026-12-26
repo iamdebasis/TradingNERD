@@ -225,6 +225,34 @@ describe('the paint order of a pane’s series', () => {
     expect(names()).toEqual(['anchor', 'clear', 'ema', 'clear', 'candles', 'clear']);
   });
 
+  it('says what the pointer is on: the candles or an indicator, by any of its lines', () => {
+    stack.sync([pane(null, price, order())]);
+    expect(stack.hovered()).toBeNull();
+    for (const [name, id] of [
+      ['candles', 'bars'],
+      ['ema', 'ema'],
+      ['band-2', 'bands'],
+      ['band-1', 'bands'],
+    ] as const) {
+      stack.hover(made[name] as unknown as Series);
+      expect(stack.hovered()).toBe(id);
+    }
+    // The front clear series, hovered while the pointer is a drawing's: none of them.
+    stack.hover(price.list.at(-3) as unknown as Series);
+    expect(stack.hovered()).toBeNull();
+    // An indicator that goes while the pointer is on it.
+    stack.hover(made.ema as unknown as Series);
+    price.list.splice(price.list.indexOf(made.ema as FakeSeries), 1);
+    stack.sync([
+      pane(
+        null,
+        price,
+        order().filter(({ id }) => id !== 'ema'),
+      ),
+    ]);
+    expect(stack.hovered()).toBeNull();
+  });
+
   it('takes the pointer for the front of the pane while it is on a drawing, and only there', () => {
     stack.sync([pane(null, price, order())]);
     const hits = () =>

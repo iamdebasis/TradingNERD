@@ -42,6 +42,7 @@ import {
   MAX_DRAWINGS_PER_SYMBOL,
   type MeasurerTool,
   moveItems,
+  moveSeries,
   newDrawingId,
   newGroupId,
   nextGroupName,
@@ -51,6 +52,9 @@ import {
   renameGroup,
   reorderDrawings,
   reorderItems,
+  reorderSeries,
+  type SeriesMove,
+  type StackItem,
   type StackSeries,
   type TableCell,
   type TableLine,
@@ -369,6 +373,22 @@ interface TypingSession {
   before: readonly Drawing[];
 }
 
+/** Places in the paint order by the id of what has them, the candles' core's BARS_ID (§4.47). */
+type Places = ReadonlyMap<string, number>;
+
+/**
+ * An undo step: the drawings as they were, and, for a move of the candles or an indicator, the
+ * places they had (§4.47).
+ */
+interface Step {
+  drawings: readonly Drawing[];
+  places: Places | null;
+}
+
+/** The places now of the series `changed` names. */
+const placesOf = (series: readonly StackSeries[], changed: Places): Places =>
+  new Map(series.filter(({ id }) => changed.has(id)).map(({ id, z }) => [id, z]));
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -394,8 +414,10 @@ export class DrawingStore {
   private readonly panes: () => ReadonlySet<string>;
   /** The candles and the indicators, which share the drawings' paint order (§4.46). */
   readonly series: () => readonly StackSeries[];
-  private past: (readonly Drawing[])[] = [];
-  private future: (readonly Drawing[])[] = [];
+  /** Gives the candles and the indicators new places, by id (§4.47). */
+  private readonly setPlaces: (places: Places) => void;
+  private past: Step[] = [];
+  private future: Step[] = [];
   private loading: AbortController | null = null;
   /** Edits made before the symbol's drawings came: kept on top of them once they do. */
   private early: Drawing[] | null = null;
@@ -430,12 +452,14 @@ export class DrawingStore {
     schedule: Later = later,
     styles: Pick<ToolStyles, 'remember' | 'set'> | null = null,
     series: () => readonly StackSeries[] = () => [BARS],
+    setPlaces: (places: Places) => void = () => {},
   ) {
     this.api = api;
     this.panes = panes;
     this.later = schedule;
     this.styles = styles;
     this.series = series;
+    this.setPlaces = setPlaces;
     this.value = {
       symbol: null,
       drawings: [],
@@ -884,6 +908,40 @@ export class DrawingStore {
     if (drawings !== this.value.drawings) this.apply(drawings, true);
   }
 
+  // ---- the candles and the indicators in the paint order (§4.47) ----
+
+  /** Visual order for the candles or an indicator: one undo step when anything moves. */
+  reorderSeries(id: string, move: VisualOrderMove): void {
+    this.applySeries((drawings, series) => reorderSeries(drawings, id, move, series));
+  }
+
+  /**
+   * The candles' or an indicator's row dragged in the Object tree, to just behind `behind`, or to
+   * its pane's front with null: one undo step.
+   */
+  moveSeries(id: string, behind: StackItem | null): void {
+    this.applySeries((drawings, series) => moveSeries(drawings, id, behind, series));
+  }
+
+  /**
+   * A move of the candles or an indicator, one undo step with the places it had before (ours: no
+   * source says whether TradingView's can be undone; provisional, §11). The drawings are saved
+   * only when one had to make room.
+   */
+  private applySeries(
+    move: (drawings: readonly Drawing[], series: readonly StackSeries[]) => SeriesMove | null,
+  ): void {
+    this.endTyping();
+    const before = this.value.drawings;
+    const series = this.series();
+    const moved = move(before, series);
+    if (!moved) return;
+    this.pushStep({ drawings: before, places: placesOf(series, moved.places) });
+    this.setPlaces(moved.places);
+    this.commit({ ...this.value, drawings: moved.drawings, ...this.undoFlags() });
+    if (moved.drawings !== before) this.settle();
+  }
+
   /**
    * Typing starts in a drawing's text on the chart (D5a): a Text just placed (`added`), which
    * joins the group its tool was chosen in as any drawing made with a tool does and brings the
@@ -1034,21 +1092,24 @@ export class DrawingStore {
 
   undo(): void {
     this.endTyping();
-    const previous = this.past.pop();
-    if (!previous) return;
-    this.future.push(this.value.drawings);
-    this.commit({ ...this.value, drawings: previous, ...this.undoFlags() });
-    this.queueSave();
-    this.dropBlanks();
+    this.stepBack(this.past, this.future);
   }
 
   redo(): void {
     this.endTyping();
-    const next = this.future.pop();
-    if (!next) return;
-    this.past.push(this.value.drawings);
-    this.commit({ ...this.value, drawings: next, ...this.undoFlags() });
-    this.queueSave();
+    this.stepBack(this.future, this.past);
+  }
+
+  /** The latest of one list of steps put back, what it takes the place of kept on the other. */
+  private stepBack(from: Step[], to: Step[]): void {
+    const step = from.pop();
+    if (!step) return;
+    const { drawings, places } = step;
+    const now = this.value.drawings;
+    to.push({ drawings: now, places: places && placesOf(this.series(), places) });
+    if (places) this.setPlaces(places);
+    this.commit({ ...this.value, drawings, ...this.undoFlags() });
+    if (drawings !== now) this.queueSave();
     this.dropBlanks();
   }
 
@@ -1241,8 +1302,17 @@ export class DrawingStore {
     const gone = new Set(ids);
     const keep = (list: readonly Drawing[]) =>
       list.filter((drawing) => drawing.pane === null || !gone.has(drawing.pane));
-    this.past = this.past.map(keep);
-    this.future = this.future.map(keep);
+    // Its own places go too, so a new indicator given the same id isn't moved by an undo (§4.47);
+    // a step that was its move alone goes whole, each list's next step being the drawings now.
+    const without = (steps: readonly Step[]): Step[] =>
+      steps.flatMap(({ drawings, places }, i) => {
+        const left = places && new Map([...places].filter(([id]) => !gone.has(id)));
+        const after = steps[i + 1]?.drawings ?? this.value.drawings;
+        if (left?.size === 0 && drawings === after) return [];
+        return [{ drawings: keep(drawings), places: left }];
+      });
+    this.past = without(this.past);
+    this.future = without(this.future);
     // Every other symbol's too, at the gateway, so none comes back on a new indicator given
     // the same id (docs/SPEC.md §11, item 159; D3c); lists not yet saved lose them here.
     for (const lists of [this.pending, this.unsaved]) {
@@ -1255,8 +1325,15 @@ export class DrawingStore {
     }
     void this.sendDrops();
     const drawings = keep(this.value.drawings);
-    if (drawings.length === this.value.drawings.length) return;
-    this.commit({ ...this.value, drawings });
+    if (drawings.length === this.value.drawings.length) {
+      const flags = this.undoFlags();
+      const { canUndo, canRedo } = this.value;
+      if (flags.canUndo !== canUndo || flags.canRedo !== canRedo) {
+        this.commit({ ...this.value, ...flags });
+      }
+      return;
+    }
+    this.commit({ ...this.value, drawings, ...this.undoFlags() });
     this.queueSave();
   }
 
@@ -1357,7 +1434,11 @@ export class DrawingStore {
       this.future = [];
       return;
     }
-    this.past.push(drawings);
+    this.pushStep({ drawings, places: null });
+  }
+
+  private pushStep(step: Step): void {
+    this.past.push(step);
     if (this.past.length > UNDO_LIMIT) this.past.shift();
     this.future = [];
   }
@@ -1513,6 +1594,7 @@ export const drawingStore = new DrawingStore(
   later,
   toolStyles,
   chartSeries,
+  (places) => indicatorStore.setPlaces(places),
 );
 
 // An indicator removed from the chart takes the drawings on its pane with it. A new one brings

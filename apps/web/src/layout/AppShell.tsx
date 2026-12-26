@@ -345,7 +345,12 @@ export function AppShell({ route }: { route: ChartRoute }) {
             style={{ '--bottom-height': `${bottomHeight.width}px` } as CSSProperties}
           >
             <main className={`${styles.panel} ${styles.chart}`} aria-label="Chart">
-              <ChartPane symbol={symbol} resolution={resolution} onInfo={setChartInfo} />
+              <ChartPane
+                symbol={symbol}
+                resolution={resolution}
+                onInfo={setChartInfo}
+                onSettings={() => setSettingsOpen(true)}
+              />
               {prompt !== null && (
                 <IntervalPrompt
                   initial={prompt}
@@ -432,9 +437,11 @@ export function AppShell({ route }: { route: ChartRoute }) {
           {rightPanel === 'objects' && (
             <aside className={`${styles.panel} ${styles.side}`} aria-label="Object tree panel">
               <ObjectTree
+                symbolId={symbol}
                 symbolLabel={treeSymbolLabel(symbol, resolution)}
                 symbol={treeSymbol}
                 resolution={parseResolution(resolution)}
+                onChartSettings={() => setSettingsOpen(true)}
               />
             </aside>
           )}

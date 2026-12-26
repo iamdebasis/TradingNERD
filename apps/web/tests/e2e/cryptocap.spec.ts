@@ -32,7 +32,10 @@ test("TOTAL2's legend and price scale read like TradingView's: names and trillio
   expect(await chartPriceLabel(page, 1.76e12)).toBe('1.76T');
   expect(await chartPriceLabel(page, TOTAL2(1.2955))).toBe('1.04T');
   // CRYPTOCAP's badge, not a coin's logo.
-  await expect(page.locator('[data-book] svg circle')).toHaveAttribute('fill', '#2962FF');
+  await expect(page.locator('[data-field="head"] > :first-child circle')).toHaveAttribute(
+    'fill',
+    '#2962FF',
+  );
 });
 
 test('Sell and Buy show the whole market cap, digit by digit', async ({ page, market }) => {

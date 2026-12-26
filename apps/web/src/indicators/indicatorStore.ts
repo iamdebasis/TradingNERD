@@ -6,6 +6,8 @@ import {
 } from '@tradingnerd/chart';
 import {
   BARS,
+  BARS_ID,
+  BARS_PLACE,
   isPlace,
   isScriptId,
   MAX_SCRIPT_SOURCE,
@@ -29,7 +31,10 @@ import { useSyncExternalStore } from 'react';
 import { readJson, removeKey, writeJson } from '../lib/storage';
 import { compiled, definitionOf } from './definitions';
 
-/** Where the chart's indicators are kept in this browser, like Chart settings (§6.16). */
+/**
+ * Where the chart's indicators are kept in this browser, like Chart settings (§6.16), with the
+ * candles' place among them (§4.47).
+ */
 export const INDICATORS_KEY = 'tn.chart.indicators';
 /** The indicators starred in the Indicators dialog. */
 export const FAVORITES_KEY = 'tn.indicators.favorites';
@@ -50,9 +55,14 @@ export interface ChartIndicators {
   list: readonly ChartIndicator[];
   /** The legend's indicator rows folded away by its arrow. */
   folded: boolean;
+  /**
+   * The candles' place in the paint order (docs/SPEC.md §4.47), one for every symbol, as an
+   * indicator's is: they start in front, and Visual order or the Object tree moves them.
+   */
+  bars: number;
 }
 
-const EMPTY: ChartIndicators = { list: [], folded: false };
+const EMPTY: ChartIndicators = { list: [], folded: false, bars: BARS_PLACE };
 
 /** A script instance's code and where it came from; null if malformed. */
 function sanitizeScript(value: unknown): ChartScript | null {
@@ -130,11 +140,11 @@ function sanitizeIndicator(value: unknown, taken: Set<string>): ChartIndicator |
 }
 
 /**
- * Every indicator with a place of its own in the paint order (docs/SPEC.md §4.46): those stored
- * before it was kept get theirs by their rows, the first on top.
+ * Every indicator with a place of its own in the paint order (docs/SPEC.md §4.46), none at the
+ * candles': those stored before it was kept get theirs by their rows, the first on top.
  */
-function withPlaces(list: readonly ChartIndicator[]): ChartIndicator[] {
-  const taken = new Set<number>();
+function withPlaces(list: readonly ChartIndicator[], bars: number): ChartIndicator[] {
+  const taken = new Set<number>([bars]);
   return list.map((indicator, index) => {
     let z = placeOf(indicator, index);
     if (taken.has(z)) z = veryBack(Math.min(...taken));
@@ -156,17 +166,18 @@ export function sanitizeIndicators(value: unknown): ChartIndicators {
     const indicator = sanitizeIndicator(item, taken);
     if (indicator) list.push(indicator);
   }
-  return { list: withPlaces(list), folded: raw.folded === true };
+  const bars = isPlace(raw.bars) ? raw.bars : BARS_PLACE;
+  return { list: withPlaces(list, bars), folded: raw.folded === true, bars };
 }
 
 /**
  * A new indicator's place: behind everything on the chart, every drawing and indicator before it
- * (every image of TradingView's charts measured: §4.46), or, for an overlay script declared with
- * `behind_chart = false`, in front of it all; its later updates leave it where it is, as Pine
- * applies that once (Pine docs, Z-index).
+ * and the candles, wherever they were moved (every image of TradingView's charts measured:
+ * §4.46), or, for an overlay script declared with `behind_chart = false`, in front of it all; its
+ * later updates leave it where it is, as Pine applies that once (Pine docs, Z-index).
  */
-function newPlace(list: readonly ChartIndicator[], script?: ChartScript): number {
-  const places = list.map(placeOf);
+function newPlace({ list, bars }: ChartIndicators, script?: ChartScript): number {
+  const places = [bars, ...list.map(placeOf)];
   const program = script ? compiled(script.source).program : null;
   const declared = program?.describe(program.defaults());
   return declared?.overlay && !declared.behindChart
@@ -209,7 +220,7 @@ export class IndicatorStore {
       kind,
       settings: defaultSettings(indicatorDefinition(kind)),
       hidden: false,
-      z: newPlace(this.value.list),
+      z: newPlace(this.value),
     };
     this.commit({ ...this.value, list: [...this.value.list, indicator] });
     return id;
@@ -227,7 +238,7 @@ export class IndicatorStore {
       script,
       settings: scriptSettings(script, null),
       hidden: false,
-      z: newPlace(this.value.list, script),
+      z: newPlace(this.value, script),
     };
     this.commit({ ...this.value, list: [...this.value.list, indicator] });
     return id;
@@ -281,6 +292,23 @@ export class IndicatorStore {
     }));
   }
 
+  /**
+   * New places in the paint order, by id (the candles' core's BARS_ID): Visual order, a drag in
+   * the Object tree, or an undo of one (docs/SPEC.md §4.47). Those of indicators gone are passed
+   * over.
+   */
+  setPlaces(places: ReadonlyMap<string, number>): void {
+    const bars = places.get(BARS_ID) ?? this.value.bars;
+    let changed = bars !== this.value.bars;
+    const list = this.value.list.map((indicator) => {
+      const z = places.get(indicator.id);
+      if (z === undefined || z === indicator.z) return indicator;
+      changed = true;
+      return { ...indicator, z };
+    });
+    if (changed) this.commit({ ...this.value, list, bars });
+  }
+
   /** Each pane's height as a share of the price pane's, by indicator id, after a drag. */
   setPaneHeights(heights: Record<string, number>): void {
     let changed = false;
@@ -309,7 +337,8 @@ export class IndicatorStore {
 
   private commit(next: ChartIndicators): void {
     this.value = sanitizeIndicators({ version: INDICATORS_VERSION, ...next });
-    if (this.value.list.length === 0 && !this.value.folded) removeKey(INDICATORS_KEY);
+    const { list, folded, bars } = this.value;
+    if (list.length === 0 && !folded && bars === BARS_PLACE) removeKey(INDICATORS_KEY);
     else writeJson(INDICATORS_KEY, { version: INDICATORS_VERSION, ...this.value });
     for (const listener of [...this.listeners]) listener();
   }
@@ -323,7 +352,7 @@ export const indicatorStore = new IndicatorStore();
  * indicators where they're painted, the price pane or one of their own.
  */
 export const chartSeries = (): readonly StackSeries[] => [
-  BARS,
+  { ...BARS, z: indicatorStore.get().bars },
   ...indicatorStore.get().list.map((indicator, index) => ({
     id: indicator.id,
     pane: definitionOf(indicator).placement === 'pane' ? indicator.id : null,

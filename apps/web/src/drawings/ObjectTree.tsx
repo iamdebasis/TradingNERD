@@ -1,5 +1,6 @@
 import { placeOf } from '@tradingnerd/chart';
 import {
+  BARS_ID,
   type Drawing,
   type GroupItem,
   groupMembers,
@@ -20,11 +21,10 @@ import {
   useState,
 } from 'react';
 import { chartSettings, useChartSettings } from '../chart/chartSettings';
+import { seriesEntries } from '../chart/SeriesMenu';
 import { definitionOf } from '../indicators/definitions';
-import { hasSource } from '../indicators/IndicatorLegend';
 import { EyeCrossedIcon, EyeIcon, TrashIcon as RowTrashIcon } from '../indicators/icons';
 import { indicatorStore, useIndicators } from '../indicators/indicatorStore';
-import { pineStore } from '../pine/pineStore';
 import { PopupMenu, type PopupMenuEntry } from '../watchlist/PopupMenu';
 import { drawingEntries, groupEntries } from './DrawingMenu';
 import { drawingStore, useDrawings } from './drawingStore';
@@ -34,14 +34,10 @@ import {
   FolderIcon,
   FolderPlusIcon,
   FoldIcon,
-  HideIcon,
   IndicatorRowIcon,
   ManageDrawingsIcon,
   RowPadlockIcon,
   SeriesIcon,
-  SettingsIcon,
-  ShowIcon,
-  TrashIcon,
 } from './icons';
 import { ManageDrawingsDialog } from './ManageDrawingsDialog';
 import styles from './ObjectTree.module.css';
@@ -52,6 +48,7 @@ import {
   type ItemRow,
   isItemRow,
   itemOf,
+  seriesOf,
   type TreeDrag,
   type TreeDrop,
   type TreeIndicator,
@@ -77,11 +74,13 @@ export const LEVEL_INDENT_PX = 36;
 type Menu =
   | { kind: 'items'; x: number; y: number; items: readonly GroupItem[] }
   | { kind: 'group'; x: number; y: number; id: string }
-  | { kind: 'indicator'; x: number; y: number; id: string };
+  /** The symbol's (the candles' core's BARS_ID) or an indicator's (§4.47). */
+  | { kind: 'series'; x: number; y: number; id: string };
 
 interface Drag {
+  /** Empty while the symbol's row or an indicator's is dragged, which goes alone (§4.47). */
   items: readonly GroupItem[];
-  row: ItemRow;
+  row: TreeRow;
   /** Where the dragged row's copy is drawn, following the pointer. */
   left: number;
   top: number;
@@ -109,26 +108,34 @@ const groupsAround = (row: ItemRow) => (row.kind === 'group' ? row.path.slice(0,
  * inside it lighter (TradingView's blog images, 2021 and 2026). Under the pointer a row offers
  * its padlock, eye (Hide or Show) and trash (Remove); a drawing hidden on the chart's interval by
  * its Visibility tab shows an orange crossed eye. Dragging rows changes their visual order, across
- * the bars and the indicators too, into groups and out of them; the selected row clicked again is renamed; a double
- * click opens the settings; a right-click opens the tree's menu.
+ * the bars and the indicators too, into groups and out of them; the symbol's row and an
+ * indicator's are dragged the same way, one at a time and never into a group (§4.47). The selected
+ * row clicked again is renamed; a double click opens the settings; a right-click opens the row's
+ * menu.
  */
 export function ObjectTree({
+  symbolId,
   symbolLabel,
   symbol,
   resolution,
+  onChartSettings,
 }: {
+  /** The chart's symbol. */
+  symbolId: string;
   /** The symbol's row: "XRPUSDT · BINANCE, 1D". */
   symbolLabel: string;
   /** For the indicators' names ("Vol · XRP"). */
   symbol: SymbolContext;
   /** The chart's interval, for Visibility on intervals and the rows hidden on it. */
   resolution: Resolution | null;
+  /** Opens Chart settings, the symbol's Settings… (§4.47). */
+  onChartSettings(): void;
 }) {
   const { drawings, selection, picked, prefs } = useDrawings();
   /** The symbol's bars hidden by its row's eye (D3c3). */
   const { seriesHidden } = useChartSettings();
   const { folded } = useObjectTree();
-  const indicatorList = useIndicators().list;
+  const { list: indicatorList, bars } = useIndicators();
   const templates = useTemplates();
   const indicators = useMemo(
     (): TreeIndicator[] =>
@@ -145,8 +152,8 @@ export function ObjectTree({
     [indicatorList, symbol],
   );
   const rows = useMemo(
-    () => treeRows(drawings, indicators, symbolLabel, folded),
-    [drawings, indicators, symbolLabel, folded],
+    () => treeRows(drawings, indicators, symbolLabel, folded, bars),
+    [drawings, indicators, symbolLabel, folded, bars],
   );
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
@@ -333,14 +340,9 @@ export function ObjectTree({
     window.clearTimeout(renameTimer.current);
     const at = { x: event.clientX, y: event.clientY };
     anchor.current = row.key;
-    if (row.kind === 'symbol') {
-      // TradingView's menu for it isn't documented: none yet (provisional, §11).
+    if (!isItemRow(row)) {
       selectOnly(row);
-      return;
-    }
-    if (row.kind === 'indicator') {
-      selectOnly(row);
-      setMenu({ kind: 'indicator', ...at, id: row.id });
+      setMenu({ kind: 'series', ...at, id: seriesOf(row) ?? '' });
       return;
     }
     const current = pickedNow();
@@ -363,7 +365,7 @@ export function ObjectTree({
 
   const onPointerDown = (row: TreeRow, event: ReactPointerEvent) => {
     dragged.current = false;
-    if (event.button !== 0 || !isItemRow(row) || renaming !== null) return;
+    if (event.button !== 0 || renaming !== null) return;
     if (event.ctrlKey || event.metaKey || event.shiftKey) return;
     const list = listRef.current;
     const element = event.currentTarget as HTMLElement;
@@ -373,13 +375,16 @@ export function ObjectTree({
     const shown = rows;
     const chosen = rowState(row) !== null;
     const paneOf = (item: GroupItem) => drawingStore.itemDrawings([item])[0]?.pane;
-    const items = (chosen ? pickedNow() : [itemOf(row)]).filter(
-      (item) => paneOf(item) === row.pane,
-    );
+    /** The candles' or the indicator's id, when it's one of them that's dragged. */
+    const series = seriesOf(row);
+    const items = isItemRow(row)
+      ? (chosen ? pickedNow() : [itemOf(row)]).filter((item) => paneOf(item) === row.pane)
+      : [];
     const info: TreeDrag = {
       pane: row.pane,
       items: new Set(items.map(itemKey)),
       groups: new Set(items.filter((item) => item.kind === 'group').map((item) => item.id)),
+      series: series !== null,
     };
     let moving = false;
     let latest: Drag | null = null;
@@ -392,8 +397,8 @@ export function ObjectTree({
         window.clearTimeout(renameTimer.current);
         // The row dragged is selected, as TradingView's is.
         if (!chosen) {
-          if (isHiddenDrawing(row)) selectOnly(row);
-          else pick([itemOf(row)]);
+          if (isItemRow(row) && !isHiddenDrawing(row)) pick([itemOf(row)]);
+          else selectOnly(row);
         }
       }
       const area = list.getBoundingClientRect();
@@ -418,7 +423,10 @@ export function ObjectTree({
       if (!moving) return;
       dragged.current = true;
       setDrag(null);
-      if (drop && latest?.drop) drawingStore.moveItems(latest.items, latest.drop.target);
+      if (!drop || !latest?.drop) return;
+      const { target } = latest.drop;
+      if (series !== null) drawingStore.moveSeries(series, target.behind);
+      else drawingStore.moveItems(latest.items, target);
     };
     const up = () => end(true);
     const cancel = () => end(false);
@@ -483,32 +491,16 @@ export function ObjectTree({
         onSettings: () => settingsOf([{ kind: 'group', id }]),
       });
     }
-    const indicator = indicatorList.find((item) => item.id === menu.id);
-    if (!indicator) return [];
-    return [
-      ...(hasSource(indicator)
-        ? [
-            { label: 'Source code…', onSelect: () => pineStore.openIndicator(indicator) },
-            'separator' as const,
-          ]
-        : []),
-      {
-        label: indicator.hidden ? 'Show' : 'Hide',
-        icon: indicator.hidden ? <ShowIcon /> : <HideIcon />,
-        onSelect: () => indicatorStore.setHidden(indicator.id, !indicator.hidden),
-      },
-      {
-        label: 'Remove',
-        icon: <TrashIcon />,
-        onSelect: () => indicatorStore.remove(indicator.id),
-      },
-      'separator',
-      {
-        label: 'Settings…',
-        icon: <SettingsIcon />,
-        onSelect: () => objectTreeStore.ask({ kind: 'indicator-settings', id: indicator.id }),
-      },
-    ];
+    const { id } = menu;
+    return seriesEntries({
+      id,
+      symbol: symbolId,
+      indicators: indicatorList,
+      onSettings: () =>
+        id === BARS_ID
+          ? onChartSettings()
+          : objectTreeStore.ask({ kind: 'indicator-settings', id }),
+    });
   };
   const items = menuItems();
   // Its drawings gone while it's open (Delete, another tab): it closes, not to come back on undo.

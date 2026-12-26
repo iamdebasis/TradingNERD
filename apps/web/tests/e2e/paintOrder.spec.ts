@@ -15,8 +15,9 @@ import {
 /**
  * The chart's paint order (docs/SPEC.md §4.46, §5.27): the candles in front, the drawings behind
  * them and over the indicators, in one stack the Object tree lists front first; what the pointer
- * is on over everything, then what's selected. Checked by pixels: opaque boxes and thick lines
- * laid across the same candle.
+ * is on over everything, then what's selected. The candles and the indicators moved themselves, by
+ * their menus' Visual order or their rows in the Object tree (§4.47). Checked by pixels: opaque
+ * boxes and thick lines laid across the same candle.
  */
 
 const SYMBOL = 'BINANCE:XRPUSDT';
@@ -616,4 +617,490 @@ async function hideAll(page: Page, hidden: boolean): Promise<void> {
     chart.setDrawingSettings({ hideAll });
   }, hidden);
   await settle(page);
+}
+
+// ---- the candles and the indicators moved themselves (§4.47) ----
+
+/** The chart with a box on a yellow script's lines, and the spots `shown` reads. */
+async function boxOnLines(page: Page, market: { drawings: Map<string, Drawing[]> }) {
+  await keepIndicators(page, [{ source: linesScript('Lines', '#FFFF00', 4) }]);
+  await openChart(page);
+  await settled(page, 1);
+  const { inside, outside, bars } = await twoBars(page);
+  market.drawings.set(SYMBOL, [box('b', bars, inside)]);
+  await page.reload();
+  await openChart(page);
+  await settled(page, 1);
+  await expect.poll(async () => (await drawingsOf(page)).length).toBe(1);
+  const spots = [
+    // In the box: its candle, and the indicator's upper line. Clear of it: the same two.
+    await onChart(page, inside, middle(bars[inside] as Bar)),
+    await onChart(page, inside, middle(bars[inside] as Bar) + OVER),
+    await onChart(page, outside, middle(bars[outside] as Bar)),
+    await onChart(page, outside, middle(bars[outside] as Bar) + OVER),
+  ];
+  const colors = async () => {
+    await away(page);
+    return shown(page, spots);
+  };
+  /** On the upper line, clear of the spots' own bar. */
+  const line = await onChart(page, outside + 2, middle(bars[outside + 2] as Bar) + OVER);
+  return { inside, outside, bars, spots, colors, line };
+}
+
+const legend = (page: Page) => page.locator('[data-field="head"]');
+const symbolMenu = (page: Page) => page.getByRole('menu', { name: 'Symbol' });
+const indicatorMenu = (page: Page) => page.getByRole('menu', { name: 'Indicator' });
+const itemsOf = (menu: ReturnType<typeof symbolMenu>) => menu.locator(':scope > [role="menuitem"]');
+
+/** Opens the symbol's menu by the "…" its title shows under the pointer. */
+async function openSymbolMenu(page: Page): Promise<void> {
+  await legend(page).hover();
+  await legend(page).getByRole('button', { name: 'More' }).click();
+  await expect(symbolMenu(page)).toBeVisible();
+}
+
+/** Visual order, in the menu open now. */
+async function chooseOrder(menu: ReturnType<typeof symbolMenu>, choice: string): Promise<void> {
+  await menu.getByRole('menuitem', { name: 'Visual order' }).hover();
+  await menu.page().getByRole('menuitem', { name: choice, exact: true }).click();
+  await expect(menu).toBeHidden();
+}
+
+test('moves the candles with Visual order, from the title’s “…” and by a right-click on one; undone, kept, and the same on another symbol', async ({
+  page,
+  market,
+}) => {
+  const { outside, bars, spots, colors } = await boxOnLines(page, market);
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  await openSymbolMenu(page);
+  await expect(itemsOf(symbolMenu(page))).toHaveText([
+    /^Add alert on XRPUSDT…/,
+    'Visual order',
+    'Hide',
+    'Settings…',
+  ]);
+  // In front already: only back.
+  await symbolMenu(page).getByRole('menuitem', { name: 'Visual order' }).hover();
+  for (const [name, on] of [
+    ['Bring to front', false],
+    ['Bring forward', false],
+    ['Send backward', true],
+    ['Send to back', true],
+  ] as const) {
+    const item = page.getByRole('menuitem', { name, exact: true });
+    await (on ? expect(item).toBeEnabled() : expect(item).toBeDisabled());
+  }
+  // One step back: under the box, over the script.
+  await page.getByRole('menuitem', { name: 'Send backward', exact: true }).click();
+  await expect.poll(colors).toEqual(['box', 'box', 'candle', 'yellow']);
+  await openTree(page);
+  await expect.poll(() => rowKeys(page)).toEqual(['d:b', 'symbol', 'i:script-1']);
+  // To the back from a right-click on a candle, clear of the crosshair's lines over the spots.
+  const candle = await candleBy(page, bars, outside, spots);
+  await page.mouse.click(candle.x, candle.y, { button: 'right' });
+  await chooseOrder(symbolMenu(page), 'Send to back');
+  await expect.poll(colors).toEqual(['box', 'box', 'yellow', 'yellow']);
+  await expect.poll(() => rowKeys(page)).toEqual(['d:b', 'i:script-1', 'symbol']);
+  // Undo and redo, a step at a time.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(colors).toEqual(['box', 'box', 'candle', 'yellow']);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect.poll(colors).toEqual(['box', 'box', 'yellow', 'yellow']);
+  // The pointer on a candle still lifts them all over the rest.
+  const there = await candleBy(page, bars, outside, spots);
+  await page.mouse.move(there.x, there.y);
+  await expect.poll(async () => (await shown(page, spots))[2]).toBe('candle');
+  // Kept in this browser through a reload, no drawing saved for it.
+  await page.reload();
+  await openChart(page);
+  await settled(page, 1);
+  await expect.poll(async () => (await drawingsOf(page)).length).toBe(1);
+  await expect.poll(colors).toEqual(['box', 'box', 'yellow', 'yellow']);
+  expect(market.drawingSaves).toEqual([]);
+  // One place for every symbol: another one's candles are behind the script too.
+  const panels = page.getByRole('navigation', { name: 'Panels' });
+  await panels.getByRole('button', { name: 'Watchlist' }).click();
+  await page
+    .getByRole('complementary', { name: 'Watchlist' })
+    .getByRole('button', { name: 'LINKUSDT', exact: true })
+    .click();
+  await openTree(page);
+  await expect(rowOf(page, 'symbol')).toContainText('LINKUSDT');
+  await expect.poll(() => rowKeys(page)).toEqual(['i:script-1', 'symbol']);
+});
+
+test('moves an indicator with Visual order, from its row’s “…” and by a right-click on its line', async ({
+  page,
+  market,
+}) => {
+  const { colors, line } = await boxOnLines(page, market);
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  const row = page.locator('[data-indicator="script-1"]');
+  await row.hover();
+  await expect(row.getByRole('button')).toHaveText(['Lines', '', '', '', '', '']);
+  // The last of its buttons.
+  await expect(row.getByRole('button').last()).toHaveAttribute('aria-label', 'More');
+  const more = row.getByRole('button', { name: 'More' });
+  await more.click();
+  await expect(itemsOf(indicatorMenu(page))).toHaveText([
+    'Visual order',
+    'Source code…',
+    'Hide',
+    'Remove',
+    'Object Tree…',
+    'Settings…',
+  ]);
+  // Its row keeps its buttons while its menu is open, by itself: Safari gives a button pressed no
+  // focus. The "…" pressed again closes it.
+  await away(page);
+  await more.blur();
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(indicatorMenu(page)).toBeHidden();
+  await more.click();
+  await chooseOrder(indicatorMenu(page), 'Bring to front');
+  await expect.poll(colors).toEqual(['yellow', 'yellow', 'yellow', 'yellow']);
+  // A right-click on its line: one step back, behind the candles.
+  await page.mouse.click(line.x, line.y, { button: 'right' });
+  await chooseOrder(indicatorMenu(page), 'Send backward');
+  await expect.poll(colors).toEqual(['candle', 'yellow', 'candle', 'yellow']);
+  // A right-click on its name opens it too.
+  await row.getByRole('button', { name: 'Lines' }).click({ button: 'right' });
+  await chooseOrder(indicatorMenu(page), 'Send to back');
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(colors).toEqual(['candle', 'yellow', 'candle', 'yellow']);
+  // Its Hide, its settings, the Object tree.
+  await row.getByRole('button', { name: 'Lines' }).click({ button: 'right' });
+  await indicatorMenu(page).getByRole('menuitem', { name: 'Hide' }).click();
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', expect.stringMatching(/^\d/)]);
+  await row.getByRole('button', { name: 'Lines' }).click({ button: 'right' });
+  await indicatorMenu(page).getByRole('menuitem', { name: 'Show' }).click();
+  await expect.poll(colors).toEqual(['candle', 'yellow', 'candle', 'yellow']);
+  await page.mouse.click(line.x, line.y, { button: 'right' });
+  await indicatorMenu(page).getByRole('menuitem', { name: 'Settings…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Lines' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.mouse.click(line.x, line.y, { button: 'right' });
+  await indicatorMenu(page).getByRole('menuitem', { name: 'Object Tree…' }).click();
+  await expect(treePanel(page)).toBeVisible();
+  await expect.poll(() => rowKeys(page)).toEqual(['symbol', 'i:script-1', 'd:b']);
+  // Removed from the menu: it goes, and its menu with it.
+  await page.mouse.click(line.x, line.y, { button: 'right' });
+  await indicatorMenu(page).getByRole('menuitem', { name: 'Remove' }).click();
+  await expect.poll(() => rowKeys(page)).toEqual(['symbol', 'd:b']);
+  await expect(indicatorMenu(page)).toBeHidden();
+});
+
+test('opens a drawing’s menu over the candle or the line under it, and none for the bare chart or a tool in hand', async ({
+  page,
+  market,
+}) => {
+  const { inside, outside, bars, spots, line } = await boxOnLines(page, market);
+  const at = middle(bars[inside] as Bar);
+  const inBox = await candleBy(page, bars, inside, spots);
+  await page.mouse.click(inBox.x, inBox.y, { button: 'right' });
+  await expect(page.getByRole('menu', { name: 'Drawing' })).toBeVisible();
+  expect(await selectionOf(page)).toEqual(['b']);
+  await page.keyboard.press('Escape');
+  // The candles' own menu lets the drawing go, as TradingView selects one or the other.
+  const candle = await candleBy(page, bars, outside, spots);
+  await page.mouse.click(candle.x, candle.y, { button: 'right' });
+  await expect(symbolMenu(page)).toBeVisible();
+  await expect.poll(() => selectionOf(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(symbolMenu(page)).toBeHidden();
+  // Nothing under the pointer.
+  const bare = await onChart(page, inside, at + 0.3);
+  await page.mouse.click(bare.x, bare.y, { button: 'right' });
+  await settle(page);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  // A tool in hand: a right-click on the line puts it down, as before.
+  await page.keyboard.press('Alt+KeyT');
+  await page.mouse.click(line.x, line.y, { button: 'right' });
+  await settle(page);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+});
+
+test('drags the symbol’s row and an indicator’s in the Object tree, past a group but never into it', async ({
+  page,
+  market,
+}) => {
+  const { bars, inside, colors } = await boxOnLines(page, market);
+  const groups = [{ id: 'g', name: 'Group 1' }];
+  const [b] = market.drawings.get(SYMBOL) ?? [];
+  if (!b) throw new Error('no box');
+  market.drawings.set(SYMBOL, [
+    { ...box('c', bars, inside - 25), groups, z: b.z - 1 },
+    { ...b, groups },
+  ]);
+  await page.reload();
+  await openChart(page);
+  await settled(page, 1);
+  await openTree(page);
+  await expect.poll(() => rowKeys(page)).toEqual(['symbol', 'g:g', 'd:b', 'd:c', 'i:script-1']);
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+
+  // Held over the group's row and its drawings: no place there.
+  const from = await middleOf(page, 'symbol');
+  const over = await middleOf(page, 'd:b');
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(over.x, over.y - 6, { steps: 6 });
+  await expect(rowOf(page, 'symbol')).toHaveAttribute('data-selected', 'self');
+  await expect(treePanel(page).locator('[data-drop], [data-into]')).toHaveCount(0);
+  const group = await middleOf(page, 'g:g');
+  await page.mouse.move(group.x, group.y);
+  await expect(treePanel(page).locator('[data-into]')).toHaveCount(0);
+  // At its own place: the line shows, as TradingView's does, and nothing moves.
+  await page.mouse.move(from.x + 10, from.y - 6);
+  await expect(rowOf(page, 'symbol')).toHaveAttribute('data-drop', 'before');
+  // After the group's last row: between it and the script, the line from the left edge.
+  const last = await middleOf(page, 'd:c');
+  await page.mouse.move(last.x + 100, last.y + 9);
+  await expect(rowOf(page, 'i:script-1')).toHaveAttribute('data-drop', 'before');
+  expect(
+    await rowOf(page, 'i:script-1').evaluate((row) => {
+      const line = getComputedStyle(row, '::after');
+      return [line.height, line.left, line.backgroundColor];
+    }),
+  ).toEqual(['2px', '22px', 'rgb(41, 98, 255)']);
+  await page.mouse.up();
+  await expect.poll(() => rowKeys(page)).toEqual(['g:g', 'd:b', 'd:c', 'symbol', 'i:script-1']);
+  await expect.poll(colors).toEqual(['box', 'box', 'candle', 'yellow']);
+
+  // The indicator to the front; the drag escaped first moves nothing.
+  const script = await middleOf(page, 'i:script-1');
+  const top = await middleOf(page, 'g:g');
+  await page.mouse.move(script.x, script.y);
+  await page.mouse.down();
+  await page.mouse.move(top.x, top.y - 9, { steps: 6 });
+  await expect(rowOf(page, 'g:g')).toHaveAttribute('data-drop', 'before');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await settle(page);
+  expect(await rowKeys(page)).toEqual(['g:g', 'd:b', 'd:c', 'symbol', 'i:script-1']);
+  await dragRow(page, 'i:script-1', 'g:g', 'before');
+  await expect.poll(() => rowKeys(page)).toEqual(['i:script-1', 'g:g', 'd:b', 'd:c', 'symbol']);
+  await expect.poll(colors).toEqual(['yellow', 'yellow', 'yellow', 'yellow']);
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rowKeys(page)).toEqual(['symbol', 'g:g', 'd:b', 'd:c', 'i:script-1']);
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  expect(market.drawingSaves).toEqual([]);
+
+  // The symbol's row menu: the chart's, and Settings… opens Chart settings.
+  await rowOf(page, 'symbol').click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Object tree' });
+  await expect(itemsOf(menu)).toHaveText([
+    /^Add alert on XRPUSDT…/,
+    'Visual order',
+    'Hide',
+    'Settings…',
+  ]);
+  await menu.getByRole('menuitem', { name: 'Settings…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await visualOrder(page, 'symbol', 'Send to back');
+  await expect.poll(() => rowKeys(page)).toEqual(['g:g', 'd:b', 'd:c', 'i:script-1', 'symbol']);
+});
+
+test('keeps the price axis the symbol’s, and another pane’s vertical line behind the candles or over them, wherever they’re moved', async ({
+  page,
+  market,
+}) => {
+  // A script of its own decimals on the price pane, and RSI in a pane of its own.
+  await keepIndicators(page, [
+    {
+      source:
+        '//@version=6\nindicator("Whole", overlay = true, precision = 0)\nplot(hl2, "Middle", display = display.pane)\n',
+    },
+    { kind: 'rsi' },
+  ]);
+  await openChart(page);
+  await settled(page, 2);
+  const { outside, bars } = await twoBars(page);
+  // RSI alone in its pane: nowhere to go.
+  const rsi = page.locator('[data-indicator="rsi-1"]');
+  await rsi.getByRole('button').first().click({ button: 'right' });
+  await indicatorMenu(page).getByRole('menuitem', { name: 'Visual order' }).hover();
+  for (const name of ['Bring to front', 'Send to back', 'Bring forward', 'Send backward']) {
+    await expect(page.getByRole('menuitem', { name, exact: true })).toBeDisabled();
+  }
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(indicatorMenu(page)).toBeHidden();
+  const line = newDrawing(
+    'v',
+    'vertical-line',
+    [{ time: (bars[outside] as Bar).time, price: 50 }],
+    'rsi-1',
+  );
+  market.drawings.set(SYMBOL, [
+    { ...line, style: { ...line.style, color: '#0000FF', width: 4 } } as Drawing,
+  ]);
+  await page.reload();
+  await openChart(page);
+  await settled(page, 2);
+  await expect.poll(async () => (await drawingsOf(page)).length).toBe(1);
+  // Its candle's body beside the script's line, and the line clear of the candle.
+  const { open, close, high } = bars[outside] as Bar;
+  const quarter = (Math.max(open, close) + middle(bars[outside] as Bar)) / 2;
+  const spots = [await onChart(page, outside, quarter), await onChart(page, outside, high + 0.05)];
+  const colors = async () => {
+    await away(page);
+    return shown(page, spots);
+  };
+  const axis = async () => {
+    const { paneWidth, paneHeight, priceAxisWidth } = await chartState(page);
+    const origin = await paneOrigin(page);
+    await away(page);
+    await settle(page);
+    return PNG.sync.read(
+      await page.screenshot({
+        clip: { x: origin.x + paneWidth, y: origin.y, width: priceAxisWidth, height: paneHeight },
+      }),
+    );
+  };
+  const same = (a: PNG, b: PNG) => a.width === b.width && a.data.equals(b.data);
+  await expect.poll(colors).toEqual(['candle', 'box']);
+  const before = await axis();
+  // Behind everything on their own pane: still over a line of another pane's behind them.
+  await openSymbolMenu(page);
+  await chooseOrder(symbolMenu(page), 'Send to back');
+  await openTree(page);
+  await expect
+    .poll(() => rowKeys(page))
+    .toEqual(['i:script-1', 'symbol', expect.stringMatching(/^(i:rsi-1|d:v)$/), expect.anything()]);
+  await expect.poll(colors).toEqual(['box', 'box']);
+  expect(same(before, await axis())).toBe(true);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(colors).toEqual(['candle', 'box']);
+  expect(same(before, await axis())).toBe(true);
+});
+
+test('gives the title TradingView’s box and “…” under the pointer, the chart’s wheel and clicks still reaching it there', async ({
+  page,
+}) => {
+  await openChart(page);
+  const head = legend(page);
+  const more = head.getByRole('button', { name: 'More' });
+  const pill = page.locator('[data-field="status"]');
+  await away(page);
+  await expect(more).toHaveCSS('opacity', '0');
+  const boxAt = async () => {
+    const h = await head.boundingBox();
+    const m = await more.boundingBox();
+    if (!h || !m) throw new Error('no title');
+    return { h, m };
+  };
+  const { h, m } = await boxAt();
+  // As measured: the "…" 28 × 22, 4 px after the title; the box 1 px more round it, 5 px left of
+  // the logo, 24 px tall.
+  expect(m.x - (h.x + h.width)).toBeCloseTo(4, 1);
+  expect([m.width, m.height]).toEqual([28, 22]);
+  const values = await page.locator('[data-field="open"]').boundingBox();
+  await head.hover();
+  await expect(more).toHaveCSS('opacity', '1');
+  // It stays while its menu is open, the pointer elsewhere and no focus on it (Safari's way).
+  await more.click();
+  await expect(symbolMenu(page)).toBeVisible();
+  await away(page);
+  await more.blur();
+  await expect(more).toHaveCSS('opacity', '1');
+  await more.click();
+  await expect(symbolMenu(page)).toBeHidden();
+  const outline = await head.evaluate((element) => {
+    const { width, height, top, left, borderTopWidth } = getComputedStyle(element, '::before');
+    return { width, height, top, left, borderTopWidth };
+  });
+  expect(outline).toEqual({
+    width: outline.width,
+    height: '24px',
+    top: '-3px',
+    left: '-5px',
+    borderTopWidth: '1px',
+  });
+  expect(Number.parseFloat(outline.width)).toBeCloseTo(h.width + 38, 1);
+  // Its three rings 6 px apart, 4.2 px across with their line, on whole pixels.
+  const rings = await more.locator('circle').evaluateAll((circles) =>
+    circles.map((circle) => {
+      const { x, y, width } = circle.getBoundingClientRect();
+      return { x: x + width / 2, y: y + width / 2, across: width + 1 };
+    }),
+  );
+  expect(rings.map(({ x }) => x - m.x)).toEqual([8, 14, 20]);
+  for (const { across } of rings) expect(across).toBeCloseTo(4.2, 1);
+  // It covers the pill rather than moving what follows.
+  const p = await pill.boundingBox();
+  if (!p) throw new Error('no pill');
+  const covered = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.ariaLabel,
+    { x: p.x + p.width / 2, y: p.y + p.height / 2 },
+  );
+  expect(covered).toBe('More');
+  expect(await page.locator('[data-field="open"]').boundingBox()).toEqual(values);
+
+  // The wheel over the title zooms the chart, and a sideways one pans it.
+  const range = async () => (await chartState(page)).logicalRange;
+  const first = await range();
+  await page.mouse.wheel(0, -200);
+  await expect.poll(async () => (await range())?.from).toBeGreaterThan(first?.from ?? 0);
+  const zoomed = await range();
+  await page.mouse.wheel(-200, 0);
+  await expect.poll(async () => (await range())?.to).toBeLessThan(zoomed?.to ?? 0);
+
+  // With a tool in hand its clicks place points there, and the title shows no box.
+  await page.keyboard.press('Alt+KeyH');
+  await page.mouse.click(h.x + 60, h.y + 9);
+  await expect.poll(async () => (await drawingsOf(page)).length).toBe(1);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // By the keyboard: the menu under the "…", and back on it with Escape.
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(symbolMenu(page)).toBeVisible();
+  const menu = await symbolMenu(page).boundingBox();
+  const now = (await boxAt()).m;
+  expect(menu?.x).toBeCloseTo(Math.round(now.x), 0);
+  expect(menu?.y).toBeCloseTo(Math.round(now.y + now.height), 0);
+  await page.keyboard.press('Escape');
+  await expect(symbolMenu(page)).toBeHidden();
+  // A right-click on the title opens it at the pointer.
+  await page.mouse.click(h.x + 60, h.y + 9, { button: 'right' });
+  await expect(symbolMenu(page)).toBeVisible();
+  expect((await symbolMenu(page).boundingBox())?.x).toBeCloseTo(Math.round(h.x + 60), 0);
+  await page.keyboard.press('Escape');
+  await expect(symbolMenu(page)).toBeHidden();
+  // Its Add alert and its settings.
+  await openSymbolMenu(page);
+  await symbolMenu(page).getByRole('menuitem', { name: 'Settings…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await openSymbolMenu(page);
+  await symbolMenu(page)
+    .getByRole('menuitem', { name: /^Add alert on XRPUSDT/ })
+    .click();
+  await expect(page.getByRole('dialog', { name: /alert/i })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // Hide takes the bars away, and Show, in the same place, brings them back.
+  await openSymbolMenu(page);
+  await symbolMenu(page).getByRole('menuitem', { name: 'Hide' }).click();
+  await expect(page.locator('[data-series-hidden]')).toHaveCount(1);
+  await openSymbolMenu(page);
+  await symbolMenu(page).getByRole('menuitem', { name: 'Show' }).click();
+  await expect(page.locator('[data-series-hidden]')).toHaveCount(0);
+});
+
+/** A row's middle, a little in from its left. */
+async function middleOf(page: Page, key: string): Promise<Pt> {
+  const box = await rowOf(page, key).boundingBox();
+  if (!box) throw new Error(`no row ${key}`);
+  return { x: box.x + 80, y: box.y + box.height / 2 };
 }

@@ -150,6 +150,21 @@ export function FoldIcon({ folded }: { folded: boolean }) {
   );
 }
 
+/**
+ * "More" at the end of a legend row and of the symbol's title: three rings 6 px apart, 1 px lines
+ * 4.2 px across, as in TradingView's Help Center images (43000667881 and 43000762829; docs/SPEC.md
+ * §4.47). The floating toolbar's are larger and 7 px apart.
+ */
+export function MoreIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden>
+      {[3, 9, 15].map((x) => (
+        <circle key={x} cx={x} cy="9" r="1.6" />
+      ))}
+    </svg>
+  );
+}
+
 /** The search field's magnifier. */
 export function SearchIcon() {
   return (

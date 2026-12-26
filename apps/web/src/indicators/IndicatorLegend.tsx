@@ -5,7 +5,7 @@ import {
   NO_VALUE,
 } from '@tradingnerd/chart';
 import { displayFormat, type PlotSpec, type SymbolContext, styleOf } from '@tradingnerd/indicators';
-import { useLayoutEffect } from 'react';
+import { type MouseEvent as ReactMouseEvent, useLayoutEffect } from 'react';
 import { BUILTIN_CODE, definitionOf } from './definitions';
 import styles from './IndicatorLegend.module.css';
 import {
@@ -15,6 +15,7 @@ import {
   EyeIcon,
   FoldIcon,
   GearIcon,
+  MoreIcon,
   TrashIcon,
 } from './icons';
 
@@ -28,6 +29,8 @@ export interface RowActions {
   onRemove(id: string): void;
   /** Its code in the Pine Editor: a script's, or a built-in's own (Source code, { }). */
   onSource(id: string): void;
+  /** Its menu, by the "…" or a right-click on the row (docs/SPEC.md §4.47). */
+  onMore(id: string, event: ReactMouseEvent<HTMLElement>): void;
 }
 
 /** Whether an indicator has code to show: a script, or a built-in whose code we have. */
@@ -122,10 +125,11 @@ function shownPlots(indicator: ChartIndicator): boolean[] {
 /**
  * One indicator's legend row, as TradingView's (docs/reference/01-chart-layout.png): its name and
  * the inputs it shows, dimmer ("RSI 14 close", "Vol · XRP"; the user's screenshot of 27 October),
- * its values in their plots' colors, and on hover its Hide, Settings and Remove buttons. The
- * Style tab can leave out its inputs and its values. A hidden indicator keeps its row: the title
- * dimmed, no values, and a crossed-out eye that shows it again. A double-click on the title
- * opens its settings.
+ * its values in their plots' colors, and on hover its Hide, Settings, Source code and Remove
+ * buttons and More (…), its menu, which a right-click on the row opens too (its Help Center,
+ * 43000482922). The Style tab can leave out its inputs and its values. A hidden indicator keeps
+ * its row: the title dimmed, no values, and a crossed-out eye that shows it again. A double-click
+ * on the title opens its settings.
  */
 export function IndicatorRow({
   indicator,
@@ -134,6 +138,7 @@ export function IndicatorRow({
   actions,
   error,
   loading = false,
+  menuFor = null,
 }: {
   indicator: ChartIndicator;
   symbol: SymbolContext;
@@ -143,6 +148,8 @@ export function IndicatorRow({
   error?: string | undefined;
   /** A script waiting for its requests' data (docs/SPEC.md §6.18): it draws nothing yet. */
   loading?: boolean;
+  /** The indicator whose menu is open: its row keeps its buttons. */
+  menuFor?: string | null | undefined;
 }) {
   const definition = definitionOf(indicator);
   const name = definition.legendName(symbol);
@@ -158,11 +165,15 @@ export function IndicatorRow({
     return () => values.register(indicator.id, null);
   });
 
+  const menuOpen = menuFor === indicator.id;
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: its "…" opens the same menu
     <div
       className={styles.row}
       data-hidden={indicator.hidden || undefined}
       data-indicator={indicator.id}
+      data-menu={menuOpen || undefined}
+      onContextMenu={(event) => actions.onMore(indicator.id, event)}
     >
       <button
         type="button"
@@ -251,6 +262,17 @@ export function IndicatorRow({
         >
           <TrashIcon />
         </button>
+        <button
+          type="button"
+          className={styles.button}
+          aria-label="More"
+          title="More"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => actions.onMore(indicator.id, event)}
+        >
+          <MoreIcon />
+        </button>
       </span>
     </div>
   );
@@ -274,6 +296,7 @@ export function PriceLegendRows({
   errors: ReadonlyMap<string, string>;
   /** The scripts waiting for their requests' data. */
   waiting?: ReadonlySet<string>;
+  menuFor?: string | null;
 }) {
   if (indicators.length === 0) return null;
   return (
@@ -323,6 +346,7 @@ export function PaneLegends({
   actions: RowActions;
   errors: ReadonlyMap<string, string>;
   waiting?: ReadonlySet<string>;
+  menuFor?: string | null;
 }) {
   return (
     <>

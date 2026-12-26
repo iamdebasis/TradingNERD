@@ -1,9 +1,10 @@
-import { type Drawing, type DrawingGroup, newDrawing } from '@tradingnerd/core';
+import { BARS_ID, type Drawing, type DrawingGroup, newDrawing } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import {
   type GroupRow,
   gapDrop,
   headerDrop,
+  seriesOf,
   type TreeDrag,
   type TreeIndicator,
   treeRows,
@@ -107,6 +108,82 @@ describe('where a drag in the Object tree drops (D3c, §4.46)', () => {
     expect(place(9, null)).toBeUndefined();
     expect(place(11, null)).toBeUndefined();
     expect(place(3, 'rsi-1')).toBeUndefined();
+  });
+});
+
+describe('the symbol’s row and an indicator’s dragged (§4.47)', () => {
+  const g = (id: string): DrawingGroup => ({ id, name: id });
+  // Bottom first: a | sma | [ b | c ] in a group | the candles moved here | f
+  const list = [
+    line('a', -90),
+    { ...line('b', -9), groups: [g('g1')] },
+    { ...line('c', -8), groups: [g('g1')] },
+    line('f', 1),
+  ];
+  const drag = (pane: string | null): TreeDrag => ({
+    pane,
+    items: new Set(),
+    groups: new Set(),
+    series: true,
+  });
+  // f | symbol | g1 | c | b | volume | sma | a || rsi
+  const rows = treeRows(list, indicators, 'X', new Set(), -5);
+  const behind = (gap: number, wanted = 0, from = rows, pane: string | null = null) =>
+    gapDrop(from, gap, wanted, drag(pane))?.target.behind;
+
+  it('shows the candles’ row where they were moved', () => {
+    expect(keys(rows).slice(0, 5)).toEqual(['d:f', 'symbol', 'g:g1', 'd:c', 'd:b']);
+    expect(keys(treeRows(list, indicators, 'X', new Set(), -8.5))).toEqual(
+      // Among a group's drawings until the store seats them: the row never goes missing.
+      expect.arrayContaining(['symbol']),
+    );
+    expect(keys(treeRows(list, indicators, 'X', new Set(), -95)).slice(-2)).toEqual([
+      'symbol',
+      'i:rsi-1',
+    ]);
+  });
+
+  it('knows each row’s id in the paint order', () => {
+    const of = (key: string) => {
+      const row = rows.find((item) => item.key === key);
+      return row && seriesOf(row);
+    };
+    expect(['symbol', 'i:sma-1', 'i:rsi-1', 'd:a', 'g:g1'].map(of)).toEqual([
+      BARS_ID,
+      'sma-1',
+      'rsi-1',
+      null,
+      null,
+    ]);
+  });
+
+  it('goes above or below a group, never into it, however far in the pointer is', () => {
+    expect(behind(0)).toBeNull();
+    expect(behind(1)).toEqual({ kind: 'drawing', id: 'f' });
+    expect(behind(2)).toEqual({ kind: 'series', id: BARS_ID });
+    // Between the group's own rows: nowhere.
+    expect(behind(3)).toBeUndefined();
+    expect(behind(4)).toBeUndefined();
+    // After its last row: behind the whole group.
+    for (const wanted of [0, 1, 4]) {
+      expect(behind(5, wanted)).toEqual({ kind: 'group', id: 'g1' });
+      expect(gapDrop(rows, 5, wanted, drag(null))).toMatchObject({
+        depth: 0,
+        target: { parent: null },
+      });
+    }
+    expect(behind(6)).toEqual({ kind: 'series', id: 'volume-1' });
+    const folded = treeRows(list, indicators, 'X', new Set(['g1']), -5);
+    expect(behind(3, 0, folded)).toEqual({ kind: 'group', id: 'g1' });
+  });
+
+  it('isn’t dropped onto a group’s row, nor on another pane’s rows', () => {
+    const group = rows.find((row) => row.kind === 'group') as GroupRow;
+    expect(headerDrop(group, drag(null))).toBeNull();
+    expect(headerDrop(group, { ...drag(null), series: false })).not.toBeNull();
+    expect(behind(rows.length)).toBeUndefined();
+    expect(behind(2, 0, rows, 'rsi-1')).toBeUndefined();
+    expect(behind(rows.length, 0, rows, 'rsi-1')).toEqual({ kind: 'series', id: 'rsi-1' });
   });
 });
 

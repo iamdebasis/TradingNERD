@@ -5,8 +5,15 @@ import {
   formatValue,
 } from '@tradingnerd/chart';
 import { type MarketStatus, type PriceFormat, resolutionLabel } from '@tradingnerd/core';
-import { type ReactNode, type Ref, useImperativeHandle, useRef, useState } from 'react';
-import { EyeCrossedIcon } from '../indicators/icons';
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type Ref,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
+import { EyeCrossedIcon, MoreIcon } from '../indicators/icons';
 import { CoinLogo } from '../logos/CoinLogo';
 import { groupThousands } from '../watchlist/numbers';
 import type { LegendView } from './ChartSession';
@@ -24,12 +31,17 @@ const setText = (element: HTMLElement | null, text: string) => {
  * indicator rows (`children`). Updated imperatively by ChartSession, so cursor moves and live
  * ticks never re-render React. With the bars hidden (D3c3) its title grays and its values go, a
  * crossed eye after the title showing them again, as TradingView's legend (its Help Center GIF,
- * Candles have disappeared from the chart, October 2025).
+ * Candles have disappeared from the chart, October 2025). Under the pointer the title has a box
+ * with its "…" (More) over what follows it, as TradingView's has (its Help Center image of
+ * October 2025, 43000667881): the symbol's menu, which a right-click on the title opens too.
  */
 export function Legend({
   ref,
   seriesHidden = false,
   onShowSeries,
+  onMore,
+  menuOpen = false,
+  passive = false,
   children,
 }: {
   ref: Ref<LegendView>;
@@ -37,6 +49,12 @@ export function Legend({
   seriesHidden?: boolean;
   /** The crossed eye's click: the bars shown again. */
   onShowSeries?: () => void;
+  /** The symbol's menu asked for: by its "…", or by a right-click on its title. */
+  onMore?: (event: ReactMouseEvent<HTMLElement>) => void;
+  /** Its menu is open: the "…" stays. */
+  menuOpen?: boolean;
+  /** A drawing tool is on: the title lets its clicks through to the chart. */
+  passive?: boolean;
   children?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -139,17 +157,37 @@ export function Legend({
       data-series-hidden={seriesHidden || undefined}
     >
       <div className={styles.titleRow}>
-        {coin ? (
-          <CoinLogo
-            symbol={coin.id}
-            base={coin.base}
-            letter={coin.letter}
-            className={styles.logo}
-          />
-        ) : (
-          <span className={styles.logo} aria-hidden="true" />
-        )}
-        <span ref={title} className={styles.title} data-field="title" />
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the "…" beside it opens the same menu */}
+        <span
+          className={styles.head}
+          data-field="head"
+          data-menu={menuOpen || undefined}
+          data-passive={passive || undefined}
+          onContextMenu={onMore}
+        >
+          {coin ? (
+            <CoinLogo
+              symbol={coin.id}
+              base={coin.base}
+              letter={coin.letter}
+              className={styles.logo}
+            />
+          ) : (
+            <span className={styles.logo} aria-hidden="true" />
+          )}
+          <span ref={title} className={styles.title} data-field="title" />
+          <button
+            type="button"
+            className={styles.more}
+            aria-label="More"
+            title="More"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={onMore}
+          >
+            <MoreIcon />
+          </button>
+        </span>
         {/* TradingView's pill: the market status icon, then the data's (D: delayed). */}
         <span
           ref={badges}

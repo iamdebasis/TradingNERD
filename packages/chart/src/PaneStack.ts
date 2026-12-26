@@ -87,6 +87,8 @@ export class PaneStack {
   private panes: readonly StackPane[] = [];
   /** The indicator under the pointer, drawn by several series: all of them are lifted. */
   private lifted: string | null = null;
+  /** What the pointer is on: the candles or an indicator, by its id. */
+  private pointed: string | null = null;
 
   constructor(chart: IChartApi) {
     this.chart = chart;
@@ -124,7 +126,18 @@ export class PaneStack {
       painter?.setPlaces(units.map((unit) => unit.z));
     }
     if (this.lifted !== null && !this.several(this.lifted)) this.lifted = null;
+    if (!panes.some(({ units }) => units.some((unit) => unit.id === this.pointed))) {
+      this.pointed = null;
+    }
     this.order();
+  }
+
+  /**
+   * The candles or the indicator under the pointer, by its id, or null for none, or while the
+   * pointer is a drawing's: what a right-click there opens the menu of (docs/SPEC.md §4.47).
+   */
+  hovered(): string | null {
+    return this.pointed;
   }
 
   /**
@@ -136,6 +149,7 @@ export class PaneStack {
     const unit = series
       ? this.panes.flatMap((pane) => pane.units).find((item) => item.series.includes(series))
       : undefined;
+    this.pointed = unit?.id ?? null;
     const lifted = unit && unit.series.length > 1 ? unit.id : null;
     if (lifted === this.lifted) return;
     this.lifted = lifted;

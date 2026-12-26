@@ -527,9 +527,14 @@ test.describe('the menus (D3c)', () => {
     await page.keyboard.press('ControlOrMeta+KeyZ');
     await expect.poll(() => idsOf(page)).toEqual(['a', 'b']);
     await expect(treeMenu(page)).toBeHidden();
-    // An indicator's: Hide, Remove and Settings…, which opens its settings.
+    // An indicator's: Visual order, Hide, Remove and Settings…, which opens its settings.
     await rowOf(page, 'i:volume-1').click({ button: 'right' });
-    await expect(menuItems(treeMenu(page))).toHaveText(['Hide', 'Remove', 'Settings…']);
+    await expect(menuItems(treeMenu(page))).toHaveText([
+      'Visual order',
+      'Hide',
+      'Remove',
+      'Settings…',
+    ]);
     await treeMenu(page).getByRole('menuitem', { name: 'Settings…' }).click();
     await expect(page.getByRole('dialog', { name: 'Vol' })).toBeVisible();
   });
