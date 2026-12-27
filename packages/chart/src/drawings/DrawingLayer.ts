@@ -33,6 +33,7 @@ import {
   drawHandle,
   drawLabel,
   drawLabelBox,
+  drawMark,
   drawRangeLabel,
   drawRing,
   drawStatsBox,
@@ -539,7 +540,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
       return;
     }
     if (shape.steps) {
-      this.drawSteps(ctx, shape.steps);
+      this.drawSteps(ctx, shape.steps, this.host.engine.showsHandles(shape.drawing));
       return;
     }
     if (isFibTool(shape.drawing.tool)) {
@@ -630,10 +631,15 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
 
   /**
    * A fan's or a Pitchfan's bands, lines and labels in TradingView's own order (D7c), the round Fib
-   * tools' curves and the bands between them (D7d), and a chart pattern's dotted lines, zigzag and
-   * labels (D8a).
+   * tools' curves and the bands between them (D7d), a chart pattern's dotted lines, zigzag and
+   * labels (D8a), and an Elliott wave's line and labels, its start's only while its `handles` show
+   * (D8b).
    */
-  private drawSteps(ctx: CanvasRenderingContext2D, steps: readonly PaintStep[]): void {
+  private drawSteps(
+    ctx: CanvasRenderingContext2D,
+    steps: readonly PaintStep[],
+    handles: boolean,
+  ): void {
     for (const step of steps) {
       if ('fill' in step) fillArea(ctx, step.fill.points, step.fill.color, step.fill.opacity);
       else if ('text' in step) drawField(ctx, step.text, 1);
@@ -644,7 +650,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
       else if ('path' in step) {
         strokePath(ctx, step.path.points, step.path.closed, { ...step.path, lineStyle: 'solid' });
       } else if ('label' in step) drawLabelBox(ctx, step.label);
-      else strokeSegments(ctx, [[step.line.a, step.line.b]], { ...step.line, dash: FIB_DASH });
+      else if ('mark' in step) {
+        if (handles || !step.mark.start) drawMark(ctx, step.mark);
+      } else strokeSegments(ctx, [[step.line.a, step.line.b]], { ...step.line, dash: FIB_DASH });
     }
   }
 

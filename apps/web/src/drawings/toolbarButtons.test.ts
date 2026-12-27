@@ -1,6 +1,7 @@
 import {
   type Drawing,
   type DrawingTool,
+  ELLIOTT_TOOLS,
   FIB_ROUND_TOOLS,
   FIB_TOOLS,
   GANN_TOOLS,
@@ -214,6 +215,16 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
       ]);
       const { alert, text, width } = toolbarButtons([make('a', tool)], null);
       expect([alert, text?.value, width?.value], tool).toEqual([false, '#FFFFFF', 2]);
+    }
+  });
+
+  it('gives an Elliott wave its color and thickness alone', () => {
+    // TradingView's toolbar on an Elliott Impulse Wave (a still of OANDA Japan's video: Templates,
+    // the pencil, the thickness; D8b). No alert (its Help Center's list has none on a wave).
+    for (const tool of ELLIOTT_TOOLS) {
+      expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
+      const { alert, width } = toolbarButtons([make('a', tool)], null);
+      expect([alert, width?.value], tool).toEqual([false, 2]);
     }
   });
 

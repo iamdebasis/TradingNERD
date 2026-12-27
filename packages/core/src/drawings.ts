@@ -114,7 +114,7 @@ export const GANN_TOOLS = ['gann-box', 'gann-square-fixed', 'gann-square', 'gann
  * Fibonacci tools, in its menu's order ("CHART PATTERNS": the user's screenshot of 27 December
  * 2026; docs/SPEC.md §4.54, D8a): each a solid line through its points, dotted lines between some
  * of them, and its labels in boxes, worked out by the chart's `patterns.ts`. The menu's Elliott
- * waves and Cycles are D8b's and D8c's.
+ * waves are below; its Cycles are D8c's.
  */
 export const PATTERN_TOOLS = [
   'xabcd-pattern',
@@ -123,6 +123,20 @@ export const PATTERN_TOOLS = [
   'abcd-pattern',
   'triangle-pattern',
   'three-drives-pattern',
+] as const;
+
+/**
+ * The Elliott waves section of the same menu, under its Chart patterns, in its order ("ELLIOTT
+ * WAVES": the user's screenshot of 27 December 2026; docs/SPEC.md §4.55, D8b): each a line through
+ * its points and a number or a letter at every one but the first, written as its degree writes
+ * them, worked out by the chart's `waves.ts`.
+ */
+export const ELLIOTT_TOOLS = [
+  'elliott-impulse-wave',
+  'elliott-correction-wave',
+  'elliott-triangle-wave',
+  'elliott-double-combo-wave',
+  'elliott-triple-combo-wave',
 ] as const;
 
 /**
@@ -239,6 +253,7 @@ export const DRAWING_TOOLS = [
   ...FIB_TOOLS,
   ...GANN_TOOLS,
   ...PATTERN_TOOLS,
+  ...ELLIOTT_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -266,6 +281,9 @@ export type FibRoundTool = (typeof FIB_ROUND_TOOLS)[number];
 export type GannTool = (typeof GANN_TOOLS)[number];
 export type GannSquareTool = 'gann-square' | 'gann-square-fixed';
 export type PatternTool = (typeof PATTERN_TOOLS)[number];
+export type ElliottTool = (typeof ELLIOTT_TOOLS)[number];
+/** A tool of the Patterns group: its Chart patterns (D8a) or its Elliott waves (D8b). */
+export type PatternGroupTool = PatternTool | ElliottTool;
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -313,6 +331,16 @@ export function isFibOrGannTool(value: unknown): value is FibTool | GannTool {
 /** In the Patterns group's Chart patterns section (D8a). */
 export function isPatternTool(value: unknown): value is PatternTool {
   return (PATTERN_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** In the Patterns group's Elliott waves section (D8b). */
+export function isElliottTool(value: unknown): value is ElliottTool {
+  return (ELLIOTT_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** In the Patterns group, whichever its section. */
+export function isPatternGroupTool(value: unknown): value is PatternGroupTool {
+  return isPatternTool(value) || isElliottTool(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -451,6 +479,12 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'abcd-pattern': 'ABCD pattern',
   'triangle-pattern': 'Triangle pattern',
   'three-drives-pattern': 'Three drives pattern',
+  // As the same screenshot writes them (D8b).
+  'elliott-impulse-wave': 'Elliott impulse wave (1·2·3·4·5)',
+  'elliott-correction-wave': 'Elliott correction wave (A·B·C)',
+  'elliott-triangle-wave': 'Elliott triangle wave (A·B·C·D·E)',
+  'elliott-double-combo-wave': 'Elliott double combo wave (W·X·Y)',
+  'elliott-triple-combo-wave': 'Elliott triple combo wave (W·X·Y·X·Z)',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -548,9 +582,11 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * A chart pattern's highs and lows, in order: X, A, B, C and D; A to D; a head and shoulders'
  * start, left shoulder, neckline, head, neckline, right shoulder and end; a three drives' start,
  * then its drives and the retracements between them (their Coordinates tabs' rows, and their
- * images' handles: docs/SPEC.md §4.54; D8a).
+ * images' handles: docs/SPEC.md §4.54; D8a). An Elliott wave's start, then where each of its waves
+ * ends, one more point than it has labels ("Waves are numbered using the second point and not the
+ * first one as it was before": TradingView's blog, New features on TradingView; §4.55; D8b).
  */
-export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 7> = {
+export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'trend-line': 2,
   ray: 2,
   'info-line': 2,
@@ -589,6 +625,11 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 7> = {
   'abcd-pattern': 4,
   'triangle-pattern': 4,
   'three-drives-pattern': 7,
+  'elliott-impulse-wave': 6,
+  'elliott-correction-wave': 4,
+  'elliott-triangle-wave': 6,
+  'elliott-double-combo-wave': 4,
+  'elliott-triple-combo-wave': 6,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -687,7 +728,8 @@ export interface ToolOptions {
   /**
    * The main line can be hidden: a pitchfork's and a pitchfan's Median, a regression's Base, a
    * Fib's Trend line. A Fib time zone's line between its points has no row in its dialog (its
-   * image's scrollbar leaves no room for one: docs/SPEC.md §4.45): always shown (D7c).
+   * image's scrollbar leaves no room for one: docs/SPEC.md §4.45): always shown (D7c). An Elliott
+   * wave's lines, its "Wave" checkbox, only its labels left (D8b).
    */
   hideLine: boolean;
   /** A regression trend's Inputs tab and its Up and Down lines. */
@@ -1077,6 +1119,21 @@ const FILLED_PATTERN_OPTIONS: ToolOptions = {
   fill: 'color',
   toolbarFill: true,
 };
+/**
+ * The Elliott waves (D8b): Color, its lines' and labels' together; Wave, its lines on or off with
+ * their thickness; Degree; Coordinates; Visibility (TradingView's dialog of an impulse wave in a
+ * Japanese guide's picture of 31 July 2020, the same settings as the Charting Library docs'
+ * overrides name; docs/SPEC.md §4.55). No line style, no size of text and no Background in either.
+ * Their floating toolbar: Templates, Line color and thickness (a video of OANDA Japan's, a wave
+ * being placed; "Line thickness setting is now easily accessible from the floating drawing
+ * toolbar": TradingView's blog), then Settings, Lock, Remove and More, every drawing's.
+ */
+const ELLIOTT_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  hideLine: true,
+  styledLine: false,
+  toolbarLine: true,
+};
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -1129,6 +1186,11 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'abcd-pattern': PATTERN_OPTIONS,
   'triangle-pattern': FILLED_PATTERN_OPTIONS,
   'three-drives-pattern': PATTERN_OPTIONS,
+  'elliott-impulse-wave': ELLIOTT_OPTIONS,
+  'elliott-correction-wave': ELLIOTT_OPTIONS,
+  'elliott-triangle-wave': ELLIOTT_OPTIONS,
+  'elliott-double-combo-wave': ELLIOTT_OPTIONS,
+  'elliott-triple-combo-wave': ELLIOTT_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -1640,6 +1702,49 @@ export interface RegressionSettings {
   showPearsons: boolean;
 }
 
+/**
+ * An Elliott wave's degrees, the largest first ("Each Wave has 15 degrees": TradingView's blog; the
+ * list in its order and its spelling: its post Assigning Elliott Wave Degrees, 23 June 2021;
+ * docs/SPEC.md §4.55, D8b). The chart's `waves.ts` has how each writes its labels.
+ */
+export const ELLIOTT_DEGREES = [
+  'supermillennium',
+  'millennium',
+  'submillennium',
+  'grand-supercycle',
+  'supercycle',
+  'cycle',
+  'primary',
+  'intermediate',
+  'minor',
+  'minute',
+  'minuette',
+  'subminuette',
+  'micro',
+  'submicro',
+  'miniscule',
+] as const;
+export type ElliottDegree = (typeof ELLIOTT_DEGREES)[number];
+
+/** The degrees as the Degree drop-down lists them. */
+export const ELLIOTT_DEGREE_NAMES: Record<ElliottDegree, string> = {
+  supermillennium: 'Supermillennium',
+  millennium: 'Millennium',
+  submillennium: 'Submillennium',
+  'grand-supercycle': 'Grand supercycle',
+  supercycle: 'Supercycle',
+  cycle: 'Cycle',
+  primary: 'Primary',
+  intermediate: 'Intermediate',
+  minor: 'Minor',
+  minute: 'Minute',
+  minuette: 'Minuette',
+  subminuette: 'Subminuette',
+  micro: 'Micro',
+  submicro: 'Submicro',
+  miniscule: 'Miniscule',
+};
+
 export interface DrawingStyle {
   /**
    * The main line's look, "#RRGGBB" or "#RRGGBBAA": a line tool's line, a channel's lines (a
@@ -1647,14 +1752,14 @@ export interface DrawingStyle {
    * a Fib retracement's, extension's and trend-based time's Trend line, the line between a Fib
    * time zone's points, a pitchfan's median and side, circles' and speed resistance arcs' Trend
    * line, a wedge's two sides, a spiral's line (a Fib channel and a speed resistance fan have
-   * levels alone: unused, as the Gann tools').
+   * levels alone: unused, as the Gann tools'); an Elliott wave's lines and labels.
    */
   color: string;
   width: number;
   lineStyle: DrawingLineStyle;
   /**
-   * The main line shows (a pitchfork's and a pitchfan's Median, a regression's Base and a Fib
-   * tool's Trend line can hide).
+   * The main line shows (a pitchfork's and a pitchfan's Median, a regression's Base, a Fib tool's
+   * Trend line and an Elliott wave's lines can hide).
    */
   lineVisible: boolean;
   extendLeft: boolean;
@@ -1739,6 +1844,8 @@ export interface DrawingStyle {
   fib: FibSettings;
   /** A Gann tool's own settings (D7e; protocol 35). */
   gann: GannSettings;
+  /** An Elliott wave's degree (D8b; protocol 38). Every other tool's is unused. */
+  degree: ElliottDegree;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -2173,6 +2280,8 @@ const BASE_STYLE: DrawingStyle = {
   transparency: 0,
   fib: DEFAULT_FIB,
   gann: DEFAULT_GANN,
+  // The Charting Library docs' `degree: 7`, counted from 0: every Elliott wave's (D8b).
+  degree: 'intermediate',
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -2426,6 +2535,19 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       break;
     case 'three-drives-pattern':
       patternLook(style, '#673AB7', false);
+      break;
+    // The Elliott waves (D8b): TradingView's own defaults (Charting Library docs, each tool's
+    // overrides, read 2026-12-27: color, degree 7, linewidth 2, showWave true).
+    case 'elliott-impulse-wave':
+    case 'elliott-correction-wave':
+      style.color = '#3D85C6';
+      break;
+    case 'elliott-triangle-wave':
+      style.color = '#FF9800';
+      break;
+    case 'elliott-double-combo-wave':
+    case 'elliott-triple-combo-wave':
+      style.color = '#6AA84F';
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -3369,6 +3491,8 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     transparency: Math.round(number(value.transparency, 0, 100, base.transparency)),
     fib: parseFib(value.fib, base.fib),
     gann: parseGann(value.gann, base.gann),
+    // Protocol 38: an older file has no Elliott waves.
+    degree: oneOf(ELLIOTT_DEGREES, value.degree, base.degree),
   };
 }
 

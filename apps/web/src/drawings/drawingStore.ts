@@ -36,7 +36,7 @@ import {
   isIcon,
   isIconTool,
   isMeasurerTool,
-  isPatternTool,
+  isPatternGroupTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
@@ -48,7 +48,7 @@ import {
   newDrawingId,
   newGroupId,
   nextGroupName,
-  type PatternTool,
+  type PatternGroupTool,
   placeNewDrawings,
   type Resolution,
   removedFrom,
@@ -149,8 +149,8 @@ export interface ToolbarPrefs {
   lineTool: DrawingTool;
   /** The Gann and Fibonacci tools group's button: its last choice (D7a). */
   fibTool: FibTool | GannTool;
-  /** The patterns group's button: its last choice among the chart patterns (D8a). */
-  patternTool: PatternTool;
+  /** The patterns group's button: its last choice, a chart pattern (D8a) or Elliott wave (D8b). */
+  patternTool: PatternGroupTool;
   /**
    * The Forecasting and measurement tools group's button: its last choice among the measurers
    * (D6a: its Measurers section; its Forecasting and Volume-based sections aren't ours).
@@ -247,7 +247,9 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
     fibTool: isFibOrGannTool(raw.fibTool) ? raw.fibTool : DEFAULT_TOOLBAR.fibTool,
-    patternTool: isPatternTool(raw.patternTool) ? raw.patternTool : DEFAULT_TOOLBAR.patternTool,
+    patternTool: isPatternGroupTool(raw.patternTool)
+      ? raw.patternTool
+      : DEFAULT_TOOLBAR.patternTool,
     measurerTool: isMeasurerTool(raw.measurerTool)
       ? raw.measurerTool
       : DEFAULT_TOOLBAR.measurerTool,
@@ -1295,7 +1297,7 @@ export class DrawingStore implements LastSaver {
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
     // A trend line tool becomes its group's button, a Fib tool the Gann and Fibonacci tools'
-    // (D7a), a chart pattern the patterns' (D8a), a measurer the Forecasting and measurement tools'
+    // (D7a), a chart pattern or an Elliott wave the patterns' (D8a, D8b), a measurer the Forecasting and measurement tools'
     // (D6a), a shape or brush the geometric shapes' (D4a, D4b), the Text the Annotation group's
     // (D5a), an emoji or icon the Icons group's (D5d1).
     const prefs =
@@ -1303,7 +1305,7 @@ export class DrawingStore implements LastSaver {
         ? { ...current, lineTool: tool }
         : isFibOrGannTool(tool) && tool !== current.fibTool
           ? { ...current, fibTool: tool }
-          : isPatternTool(tool) && tool !== current.patternTool
+          : isPatternGroupTool(tool) && tool !== current.patternTool
             ? { ...current, patternTool: tool }
             : isMeasurerTool(tool) && tool !== current.measurerTool
               ? { ...current, measurerTool: tool }

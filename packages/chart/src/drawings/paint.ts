@@ -2,7 +2,7 @@ import type { DrawingLineStyle } from '@tradingnerd/core';
 import { luminance } from '../plugins/ValueLabelsPrimitive';
 import type { Curve, Run } from './ellipses';
 import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt, type Rect } from './geometry';
-import type { DotsStep, LabelStep } from './parts';
+import type { DotsStep, LabelStep, MarkStep } from './parts';
 import { RANGE_LABEL, type RangeLabelLayout } from './ranges';
 import type { StatsIcon, StatsRow } from './stats';
 import type { TextField } from './textBox';
@@ -218,6 +218,45 @@ export function drawLabelBox(ctx: CanvasRenderingContext2D, { field, color }: La
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(lines[0] ?? '', left + width / 2, top + height / 2 + size * LABEL_BASELINE);
+  ctx.restore();
+}
+
+/** The line round an Elliott wave's circled number or letter, CSS px, at every degree (D8b). */
+const MARK_CIRCLE = 1;
+/**
+ * How far under its middle it's written, in its text's size: 6.5 px at 18, half the height of a
+ * digit in the Mac's font, as TradingView's pictures from a Mac have it, circled or not (§4.55).
+ * The canvas's own "middle" would write it 1 px higher there.
+ */
+const MARK_BASELINE = 0.36;
+
+/**
+ * An Elliott wave's number or letter (D8b), centred across by its width and down by a digit's
+ * height, so letters and numbers sit alike round their middles. Its circle, 1 px in the text's
+ * color with nothing inside, fills a square on whole device pixels, and its text is centred in it.
+ */
+export function drawMark(ctx: CanvasRenderingContext2D, { field }: MarkStep): void {
+  const { box, lines, size } = field;
+  let x = field.left + field.width / 2;
+  let y = field.top + field.height / 2;
+  ctx.save();
+  if (box) {
+    const { a: sx, d: sy } = ctx.getTransform();
+    const width = box.right - box.left;
+    x = Math.round(box.left * sx) / sx + width / 2;
+    y = Math.round(box.top * sy) / sy + width / 2;
+    ctx.setLineDash([]);
+    ctx.strokeStyle = field.color;
+    ctx.lineWidth = MARK_CIRCLE;
+    ctx.beginPath();
+    ctx.arc(x, y, (width - MARK_CIRCLE) / 2, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.font = field.font;
+  ctx.fillStyle = field.color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(lines[0] ?? '', x, y + size * MARK_BASELINE);
   ctx.restore();
 }
 

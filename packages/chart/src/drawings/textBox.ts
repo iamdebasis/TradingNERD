@@ -556,17 +556,17 @@ export function sizeOfFont(font: string): number {
   return match ? Number(match[1]) : 12;
 }
 
+/** A field's box, or where its lines are without one: before its turn, if it's turned. */
+export function fieldRect({ box, left, top, width, height }: TextField): Rect {
+  return box ?? { left, top, right: left + width, bottom: top + height };
+}
+
 /**
  * Whether a point is on a field's lines (or its placeholder's), `reach` px round them: a turned
  * field's in its own turned frame, the point turned back round its pivot first.
  */
 export function onField(field: TextField, at: Pt, reach = 0): boolean {
-  const box = field.box ?? {
-    left: field.left,
-    top: field.top,
-    right: field.left + field.width,
-    bottom: field.top + field.height,
-  };
+  const box = fieldRect(field);
   const { x, y } = field.angle === 0 ? at : turned(at, field.pivot, -field.angle);
   return (
     x >= box.left - reach &&

@@ -116,7 +116,7 @@ function ChoiceButton({
   /** What's chosen, in words. */
   value: string;
   mark: ReactNode;
-  /** As wide as a line's swatch, for a line drawn across it (a Fib tool's Levels line; D7a). */
+  /** As wide as a line's swatch, for a line drawn across it (`ThicknessField`). */
   wide?: boolean;
   children(close: () => void): ReactNode;
 }) {
@@ -160,6 +160,45 @@ function ChoiceButton({
 }
 
 /**
+ * A line's thickness: a button as wide as a line's swatch showing a line that thick, opening the
+ * thicknesses under it (a Fib tool's Levels line, D7a; an Elliott wave's Wave, D8b).
+ */
+export function ThicknessField({
+  name,
+  width,
+  onChange,
+}: {
+  name: string;
+  width: number;
+  onChange(width: number): void;
+}) {
+  return (
+    <ChoiceButton
+      name={name}
+      value={`${width}px`}
+      wide
+      mark={
+        <svg width="52" height="6" viewBox="0 0 52 6" aria-hidden>
+          <path d="M0 3h52" stroke="currentColor" strokeWidth={width} />
+        </svg>
+      }
+    >
+      {(close) => (
+        <div className={styles.endEditor}>
+          <LineWidths
+            width={width}
+            onWidth={(next) => {
+              close();
+              if (next !== width) onChange(next);
+            }}
+          />
+        </div>
+      )}
+    </ChoiceButton>
+  );
+}
+
+/**
  * A Fib tool's Levels line (D7a): one thickness and one style for every level, each a button
  * showing it, as TradingView's image of a trend-based fib extension's dialog has them (2025): a
  * line as thick as the levels, then a short one in their style.
@@ -176,28 +215,11 @@ export function LevelsLineField({
   const dash = lineStyle === 'dashed' ? '4 2' : lineStyle === 'dotted' ? '1 2' : undefined;
   return (
     <div className={styles.lineRow}>
-      <ChoiceButton
+      <ThicknessField
         name="Levels line thickness"
-        value={`${width}px`}
-        wide
-        mark={
-          <svg width="52" height="6" viewBox="0 0 52 6" aria-hidden>
-            <path d="M0 3h52" stroke="currentColor" strokeWidth={width} />
-          </svg>
-        }
-      >
-        {(close) => (
-          <div className={styles.endEditor}>
-            <LineWidths
-              width={width}
-              onWidth={(next) => {
-                close();
-                if (next !== width) onChange({ width: next });
-              }}
-            />
-          </div>
-        )}
-      </ChoiceButton>
+        width={width}
+        onChange={(next) => onChange({ width: next })}
+      />
       <ChoiceButton
         name="Levels line style"
         value={STYLE_NAMES[lineStyle]}

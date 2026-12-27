@@ -73,8 +73,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     closes.
  * 37: the chart patterns (D8a): the XABCD, Cypher, Head and shoulders, ABCD, Triangle and Three
  *     drives patterns, with four, five or seven points each.
+ * 38: the Elliott waves (D8b): the impulse, correction, triangle, double combo and triple combo
+ *     waves, with four or six points each, and their degree (`degree`) in every drawing's style.
  */
-export const PROTOCOL_VERSION = 37;
+export const PROTOCOL_VERSION = 38;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

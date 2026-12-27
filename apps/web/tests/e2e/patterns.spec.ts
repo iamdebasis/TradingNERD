@@ -364,9 +364,10 @@ test('lists the six under a button of their own, after the Gann and Fibonacci to
   ]);
   const menu = await openPatterns(page);
   await page.mouse.move(900, 800);
-  await expect(menu.getByRole('heading')).toHaveText(['Chart patterns']);
+  // Its Elliott waves section, under this one, is waves.spec.ts's (D8b).
+  await expect(menu.getByRole('heading').first()).toHaveText('Chart patterns');
   const rows = menu.getByRole('menuitemradio');
-  expect(await rows.allTextContents()).toEqual([
+  expect((await rows.allTextContents()).slice(0, 6)).toEqual([
     'XABCD pattern',
     'Cypher pattern',
     'Head and shoulders',
@@ -382,8 +383,8 @@ test('lists the six under a button of their own, after the Gann and Fibonacci to
     return found;
   };
   const menuBox = await box(menu);
-  expect([menuBox.width, menuBox.height]).toEqual([357, 276]);
-  const heading = await box(menu.getByRole('heading'));
+  expect(menuBox.width).toBe(357);
+  const heading = await box(menu.getByRole('heading').first());
   expect([heading.y - menuBox.y, heading.height]).toEqual([6, 24]);
   const [first, second] = [await box(rows.nth(0)), await box(rows.nth(1))];
   expect([first.height, second.y - first.y]).toEqual([40, 40]);

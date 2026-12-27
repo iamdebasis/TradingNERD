@@ -455,6 +455,91 @@ export function ThreeDrivesPatternIcon() {
   );
 }
 
+// The Elliott waves' five (D8b), traced from the same menu and fitted to it the same way: one
+// zigzag of four points, the first and last of each wave's own labels over its high ones.
+
+/** An Elliott wave's points and lines, and what's written over its second point and its fourth. */
+const Wave = ({ children }: { children: ReactNode }) => (
+  <Icon>
+    <path d="M5.2 16.8l3.6-3.6M12.2 13.2l3.6 3.6M19.2 16.8l3.6-3.6" />
+    <Point x={3.5} y={18.5} />
+    <Point x={10.5} y={11.5} />
+    <Point x={17.5} y={18.5} />
+    <Point x={24.5} y={11.5} />
+    <g fill="currentColor" stroke="none">
+      {children}
+    </g>
+  </Icon>
+);
+
+const LetterA = () => (
+  <path
+    d="M8 6 10.2.3h1.3L13.7 6h-1.2l-.5-1.25H9.7L9.2 6zM10.85 1.7l-.8 2.05h1.6z"
+    fillRule="evenodd"
+  />
+);
+const LetterW = () => (
+  <path d="M7 .25h1.15l.95 3.7L10.2.25h1.2l1.1 3.7.95-3.7h1.15L13.15 6H12l-1.2-4-1.2 4H8.45z" />
+);
+
+export function ElliottImpulseIcon() {
+  return (
+    <Wave>
+      <path d="M10.05.35h1.1V6h-1.1V1.6L8.8 2.95V1.7z" />
+      <path
+        d="M27.05.88h-2.6l-.4 2.6M24.3 2.9a1.43 1.5 0 1 1-.4 1.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.05"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+    </Wave>
+  );
+}
+
+export function ElliottCorrectionIcon() {
+  return (
+    <Wave>
+      <LetterA />
+      <path
+        d="M26.8 1.95a2.05 2.45 0 1 0 .1 2.1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="butt"
+      />
+    </Wave>
+  );
+}
+
+export function ElliottTriangleIcon() {
+  return (
+    <Wave>
+      <LetterA />
+      <path d="M22.65.25h4.2v1h-3.1V2.5h2.9v1h-2.9V5h3.1v1h-4.2z" />
+    </Wave>
+  );
+}
+
+export function ElliottDoubleComboIcon() {
+  return (
+    <Wave>
+      <LetterW />
+      <path d="M22.05.25h1.3l1.35 2.2 1.4-2.2h1.3l-2.15 3.4V6h-1.1V3.65z" />
+    </Wave>
+  );
+}
+
+export function ElliottTripleComboIcon() {
+  return (
+    <Wave>
+      <LetterW />
+      <path d="M22.4.25h4.2v.9L23.65 5h3.15v1h-4.65v-.95l2.9-3.8H22.4z" />
+    </Wave>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -1155,6 +1240,11 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'abcd-pattern': AbcdPatternIcon,
   'triangle-pattern': TrianglePatternIcon,
   'three-drives-pattern': ThreeDrivesPatternIcon,
+  'elliott-impulse-wave': ElliottImpulseIcon,
+  'elliott-correction-wave': ElliottCorrectionIcon,
+  'elliott-triangle-wave': ElliottTriangleIcon,
+  'elliott-double-combo-wave': ElliottDoubleComboIcon,
+  'elliott-triple-combo-wave': ElliottTripleComboIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,
   'flat-top-bottom': FlatTopBottomIcon,
