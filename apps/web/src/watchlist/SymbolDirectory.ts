@@ -16,6 +16,12 @@ export type SymbolLookup =
   | { state: 'unavailable'; message: string; suggestion?: SymbolId };
 
 /**
+ * A row whose lookup failed asks again this long after (ours): its exchange was out of reach,
+ * and the row would otherwise stay without prices until the page is loaded again.
+ */
+export const LOOKUP_RETRY_MS = 30_000;
+
+/**
  * Symbol details for the watchlist (price precision, base asset), each looked up once. A symbol
  * the exchange doesn't list stays unavailable; a lookup that merely failed is tried again next
  * time it's asked for.

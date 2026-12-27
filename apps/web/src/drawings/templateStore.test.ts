@@ -28,8 +28,17 @@ class FakeGateway {
     return this.held;
   };
 
-  save = async (value: ToolTemplates): Promise<ToolTemplates> => {
-    if (this.failSaves) throw new Error('The local gateway is not reachable');
+  /** While set, a save is never answered, only stopped. */
+  holdSaves = false;
+
+  save = async (value: ToolTemplates, signal?: AbortSignal): Promise<ToolTemplates> => {
+    const { failSaves } = this;
+    if (this.holdSaves) {
+      await new Promise((_, reject) =>
+        signal?.addEventListener('abort', () => reject(signal.reason)),
+      );
+    }
+    if (failSaves) throw new Error('The local gateway is not reachable');
     this.saves.push(value);
     this.held = { tools: { ...this.held.tools, [value.tool]: value.templates } };
     return value;
@@ -161,6 +170,65 @@ describe('drawing templates in the app (D3b)', () => {
       ['A', 'B'],
     ]);
     expect(store.get().saveError).toBeNull();
+  });
+
+  it('go in the last save when the page closes first, each tool’s newest list', async () => {
+    const { store, gateway, later } = await readyStore();
+    const left = () =>
+      store.unsent().map(({ method, path, body }) => {
+        const list = JSON.parse(body) as ToolTemplates;
+        return [`${method} ${path}`, list.tool, list.templates.map((item) => item.name)];
+      });
+    expect(left()).toEqual([]);
+    gateway.holdSaves = true;
+    store.save('trend-line', 'A', styleOf('#F23645'));
+    expect(left()).toEqual([['PUT /api/drawing-templates', 'trend-line', ['A']]]);
+    store.save('trend-line', 'B', styleOf('#F23645'));
+    store.save('ray', 'C', styleOf('#F23645'));
+    expect(left()).toEqual([
+      ['PUT /api/drawing-templates', 'trend-line', ['A', 'B']],
+      ['PUT /api/drawing-templates', 'ray', ['C']],
+    ]);
+    // Stopped as the page closes, it hasn't failed; it's made again should the page come back.
+    gateway.holdSaves = false;
+    store.stop();
+    await store.whenSaved();
+    expect(gateway.saves).toEqual([]);
+    expect(left()).toHaveLength(2);
+    expect(store.failing()).toBe(false);
+    later.run();
+    await store.whenSaved();
+    expect(left()).toEqual([]);
+    expect(Object.keys(gateway.held.tools).sort()).toEqual(['ray', 'trend-line']);
+  });
+
+  it('never go back to a failed save’s older list once a newer one is made', async () => {
+    const { store, gateway, later } = await readyStore();
+    gateway.failSaves = true;
+    store.save('trend-line', 'A', styleOf('#F23645'));
+    // On its way, that one fails; the next, waiting behind it, is made, and stays.
+    store.save('trend-line', 'B', styleOf('#F23645'));
+    gateway.failSaves = false;
+    await store.whenSaved();
+    later.run();
+    await store.whenSaved();
+    expect(gateway.saves.map((save) => save.templates.map((item) => item.name))).toEqual([
+      ['A', 'B'],
+    ]);
+  });
+
+  it('are asked about before the page is left while a save fails', async () => {
+    const { store, gateway, later } = await readyStore();
+    gateway.failSaves = true;
+    store.save('trend-line', 'A', styleOf('#F23645'));
+    await store.whenSaved();
+    expect(store.failing()).toBe(true);
+    expect(store.unsent()).toHaveLength(1);
+    gateway.failSaves = false;
+    later.run();
+    await store.whenSaved();
+    expect(store.failing()).toBe(false);
+    expect(store.unsent()).toEqual([]);
   });
 
   it('take no empty or overlong name, and no new one past a tool’s limit, but a replacement', async () => {

@@ -77,6 +77,8 @@ test('extended trading hours: pre- and post-market bars on intraday charts, shad
   await expect
     .poll(async () => (await chartState(page)).sessionBands.map((band) => band.color))
     .toContain(PRE_ORANGE);
+  await settingsDialog(page).getByRole('button', { name: 'Ok' }).click();
+  await expect(settingsDialog(page)).toHaveCount(0);
   // Scrolled back, Friday's post-market sits on a blue one.
   await page.mouse.move(400, 300);
   for (let i = 0; i < 6; i++) await page.mouse.wheel(-400, 0);
@@ -84,7 +86,6 @@ test('extended trading hours: pre- and post-market bars on intraday charts, shad
     .poll(async () => (await chartState(page)).sessionBands.map((band) => band.color))
     .toContain(POST_BLUE);
 
-  await settingsDialog(page).getByRole('button', { name: 'Ok' }).click();
   // Kept, as TradingView keeps a layout's settings.
   await page.reload();
   await expect(page.getByText('Apple Inc. · 5 · NASDAQ')).toBeVisible();

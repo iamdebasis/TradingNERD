@@ -14,7 +14,7 @@ import {
   formatSpreadChange,
 } from './numbers';
 import type { QuoteBoard } from './QuoteBoard';
-import type { SymbolDirectory, SymbolLookup } from './SymbolDirectory';
+import { LOOKUP_RETRY_MS, type SymbolDirectory, type SymbolLookup } from './SymbolDirectory';
 import styles from './Watchlist.module.css';
 
 /** How a row was clicked: ⌘ (Ctrl elsewhere) adds or takes it from the selection, Shift selects to it. */
@@ -69,16 +69,22 @@ export function WatchlistRow(props: WatchlistRowProps) {
 
   useEffect(() => {
     let alive = true;
-    directory.lookup(symbol).then(
-      (result) => {
-        if (alive) setLookup(result);
-      },
-      () => {
-        // Unreachable for now; shown without prices until the next lookup succeeds.
-      },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      directory.lookup(symbol).then(
+        (result) => {
+          if (alive) setLookup(result);
+        },
+        () => {
+          // Unreachable for now: shown without prices, and asked again after a while.
+          if (alive) timer = setTimeout(ask, LOOKUP_RETRY_MS);
+        },
+      );
+    };
+    ask();
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [directory, symbol]);
 

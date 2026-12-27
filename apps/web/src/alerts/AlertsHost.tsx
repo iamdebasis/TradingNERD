@@ -6,7 +6,7 @@ import { chartSettings } from '../chart/chartSettings';
 import { toChartTheme } from '../chart/chartTheme';
 import { RequestLoader } from '../chart/requestLoader';
 import { alertScripts } from '../chart/scriptRunner';
-import { marketApi } from '../data/api';
+import { backgroundMarketApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
 import { drawingStore } from '../drawings/drawingStore';
 import { librariesStore } from '../pine/librariesStore';
@@ -36,7 +36,7 @@ export function AlertsHost() {
     const runner = new AlertRunner({
       makeFeed: ({ onHistory, onLive }) =>
         new RequestLoader({
-          api: marketApi,
+          api: backgroundMarketApi,
           feed: gateway,
           background: BACKGROUND,
           onHistory,

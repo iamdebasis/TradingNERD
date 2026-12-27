@@ -67,10 +67,13 @@ import {
   withCellText,
 } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
-import { type DrawingsApi, drawingsApi } from '../data/api';
+import { type DrawingsApi, drawingsApi, lastSaves } from '../data/api';
 import { chartSeries, indicatorStore } from '../indicators/indicatorStore';
+import type { LastRequest, LastSaver } from '../lib/lastSave';
+import { type Later, later } from '../lib/later';
 import { readJson, writeJson } from '../lib/storage';
 import { heldDrawings } from './clipboard';
+import { GatewayCopy } from './gatewayCopy';
 import { type ToolStyles, toolStyles } from './toolStyles';
 
 /**
@@ -97,9 +100,6 @@ export const DRAWINGS_RETRY_MS = 3_000;
  */
 export const DRAWINGS_CLIPBOARD_KEY = 'tn.drawings.clipboard';
 
-/** Runs `run` after `ms`; the function it returns cancels it. */
-export type Later = (run: () => void, ms: number) => () => void;
-
 /**
  * A symbol's drawings as they're kept (D6b: the alerts on drawings follow them): once they've
  * loaded (`loaded`), then each time a change is saved, or held to be.
@@ -107,11 +107,6 @@ export type Later = (run: () => void, ms: number) => () => void;
 export type KeptListener = (symbol: string, drawings: readonly Drawing[], loaded: boolean) => void;
 /** Drawings removed from a symbol not on the chart (null: every one), which no undo brings back. */
 export type RemovedListener = (symbol: string, ids: readonly string[] | null) => void;
-
-const later: Later = (run, ms) => {
-  const timer = setTimeout(run, ms);
-  return () => clearTimeout(timer);
-};
 
 const CURSORS: readonly CursorMode[] = ['cross', 'dot', 'arrow', 'eraser'];
 
@@ -399,7 +394,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 type StoreApi = Pick<DrawingsApi, 'load' | 'save'> &
   Partial<Pick<DrawingsApi, 'dropPanes' | 'layout' | 'removeOn'>>;
 
-export class DrawingStore {
+export class DrawingStore implements LastSaver {
   private value: DrawingsState;
   private readonly listeners = new Set<() => void>();
   private readonly keptListeners = new Set<KeptListener>();
@@ -426,7 +421,13 @@ export class DrawingStore {
   private readonly pending = new Map<string, readonly Drawing[]>();
   private saving: Promise<void> | null = null;
   /** The list on its way to the gateway. */
-  private sending: { symbol: string; drawings: readonly Drawing[] } | null = null;
+  private sending: {
+    symbol: string;
+    drawings: readonly Drawing[];
+    abort: AbortController;
+  } | null = null;
+  /** What the gateway has, for a last save of what changed alone. */
+  private readonly gateway = new GatewayCopy();
   /** Lists whose save failed, nothing newer having come for their symbol: tried again later. */
   private readonly unsaved = new Map<string, readonly Drawing[]>();
   /** Why each symbol's last save failed, until one is made. */
@@ -541,6 +542,7 @@ export class DrawingStore {
     try {
       const loaded = await this.api.load(key, controller.signal);
       if (controller.signal.aborted || key !== this.value.symbol) return;
+      this.gateway.has(key, loaded.drawings);
       const panes = this.panes();
       // A list of the symbol's not yet saved (waiting, on its way, or failed and to be tried
       // again) is newer than the gateway's: it's the one shown.
@@ -1470,14 +1472,22 @@ export class DrawingStore {
     for (let next = this.pending.entries().next(); !next.done; ) {
       const [symbol, drawings] = next.value;
       this.pending.delete(symbol);
-      this.sending = { symbol, drawings };
+      const abort = new AbortController();
+      this.sending = { symbol, drawings, abort };
+      this.gateway.sending(symbol, drawings);
       try {
-        await this.api.save({ symbol, drawings: drawings.slice() });
+        await this.api.save({ symbol, drawings: drawings.slice() }, abort.signal);
+        this.gateway.has(symbol, drawings);
         this.saveErrors.delete(symbol);
       } catch (error) {
-        this.saveErrors.set(symbol, message(error));
         // Kept to be tried again, unless a newer list for the symbol came meanwhile.
         if (!this.pending.has(symbol)) this.unsaved.set(symbol, drawings);
+        if (abort.signal.aborted) {
+          // Stopped as the page closes, nothing failed: the last save has this one and those
+          // waiting behind it, which are tried again should the page come back.
+          for (const [key, list] of this.pending) this.unsaved.set(key, list);
+          this.pending.clear();
+        } else this.saveErrors.set(symbol, message(error));
         this.retrySaves();
       } finally {
         this.sending = null;
@@ -1501,6 +1511,36 @@ export class DrawingStore {
       this.unsaved.clear();
       this.drainSoon();
     }, DRAWINGS_RETRY_MS);
+  }
+
+  /**
+   * What the gateway may not have yet, for the last save as the page closes (§4.51): each
+   * symbol's changes, edits made before its drawings came, and the panes to drop.
+   */
+  unsent(): LastRequest[] {
+    const symbols = new Set([...this.pending.keys(), ...this.unsaved.keys()]);
+    if (this.sending) symbols.add(this.sending.symbol);
+    const changes = [...symbols].flatMap(
+      (symbol) => this.gateway.change(symbol, this.unsavedOf(symbol) ?? []) ?? [],
+    );
+    const { symbol } = this.value;
+    const early = kept(this.early ?? []);
+    if (symbol && early.length > 0) changes.push({ symbol, drawings: early.slice(), removed: [] });
+    const requests = changes.map(lastSaves.drawings);
+    if (this.droppedPanes.size > 0) requests.push(lastSaves.droppedPanes([...this.droppedPanes]));
+    return requests;
+  }
+
+  failing(): boolean {
+    return this.saveErrors.size > 0 || (this.value.status === 'failed' && this.early !== null);
+  }
+
+  finish(): void {
+    this.endTyping();
+  }
+
+  stop(): void {
+    this.sending?.abort.abort();
   }
 
   /** The symbol's newest list the gateway may not have yet, if there's one. */

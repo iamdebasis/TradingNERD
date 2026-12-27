@@ -93,6 +93,7 @@ import {
   PITCHFORK_TOOLS,
   parseDrawing,
   parseDrawingStyle,
+  parseDrawingsChange,
   parseDrawingsFile,
   parseDrawingsRemoval,
   parseLayoutDrawings,
@@ -110,6 +111,7 @@ import {
   toolClicks,
   visibilityRowOf,
   visibleOn,
+  withChange,
   withLineStyle,
   withLineWidth,
 } from './drawings.ts';
@@ -773,6 +775,54 @@ describe('a removal’s body (POST /api/drawings/remove)', () => {
 
 /** D4a's eight shapes, of a set number of points. */
 const D4A_SHAPES = SHAPE_TOOLS.filter((tool) => !isClickTool(tool));
+
+describe('what changed of a symbol’s drawings (PATCH /api/drawings)', () => {
+  const at = (id: string, z: number, price = 1): Drawing => ({
+    ...newDrawing(id, 'horizontal-line', [{ time: 1_700_000_000, price }]),
+    z,
+  });
+
+  it('is protocol 36: reads the changed drawings with their places and the ids that went, each once', () => {
+    expect(PROTOCOL_VERSION).toBe(36);
+    const drawings = [at('a', 3), at('b', 5)];
+    expect(parseDrawingsChange({ symbol: 'okx:btcusdt', drawings, removed: ['c', 'c'] })).toEqual({
+      symbol: 'OKX:BTCUSDT',
+      drawings,
+      removed: ['c'],
+    });
+    expect(parseDrawingsChange({ symbol: 'A', drawings: [], removed: [] })).toEqual({
+      symbol: 'A',
+      drawings: [],
+      removed: [],
+    });
+  });
+
+  it('refuses what isn’t a change: no list of ids that went would mean every one', () => {
+    expect(parseDrawingsChange({ symbol: 'A', drawings: [] })).toBeNull();
+    expect(parseDrawingsChange({ symbol: 'A', drawings: [], removed: null })).toBeNull();
+    expect(parseDrawingsChange({ symbol: 'A', drawings: [], removed: ['a b'] })).toBeNull();
+    expect(parseDrawingsChange({ symbol: 'A', removed: ['a'] })).toBeNull();
+    expect(parseDrawingsChange({ symbol: '', drawings: [], removed: [] })).toBeNull();
+    expect(parseDrawingsChange({ symbol: 'A', drawings: [{ id: 'a' }], removed: [] })).toBeNull();
+    expect(parseDrawingsChange(null)).toBeNull();
+  });
+
+  it('is laid into the drawings by their places, the rest as they are', () => {
+    const [a, b, c] = [at('a', 3), at('b', 5), at('c', 7)];
+    const moved = at('a', 6, 2);
+    const next = withChange([a, b, c], { drawings: [moved, at('d', 9)], removed: ['c'] });
+    expect(next).toEqual([b, moved, at('d', 9)]);
+    expect(next[0]).toBe(b);
+    // The same change again leaves the same drawings.
+    expect(withChange(next, { drawings: [moved, at('d', 9)], removed: ['c'] })).toEqual(next);
+  });
+
+  it('sets a new drawing apart from one another page left at its place', () => {
+    const next = withChange([at('a', 3), at('b', 5)], { drawings: [at('c', 5)], removed: [] });
+    expect(next.map((drawing) => drawing.id)).toEqual(['a', 'b', 'c']);
+    expect(new Set(next.map((drawing) => drawing.z)).size).toBe(3);
+  });
+});
 
 describe('the geometric shapes (D4a)', () => {
   it('lists the Shapes section in TradingView’s menu order, after the trend line tools', () => {
@@ -2897,8 +2947,7 @@ describe('the Gann box, square, square fixed and fan (D7e)', () => {
   const at = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + i }));
 
-  it('are protocol 35, after the Fib tools in TradingView’s menu order, with its names', () => {
-    expect(PROTOCOL_VERSION).toBe(35);
+  it('are after the Fib tools in TradingView’s menu order, with its names', () => {
     expect([...GANN_TOOLS]).toEqual(['gann-box', 'gann-square-fixed', 'gann-square', 'gann-fan']);
     const from = DRAWING_TOOLS.indexOf('pitchfan');
     expect(DRAWING_TOOLS.slice(from + 1, from + 5)).toEqual([...GANN_TOOLS]);

@@ -10,12 +10,15 @@ import {
   type LayoutDrawings,
   layoutDrawingOf,
   MAX_DRAWING_SYMBOLS,
+  MAX_DRAWINGS_PER_SYMBOL,
   normalizeGroups,
+  parseDrawingsChange,
   parseDrawingsFile,
   parseDrawingsRemoval,
   parseSymbolDrawings,
   type SymbolDrawings,
   stampDrawings,
+  withChange,
 } from '@tradingnerd/core';
 import { MarketError } from '../market/types.ts';
 import { JsonFile } from './jsonFile.ts';
@@ -67,6 +70,28 @@ export class DrawingsStore {
       return Promise.reject(new MarketError('bad_request', 'Those are not valid drawings'));
     const grouped = { ...parsed, drawings: normalizeGroups(parsed.drawings).slice() };
     const run = this.saves.then(() => this.save(grouped));
+    this.saves = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Lays what changed of a symbol's drawings into those kept, the rest as they are: the last save
+   * as a page closes (docs/SPEC.md §4.51). It waits for the saves before it, as they do for each
+   * other; a change that came twice leaves the same drawings.
+   */
+  change(value: unknown): Promise<SymbolDrawings> {
+    const change = parseDrawingsChange(value);
+    if (!change) {
+      return Promise.reject(new MarketError('bad_request', 'That is not a change to drawings'));
+    }
+    const run = this.saves.then(async (): Promise<SymbolDrawings> => {
+      const state = await this.load();
+      const drawings = withChange(state.symbols[change.symbol] ?? [], change);
+      if (drawings.length > MAX_DRAWINGS_PER_SYMBOL) {
+        throw new MarketError('bad_request', 'Too many drawings on one symbol');
+      }
+      return this.save({ symbol: change.symbol, drawings: normalizeGroups(drawings).slice() });
+    });
     this.saves = run.catch(() => {});
     return run;
   }

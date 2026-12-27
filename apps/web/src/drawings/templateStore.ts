@@ -9,7 +9,9 @@ import {
   templateName,
 } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
-import { type DrawingTemplatesApi, drawingTemplatesApi } from '../data/api';
+import { type DrawingTemplatesApi, drawingTemplatesApi, lastSaves } from '../data/api';
+import type { LastRequest, LastSaver } from '../lib/lastSave';
+import { type Later, later } from '../lib/later';
 
 /**
  * The user's drawing templates (docs/SPEC.md §5.27, D3b): every tool's loaded from the gateway
@@ -20,14 +22,6 @@ import { type DrawingTemplatesApi, drawingTemplatesApi } from '../data/api';
 
 /** A failed load or save is tried again this long after (as the drawings'). */
 export const TEMPLATES_RETRY_MS = 3_000;
-
-/** Runs `run` after `ms`; the function it returns cancels it. */
-export type Later = (run: () => void, ms: number) => () => void;
-
-const later: Later = (run, ms) => {
-  const timer = setTimeout(run, ms);
-  return () => clearTimeout(timer);
-};
 
 export interface TemplatesState {
   /** Loading until the gateway answers; failed when it couldn't; ready once it has. */
@@ -41,13 +35,19 @@ export interface TemplatesState {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export class TemplateStore {
+export class TemplateStore implements LastSaver {
   private value: TemplatesState = { status: 'idle', tools: {}, loadError: null, saveError: null };
   private readonly listeners = new Set<() => void>();
   private readonly api: Pick<DrawingTemplatesApi, 'load' | 'save'>;
   private readonly later: Later;
   /** The latest list to save for each tool, saved one at a time. */
   private readonly pending = new Map<DrawingTool, readonly DrawingTemplate[]>();
+  /** The list on its way to the gateway. */
+  private sending: {
+    tool: DrawingTool;
+    templates: readonly DrawingTemplate[];
+    abort: AbortController;
+  } | null = null;
   /** Lists whose save failed, nothing newer having come for their tool: tried again later. */
   private readonly unsaved = new Map<DrawingTool, readonly DrawingTemplate[]>();
   private saving: Promise<void> | null = null;
@@ -136,6 +136,25 @@ export class TemplateStore {
     while (this.saving) await this.saving;
   }
 
+  /** The lists the gateway may not have yet, for the last save as the page closes (§4.51). */
+  unsent(): LastRequest[] {
+    // The newest of each tool: one waiting, before one on its way.
+    const lists = new Map(this.unsaved);
+    if (this.sending) lists.set(this.sending.tool, this.sending.templates);
+    for (const [tool, templates] of this.pending) lists.set(tool, templates);
+    return [...lists].map(([tool, templates]) =>
+      lastSaves.templates({ tool, templates: templates.slice() }),
+    );
+  }
+
+  failing(): boolean {
+    return this.value.saveError !== null;
+  }
+
+  stop(): void {
+    this.sending?.abort.abort();
+  }
+
   private change(tool: DrawingTool, templates: readonly DrawingTemplate[]): void {
     const tools = { ...this.value.tools };
     if (templates.length > 0) tools[tool] = templates;
@@ -158,16 +177,25 @@ export class TemplateStore {
     for (let next = this.pending.entries().next(); !next.done; ) {
       const [tool, templates] = next.value;
       this.pending.delete(tool);
+      const abort = new AbortController();
+      this.sending = { tool, templates, abort };
       try {
-        await this.api.save({ tool, templates: templates.slice() });
+        await this.api.save({ tool, templates: templates.slice() }, abort.signal);
         if (this.value.saveError !== null && this.unsaved.size === 0) {
           this.commit({ ...this.value, saveError: null });
         }
       } catch (error) {
         // Kept to be tried again, unless a newer list for the tool came meanwhile.
         if (!this.pending.has(tool)) this.unsaved.set(tool, templates);
-        this.commit({ ...this.value, saveError: message(error) });
+        if (abort.signal.aborted) {
+          // Stopped as the page closes, nothing failed: the last save has this one and those
+          // waiting behind it, which are tried again should the page come back.
+          for (const [other, list] of this.pending) this.unsaved.set(other, list);
+          this.pending.clear();
+        } else this.commit({ ...this.value, saveError: message(error) });
         this.retrySaves();
+      } finally {
+        this.sending = null;
       }
       next = this.pending.entries().next();
     }

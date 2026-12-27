@@ -21,7 +21,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ApiError, marketApi, watchlistsApi } from '../data/api';
+import { ApiError, rowMarketApi, watchlistsApi } from '../data/api';
 import type { QuoteSource } from '../data/GatewayConnection';
 import { isEditable } from '../lib/dom';
 import { SymbolSearchDialog } from '../search/SymbolSearchDialog';
@@ -180,7 +180,7 @@ export function Watchlist({ symbol, onChoose, quotes, moreItems = [], moreNote }
   // A saved Alpaca key looks the stocks up and subscribes to them again.
   const { version: stockKeyVersion } = useStockKeys();
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new key starts over
-  const directory = useMemo(() => new SymbolDirectory(marketApi), [stockKeyVersion]);
+  const directory = useMemo(() => new SymbolDirectory(rowMarketApi), [stockKeyVersion]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new key starts over
   const board = useMemo(() => new QuoteBoard(quotes), [quotes, stockKeyVersion]);
   const [selected, setSelected] = useState<SymbolId | null>(symbol);

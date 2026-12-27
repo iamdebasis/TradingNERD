@@ -69,8 +69,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 35: the Gann tools (D7e): the Gann box, square, square fixed and fan, with their own settings
  *     (`gann` in every drawing's style: a box's second background and its Angles, a square's fans,
  *     arcs and corner labels).
+ * 36: PATCH /api/drawings: what changed of a symbol's drawings, for the last save as the page
+ *     closes.
  */
-export const PROTOCOL_VERSION = 35;
+export const PROTOCOL_VERSION = 36;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {
