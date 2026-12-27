@@ -339,7 +339,8 @@ test('puts a drawing between two indicators from the Object tree, and steps it p
 });
 
 /**
- * The middle of the tallest candle near `bar` that stands clear of some spots: the crosshair's
+ * On a candle near `bar`, in its body, as far from the script's lines as any there: a line in
+ * front of the candles takes the pointer near it (§4.52). And clear of some spots: the crosshair's
  * lines, with the pointer there, cross none of them.
  */
 async function candleBy(
@@ -349,22 +350,33 @@ async function candleBy(
   spots: readonly Pt[],
 ): Promise<Pt> {
   let best: Pt | null = null;
-  let tallest = 0;
+  let clearest = 0;
   for (let i = bar - 6; i <= bar + 6; i++) {
     const { open, close } = bars[i] as Bar;
-    const top = await onChart(page, i, Math.max(open, close));
-    const y = (top.y + (await onChart(page, i, Math.min(open, close))).y) / 2;
-    const tall = 2 * (y - top.y);
-    if (
-      tall <= tallest ||
-      spots.some((p) => Math.min(Math.abs(p.x - top.x), Math.abs(p.y - y)) < 4)
-    )
-      continue;
-    best = { x: top.x, y };
-    tallest = tall;
+    const { x, y: top } = await onChart(page, i, Math.max(open, close));
+    const bottom = (await onChart(page, i, Math.min(open, close))).y;
+    const lines = await Promise.all(
+      [0, OVER].map((over) =>
+        Promise.all(
+          [i - 1, i, i + 1].map((at) => onChart(page, at, middle(bars[at] as Bar) + over)),
+        ),
+      ),
+    );
+    for (let y = top + 3; y <= bottom - 3; y += 2) {
+      if (spots.some((p) => Math.min(Math.abs(p.x - x), Math.abs(p.y - y)) < 4)) continue;
+      const away = Math.min(...lines.flatMap(([a, b, c]) => [far(x, y, a, b), far(x, y, b, c)]));
+      if (away > clearest) [best, clearest] = [{ x, y }, away];
+    }
   }
-  if (!best || tallest < 6) throw new Error(`No candle clear of the spots, the best ${tallest} px`);
+  if (!best || clearest < 7) throw new Error(`No candle clear of the lines: ${clearest} px`);
   return best;
+}
+
+/** How far a point is from a stretch of line. */
+function far(x: number, y: number, a: Pt = { x, y }, b: Pt = a): number {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const along = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(a.x + along * dx - x, a.y + along * dy - y);
 }
 
 /** The spot nearest to one on both lines where the thick one alone shows past the thin one's. */
@@ -693,6 +705,10 @@ test('moves the candles with Visual order, from the title’s “…” and by a
   }
   // One step back: under the box, over the script.
   await page.getByRole('menuitem', { name: 'Send backward', exact: true }).click();
+  // Their menu selected them (§4.52), which keeps them over the rest until they're let go, as
+  // TradingView's own does (its GIF, Help Center 43000474299).
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['box', 'box', 'candle', 'yellow']);
   await openTree(page);
   await expect.poll(() => rowKeys(page)).toEqual(['d:b', 'symbol', 'i:script-1']);
@@ -700,8 +716,9 @@ test('moves the candles with Visual order, from the title’s “…” and by a
   const candle = await candleBy(page, bars, outside, spots);
   await page.mouse.click(candle.x, candle.y, { button: 'right' });
   await chooseOrder(symbolMenu(page), 'Send to back');
-  await expect.poll(colors).toEqual(['box', 'box', 'yellow', 'yellow']);
   await expect.poll(() => rowKeys(page)).toEqual(['d:b', 'i:script-1', 'symbol']);
+  await page.keyboard.press('Escape');
+  await expect.poll(colors).toEqual(['box', 'box', 'yellow', 'yellow']);
   // Undo and redo, a step at a time.
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(colors).toEqual(['box', 'box', 'candle', 'yellow']);
@@ -751,7 +768,7 @@ test('moves an indicator with Visual order, from its row’s “…” and by a 
     'Visual order',
     'Source code…',
     'Hide',
-    'Remove',
+    /^Remove(⌫|Del)$/,
     'Object Tree…',
     'Settings…',
   ]);
@@ -768,10 +785,13 @@ test('moves an indicator with Visual order, from its row’s “…” and by a 
   // A right-click on its line: one step back, behind the candles.
   await page.mouse.click(line.x, line.y, { button: 'right' });
   await chooseOrder(indicatorMenu(page), 'Send backward');
+  await expect.poll(colors).toEqual(['yellow', 'yellow', 'yellow', 'yellow']);
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['candle', 'yellow', 'candle', 'yellow']);
   // A right-click on its name opens it too.
   await row.getByRole('button', { name: 'Lines' }).click({ button: 'right' });
   await chooseOrder(indicatorMenu(page), 'Send to back');
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(colors).toEqual(['candle', 'yellow', 'candle', 'yellow']);
@@ -781,6 +801,8 @@ test('moves an indicator with Visual order, from its row’s “…” and by a 
   await expect.poll(colors).toEqual(['candle', 'box', 'candle', expect.stringMatching(/^\d/)]);
   await row.getByRole('button', { name: 'Lines' }).click({ button: 'right' });
   await indicatorMenu(page).getByRole('menuitem', { name: 'Show' }).click();
+  await expect.poll(colors).toEqual(['yellow', 'yellow', 'yellow', 'yellow']);
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['candle', 'yellow', 'candle', 'yellow']);
   await page.mouse.click(line.x, line.y, { button: 'right' });
   await indicatorMenu(page).getByRole('menuitem', { name: 'Settings…' }).click();
@@ -872,6 +894,9 @@ test('drags the symbol’s row and an indicator’s in the Object tree, past a g
   ).toEqual(['2px', '22px', 'rgb(41, 98, 255)']);
   await page.mouse.up();
   await expect.poll(() => rowKeys(page)).toEqual(['g:g', 'd:b', 'd:c', 'symbol', 'i:script-1']);
+  // Selected by the drag, they stay over the rest until they're let go, as TradingView's do.
+  await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['box', 'box', 'candle', 'yellow']);
 
   // The indicator to the front; the drag escaped first moves nothing.
@@ -891,6 +916,7 @@ test('drags the symbol’s row and an indicator’s in the Object tree, past a g
   await page.keyboard.press('ControlOrMeta+z');
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => rowKeys(page)).toEqual(['symbol', 'g:g', 'd:b', 'd:c', 'i:script-1']);
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['candle', 'box', 'candle', 'yellow']);
   expect(market.drawingSaves).toEqual([]);
 
@@ -977,6 +1003,7 @@ test('keeps the price axis the symbol’s, and another pane’s vertical line be
   await expect
     .poll(() => rowKeys(page))
     .toEqual(['i:script-1', 'symbol', expect.stringMatching(/^(i:rsi-1|d:v)$/), expect.anything()]);
+  await page.keyboard.press('Escape');
   await expect.poll(colors).toEqual(['box', 'box']);
   expect(same(before, await axis())).toBe(true);
   await page.keyboard.press('ControlOrMeta+z');

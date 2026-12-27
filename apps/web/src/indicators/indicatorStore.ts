@@ -60,9 +60,21 @@ export interface ChartIndicators {
    * indicator's is: they start in front, and Visual order or the Object tree moves them.
    */
   bars: number;
+  /**
+   * The ids of indicators removed whose drawings on other symbols the gateway still has: until
+   * it has dropped them (once undo can't bring the indicator back: §4.52), no new one gets the
+   * id, or it would come with them.
+   */
+  removed: readonly string[];
 }
 
-const EMPTY: ChartIndicators = { list: [], folded: false, bars: BARS_PLACE };
+/** An indicator taken off the chart, and its place in the list, for undo to put it back. */
+export interface TakenIndicator {
+  indicator: ChartIndicator;
+  index: number;
+}
+
+const EMPTY: ChartIndicators = { list: [], folded: false, bars: BARS_PLACE, removed: [] };
 
 /** A script instance's code and where it came from; null if malformed. */
 function sanitizeScript(value: unknown): ChartScript | null {
@@ -167,7 +179,11 @@ export function sanitizeIndicators(value: unknown): ChartIndicators {
     if (indicator) list.push(indicator);
   }
   const bars = isPlace(raw.bars) ? raw.bars : BARS_PLACE;
-  return { list: withPlaces(list, bars), folded: raw.folded === true, bars };
+  const removed = (Array.isArray(raw.removed) ? raw.removed : []).filter(
+    (id, i, ids): id is string =>
+      typeof id === 'string' && id !== '' && !taken.has(id) && ids.indexOf(id) === i,
+  );
+  return { list: withPlaces(list, bars), folded: raw.folded === true, bars, removed };
 }
 
 /**
@@ -185,10 +201,17 @@ function newPlace({ list, bars }: ChartIndicators, script?: ChartScript): number
     : veryBack(Math.min(0, ...places));
 }
 
-/** A new instance's id: its kind and the next number free ("rsi-2", "script-1"). */
-export function nextId(kind: IndicatorKind | 'script', list: readonly ChartIndicator[]): string {
+/**
+ * A new instance's id: its kind and the next number free ("rsi-2", "script-1"), none of those
+ * removed whose drawings may still be about.
+ */
+export function nextId(
+  kind: IndicatorKind | 'script',
+  list: readonly ChartIndicator[],
+  removed: readonly string[] = [],
+): string {
   let n = 1;
-  const ids = new Set(list.map((indicator) => indicator.id));
+  const ids = new Set([...list.map((indicator) => indicator.id), ...removed]);
   while (ids.has(`${kind}-${n}`)) n++;
   return `${kind}-${n}`;
 }
@@ -214,7 +237,7 @@ export class IndicatorStore {
 
   /** Adds an indicator with TradingView's defaults, after the others; returns its id. */
   add(kind: IndicatorKind): string {
-    const id = nextId(kind, this.value.list);
+    const id = nextId(kind, this.value.list, this.value.removed);
     const indicator: ChartIndicator = {
       id,
       kind,
@@ -231,7 +254,7 @@ export class IndicatorStore {
    * others, with its defaults; returns its id.
    */
   addScript(script: ChartScript): string {
-    const id = nextId('script', this.value.list);
+    const id = nextId('script', this.value.list, this.value.removed);
     const indicator: ChartIndicator = {
       id,
       kind: 'script',
@@ -269,13 +292,42 @@ export class IndicatorStore {
     });
   }
 
-  remove(id: string): void {
-    this.commit({ ...this.value, list: this.value.list.filter((item) => item.id !== id) });
+  /**
+   * Takes indicators off the chart, and gives them for undo to put back (docs/SPEC.md §4.52).
+   * drawingStore.removeIndicators asks, which every Remove goes through: the drawings on their
+   * panes go with them, in the same undo step.
+   */
+  take(ids: readonly string[]): TakenIndicator[] {
+    const going = new Set(ids);
+    const taken: TakenIndicator[] = [];
+    this.value.list.forEach((indicator, index) => {
+      if (going.has(indicator.id)) taken.push({ indicator, index });
+    });
+    if (taken.length === 0) return taken;
+    this.commit({
+      ...this.value,
+      list: this.value.list.filter(({ id }) => !going.has(id)),
+      removed: [...this.value.removed, ...taken.map(({ indicator }) => indicator.id)],
+    });
+    return taken;
   }
 
-  /** Remove objects → Remove indicators (the left toolbar, D3c): every indicator at once. */
-  removeAll(): void {
-    if (this.value.list.length > 0) this.commit({ ...this.value, list: [] });
+  /** Puts back indicators taken off, as they were: their places, settings and panes' heights. */
+  putBack(taken: readonly TakenIndicator[]): void {
+    const back = new Set(taken.map(({ indicator }) => indicator.id));
+    const list = this.value.list.filter(({ id }) => !back.has(id));
+    for (const { indicator, index } of [...taken].sort((a, b) => a.index - b.index)) {
+      list.splice(index, 0, indicator);
+    }
+    // On the chart again, so not among those removed any more (sanitizeIndicators).
+    this.commit({ ...this.value, list });
+  }
+
+  /** The gateway has dropped the drawings on these ones' panes: their ids can be given again. */
+  forget(ids: readonly string[]): void {
+    const gone = new Set(ids);
+    const removed = this.value.removed.filter((id) => !gone.has(id));
+    if (removed.length < this.value.removed.length) this.commit({ ...this.value, removed });
   }
 
   setHidden(id: string, hidden: boolean): void {
@@ -337,8 +389,9 @@ export class IndicatorStore {
 
   private commit(next: ChartIndicators): void {
     this.value = sanitizeIndicators({ version: INDICATORS_VERSION, ...next });
-    const { list, folded, bars } = this.value;
-    if (list.length === 0 && !folded && bars === BARS_PLACE) removeKey(INDICATORS_KEY);
+    const { list, folded, bars, removed } = this.value;
+    const plain = list.length === 0 && !folded && bars === BARS_PLACE && removed.length === 0;
+    if (plain) removeKey(INDICATORS_KEY);
     else writeJson(INDICATORS_KEY, { version: INDICATORS_VERSION, ...this.value });
     for (const listener of [...this.listeners]) listener();
   }

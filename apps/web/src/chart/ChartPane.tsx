@@ -131,6 +131,8 @@ export function ChartPane({
   const settings = useChartSettings();
   const onInfoRef = useRef(onInfo);
   onInfoRef.current = onInfo;
+  const onSettingsRef = useRef(onSettings);
+  onSettingsRef.current = onSettings;
   const indicators = useIndicators();
   const libraries = useLibraries();
   const [values] = useState(() => new LegendValues());
@@ -280,12 +282,15 @@ export function ChartPane({
           alertStore.openDialog(alert.id);
         },
       },
-      // A right-click on the candles or an indicator's plot: its menu, no drawing left selected,
-      // as TradingView selects one or the other (§4.47).
-      onSeriesMenu: (id, x, y) => {
-        created.selectDrawings([]);
-        setSeriesMenu({ id, x, y, anchor: null });
+      // A right-click on the candles or an indicator's plot selects it and opens its menu (§4.47,
+      // §4.52); a double-click opens its settings, and the mouse wheel's click removes it.
+      onSeriesMenu: (id, x, y) => setSeriesMenu({ id, x, y, anchor: null }),
+      onSeriesSelect: (id) => drawingStore.setSelectedSeries(id),
+      onSeriesOpen: (id) => {
+        if (id === BARS_ID) onSettingsRef.current();
+        else setEditing(id);
       },
+      onSeriesRemove: (id) => drawingStore.removeIndicators([id]),
       // The price scale's menu, its A and L, and ⌥L (D7f).
       onAutoScale: setAutoScale,
       onScaleMenu: (x, y) => setScaleMenu({ x, y }),
@@ -308,6 +313,7 @@ export function ChartPane({
       drawingStore.endTyping();
       values.chart = null;
       created.destroy();
+      drawingStore.setSelectedSeries(null);
       setChart(null);
       // The next chart starts at its defaults (D7f).
       setAutoScale(true);
@@ -506,8 +512,8 @@ export function ChartPane({
     chart?.setDrawingAlerts(drawingAlertMarks(alertList, symbol));
   }, [chart, alertList, symbol]);
 
-  // The Object tree asks: select these drawings, open these settings; each answered once, in
-  // order, once the chart is there.
+  // The Object tree asks: select these drawings, the candles or an indicator, open these
+  // settings; each answered once, in order, once the chart is there.
   useEffect(() => {
     if (!chart) return;
     for (const request of treeRequests) {
@@ -516,6 +522,10 @@ export function ChartPane({
       if (request.kind === 'select') {
         chart.setDrawings(drawingStore.get().drawings);
         chart.selectDrawings(request.ids);
+        // Drawings the chart can't select, or none: what was selected goes all the same.
+        chart.selectSeries(null);
+      } else if (request.kind === 'select-series') {
+        chart.selectSeries(request.id);
       } else if (request.kind === 'drawing-settings') {
         setDrawingSettings({ ids: request.ids, group: request.group ?? null });
       } else setEditing(request.id);
@@ -574,7 +584,17 @@ export function ChartPane({
             drawingStore.removeItems(drawingStore.pickedItems());
             return;
           }
-          if (chart.removeSelectedDrawings()) event.preventDefault();
+          if (chart.removeSelectedDrawings()) {
+            event.preventDefault();
+            return;
+          }
+          // The indicator selected goes; the candles can't be removed (§4.52).
+          {
+            const series = chart.selectedSeries();
+            if (series === null || series === BARS_ID) return;
+            event.preventDefault();
+            drawingStore.removeIndicators([series]);
+          }
           return;
         case 'tool':
           event.preventDefault();
@@ -628,9 +648,10 @@ export function ChartPane({
 
   const actions = useMemo(
     (): RowActions => ({
+      onSelect: (id) => chart?.selectSeries(id),
       onHide: hideIndicator,
       onSettings: (id) => setEditing(id),
-      onRemove: (id) => indicatorStore.remove(id),
+      onRemove: (id) => drawingStore.removeIndicators([id]),
       onSource: (id) => {
         const indicator = indicatorStore.get().list.find((item) => item.id === id);
         if (indicator) pineStore.openIndicator(indicator);
@@ -645,7 +666,7 @@ export function ChartPane({
         const byKeys = event.clientX === 0 && event.clientY === 0;
         const x = byKeys ? Math.round(box.left) : event.clientX;
         const y = byKeys ? Math.round(box.bottom) : event.clientY;
-        chart?.selectDrawings([]);
+        chart?.selectSeries(id);
         setSeriesMenu((open) =>
           open && anchor && open.anchor === anchor ? null : { id, x, y, anchor },
         );
@@ -716,6 +737,8 @@ export function ChartPane({
           seriesHidden={settings.seriesHidden}
           onShowSeries={() => chartSettings.set({ seriesHidden: false })}
           onMore={onSymbolMenu}
+          onSelect={() => chart?.selectSeries(BARS_ID)}
+          selected={drawings.selectedSeries === BARS_ID}
           menuOpen={menuFor === BARS_ID}
           passive={tool !== null || mode !== null}
         >
@@ -729,6 +752,7 @@ export function ChartPane({
             errors={errors}
             waiting={waiting}
             menuFor={menuFor}
+            selected={drawings.selectedSeries}
           />
         </Legend>
         <PaneLegends
@@ -740,6 +764,7 @@ export function ChartPane({
           errors={errors}
           waiting={waiting}
           menuFor={menuFor}
+          selected={drawings.selectedSeries}
         />
       </div>
       {chart && (

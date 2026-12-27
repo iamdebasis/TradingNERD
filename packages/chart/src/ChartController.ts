@@ -74,6 +74,7 @@ import { installVerticalDrag } from './interaction/verticalDrag';
 import { TimeViewport } from './interaction/viewport';
 import { installWheel, isOverPriceAxis, spacingLimits } from './interaction/wheel';
 import { PaneStack } from './PaneStack';
+import { candleWidth, onCandle } from './pick';
 import {
   AXIS_LABEL,
   axisLabelBox,
@@ -86,6 +87,7 @@ import { LastPricePrimitive } from './plugins/LastPricePrimitive';
 import { SessionShadePrimitive, type SessionShading } from './plugins/SessionShadePrimitive';
 import { isLogScale, readPriceAxis, setLogScale } from './priceAxis';
 import { type PriceRange, priceRangeShowing } from './priceZoom';
+import { LAST_BAR_NUMBER, ringBars } from './rings';
 import type { ChartTheme } from './theme';
 import {
   DEFAULT_GESTURE_TUNING,
@@ -233,6 +235,15 @@ export interface ChartControllerOptions {
    * is under the pointer: its menu opens there, in window px (docs/SPEC.md §4.47).
    */
   onSeriesMenu?: (id: string, x: number, y: number) => void;
+  /**
+   * The candles (core's BARS_ID) or an indicator selected on the chart (§4.52), or none any more:
+   * let go, or drawings selected in their place.
+   */
+  onSeriesSelect?: (id: string | null) => void;
+  /** A double-click on the candles or an indicator's line: its settings open. */
+  onSeriesOpen?: (id: string) => void;
+  /** A click of the mouse wheel on an indicator: it goes, as TradingView's do. */
+  onSeriesRemove?: (id: string) => void;
   /** The candles' price scale turned its auto-scale on or off, by whatever gesture (D7f). */
   onAutoScale?: (on: boolean) => void;
   /** A right-click on the candles' price scale: its menu opens there, in window px (D7f). */
@@ -385,6 +396,13 @@ export class ChartController {
   private readonly drawingLayers = new Map<ISeriesApi<SeriesType>, DrawingLayer>();
   /** The candles, the indicators and the drawings in one paint order on each pane. */
   private readonly stack: PaneStack;
+  /** The candles (BARS_ID) or the indicator selected (§4.52), never with drawings selected. */
+  private selected: string | null = null;
+  /** The pointer that pressed on an indicator, while it's down: a closed hand. */
+  private seriesPointer: number | null = null;
+  /** The number of the chart's first bar, which the selection's rings are counted by. */
+  private firstBarNumber = 0;
+  private indicatorIds: ReadonlySet<string> = new Set();
   private readonly drawingLayerHost: DrawingLayerHost;
   private readonly images: ImagePictures;
   /** The views Zoom in left, the latest last (D6a). */
@@ -507,7 +525,10 @@ export class ChartController {
       priceLineVisible: false,
       crosshairMarkerVisible: false,
     });
-    this.stack = new PaneStack(this.chart);
+    this.stack = new PaneStack(this.chart, {
+      lines: (pane, x, y) => this.indicators.linesAt(pane.paneIndex(), { x, y }),
+      candle: (pane, x, y) => (pane.paneIndex() === 0 && this.candleAt({ x, y }) ? BARS_ID : null),
+    });
 
     const axis = { tickYs: () => this.tickYs(), background: theme.background };
     this.sessionShade = new SessionShadePrimitive(() => this.bars);
@@ -532,19 +553,20 @@ export class ChartController {
     const events = options.drawings ?? {};
     this.drawings = new DrawingEngine(this.drawingHost(), {
       ...events,
+      // Drawings or a series, never both: TradingView's selection is one or the other (§4.52).
+      onSelect: (ids) => {
+        if (ids.length > 0) this.setSelected(null);
+        events.onSelect?.(ids);
+      },
       onZoom: (area) => {
         this.zoomInto(area);
         events.onZoom?.(area);
       },
     });
     // Each emoji's picture comes in once: the drawings are painted again with it.
-    const pictures = new EmojiPictures(options.emojiUrl ?? null, () => {
-      for (const layer of this.drawingLayers.values()) layer.requestUpdate();
-    });
+    const pictures = new EmojiPictures(options.emojiUrl ?? null, () => this.paintDrawings());
     // Each Image's picture too (D5d2).
-    this.images = new ImagePictures(options.imageUrl ?? null, () => {
-      for (const layer of this.drawingLayers.values()) layer.requestUpdate();
-    });
+    this.images = new ImagePictures(options.imageUrl ?? null, () => this.paintDrawings());
     this.drawingLayerHost = {
       engine: this.drawings,
       pictures,
@@ -558,6 +580,10 @@ export class ChartController {
       tickYs: (pane) => (pane === 0 ? this.tickYs() : this.indicators.paneTickYs(pane)),
       axisBackground: theme.background,
       barsPlace: () => this.barsPlace,
+      rings: {
+        at: (pane) => this.selectionRings(pane),
+        pointed: () => this.selected !== null && this.stack.hovered() === this.selected,
+      },
     };
     this.syncDrawingLayers();
 
@@ -712,6 +738,7 @@ export class ChartController {
     this.bars = [...bars];
     this.fromListing = fromListing;
     this.historyEnded = !hasMore;
+    this.firstBarNumber = LAST_BAR_NUMBER - (bars.length - 1);
     this.setSeriesData();
     this.refreshLastPrice();
   }
@@ -732,6 +759,7 @@ export class ChartController {
       return;
     }
     this.bars = [...fresh, ...this.bars];
+    this.firstBarNumber -= fresh.length;
     this.fromListing = fromListing;
     this.historyEnded = !hasMore;
     this.setSeriesData(fresh.length);
@@ -753,6 +781,9 @@ export class ChartController {
    * removed ones are brought in line, each computed over the chart's bars.
    */
   setIndicators(indicators: readonly ChartIndicator[]): void {
+    this.indicatorIds = new Set(indicators.map(({ id }) => id));
+    // One removed isn't selected any more.
+    if (this.selected !== null && !this.selectable(this.selected)) this.setSelected(null);
     this.indicators.set(indicators);
     this.afterIndicators();
   }
@@ -977,7 +1008,7 @@ export class ChartController {
     this.barsPlace = z;
     this.syncDrawingLayers();
     // Another pane's line crossing the indicators' panes goes over or under them by it.
-    for (const layer of this.drawingLayers.values()) layer.requestUpdate();
+    this.paintDrawings();
   }
 
   /** The latest bar and the one before it, for the legend when nothing is hovered. */
@@ -1229,9 +1260,74 @@ export class ChartController {
     this.chart.chartElement().dispatchEvent(new WheelEvent('wheel', event));
   }
 
-  /** Escape: a drawing being drawn or dragged, else the selection, else the tool. */
+  /** The candles (core's BARS_ID) or the indicator selected, or null (docs/SPEC.md §4.52). */
+  selectedSeries(): string | null {
+    return this.selected;
+  }
+
+  /** Selects the candles or an indicator, letting the drawings go, or neither with null. */
+  selectSeries(id: string | null): void {
+    if (id !== null && !this.selectable(id)) return;
+    if (id !== null && this.drawings.selection().length > 0) this.drawings.select([]);
+    this.setSelected(id);
+  }
+
+  /** The selection, its rings where they are now and the pointer's look, for the browser tests. */
+  debugSelection(): {
+    series: string | null;
+    rings: { pane: number; x: number; y: number }[];
+    cursor: string;
+  } {
+    const panes = this.chart.panes();
+    return {
+      series: this.selected,
+      rings: panes.flatMap((_, pane) => this.selectionRings(pane).map((at) => ({ pane, ...at }))),
+      cursor: panes[0]?.getHTMLElement()?.style.cursor ?? '',
+    };
+  }
+
+  private selectable(id: string): boolean {
+    return id === BARS_ID || this.indicatorIds.has(id);
+  }
+
+  private setSelected(id: string | null): void {
+    if (id === this.selected) return;
+    this.selected = id;
+    this.stack.select(id);
+    this.paintDrawings();
+    this.options.onSeriesSelect?.(id);
+  }
+
+  /** The rings of what's selected on a pane, in its px (rings.ts says which bars have them). */
+  private selectionRings(pane: number): Pt[] {
+    const { selected } = this;
+    const range = this.chart.timeScale().getVisibleLogicalRange();
+    if (selected === null || !range) return [];
+    const { barSpacing } = this.chart.timeScale().options();
+    const last = Math.min(this.bars.length - 1, range.to);
+    const bars = ringBars(Math.max(0, range.from), last, barSpacing, this.firstBarNumber);
+    if (selected !== BARS_ID) {
+      const rings = this.indicators.ringPoints(selected, bars);
+      return rings?.pane === pane ? rings.points : [];
+    }
+    if (pane !== 0 || this.seriesHidden) return [];
+    return bars.flatMap((bar) => {
+      const x = this.barX(bar);
+      const y = this.series.priceToCoordinate(this.bars[bar]?.close ?? Number.NaN);
+      return x === null || y === null ? [] : [{ x, y }];
+    });
+  }
+
+  /**
+   * Escape: a drawing being drawn or dragged, else the drawings selected, else the tool, else the
+   * candles or the indicator selected (ours: TradingView's shortcuts have it for drawings alone,
+   * provisional §11).
+   */
   cancelDrawing(): boolean {
-    return this.drawings.cancel();
+    if (this.drawings.cancel()) return true;
+    if (this.selected === null) return false;
+    this.setSelected(null);
+    return true;
   }
 
   /** Delete: the selected drawings go, but locked ones. True when any went. */
@@ -1687,7 +1783,11 @@ export class ChartController {
 
   private onCrosshairMove(param: MouseEventParams<Time>): void {
     const { point, logical } = param;
-    this.stack.hover(param.hoveredSeries ?? null);
+    const before = this.stack.hovered();
+    this.stack.hover(param.hoveredSeries ?? null, param.hoveredObjectId);
+    // The library repaints the pane itself then, the rings under what the pointer is on now, or
+    // over it when that's what is selected (DrawingLayer).
+    if (this.stack.hovered() !== before) this.applyCursor();
     if (!point || logical === undefined || this.bars.length === 0) {
       this.crosshair.update(null);
       this.indicators.crosshairAt(null, null);
@@ -1774,7 +1874,9 @@ export class ChartController {
         return null;
       },
       paneSize: (pane) => {
-        if (pane < 0 || pane >= this.chart.panes().length) return null;
+        // A pane just added has none until the library builds it, on the next frame: it throws
+        // when asked before (an indicator undo brings back, its pane's drawings with it, §4.52).
+        if (!this.chart.panes()[pane]?.getHTMLElement()) return null;
         const { width, height } = this.chart.paneSize(pane);
         return { width, height };
       },
@@ -1786,9 +1888,7 @@ export class ChartController {
       // be dropped).
       needHistory: (bars) => queueMicrotask(() => this.options.onNeedHistory?.(bars)),
       historyEnded: () => this.historyEnded,
-      requestUpdate: () => {
-        for (const layer of this.drawingLayers.values()) layer.requestUpdate();
-      },
+      requestUpdate: () => this.paintDrawings(),
       // A drawing being drawn or dragged mustn't move the chart too.
       setPanning: (enabled) =>
         this.chart.applyOptions({
@@ -1800,7 +1900,7 @@ export class ChartController {
         }),
       setCursor: (cursor) => {
         this.drawingCursor = cursor;
-        this.applyDrawingCursor();
+        this.applyCursor();
       },
       setTooltip: (text) => {
         const element = this.chart.chartElement();
@@ -1835,6 +1935,11 @@ export class ChartController {
       this.textFont = font;
     }
     return ctx.measureText(text).width;
+  }
+
+  /** Paints every pane's drawings, and the rings of what's selected, again. */
+  private paintDrawings(): void {
+    for (const layer of this.drawingLayers.values()) layer.requestUpdate();
   }
 
   /**
@@ -1875,15 +1980,51 @@ export class ChartController {
         painter: this.drawingLayers.get(host) ?? null,
       })),
     ]);
-    this.applyDrawingCursor();
+    this.applyCursor();
+  }
+
+  /** Whether a candle is painted at a point of the price pane (pick.ts). */
+  private candleAt(at: Pt): boolean {
+    const scale = this.chart.timeScale();
+    // The bar whose slot the point is in.
+    const index = scale.coordinateToLogical(at.x);
+    if (index === null || this.seriesHidden) return false;
+    const bar = this.bars[index];
+    const x = this.barX(index);
+    if (!bar || x === null) return false;
+    const y = (price: number) => this.series.priceToCoordinate(price) ?? Number.NaN;
+    return onCandle(at, {
+      x,
+      open: y(bar.open),
+      high: y(bar.high),
+      low: y(bar.low),
+      close: y(bar.close),
+      width: candleWidth(scale.options().barSpacing),
+    });
+  }
+
+  /** The candles or the indicator under the pointer, while it's theirs to press. */
+  private seriesUnderPointer(): string | null {
+    const { cursor } = this.drawings.drawingSettings();
+    return this.drawings.takesPointer() || cursor === 'eraser' ? null : this.stack.hovered();
   }
 
   /**
-   * The drawings' cursor on every pane's row: set on the row, it wins over the one the library
-   * sets on the chart as the crosshair moves, and the axes keep their own.
+   * The cursor on every pane's row: set on the row, it wins over the one the library sets on the
+   * chart as the crosshair moves, and the axes keep their own. It's the drawings', but a hand over
+   * an indicator's line, closed while it's pressed, as TradingView's GIF of moving an indicator to
+   * another pane shows them (§4.52); over the candles, the cursor stays as it is (ours: no source
+   * shows it, provisional §11).
    */
-  private applyDrawingCursor(): void {
-    const css = this.drawingCursor === null ? null : cursorCss(this.drawingCursor);
+  private applyCursor(): void {
+    const under = this.seriesUnderPointer();
+    const cursor =
+      this.seriesPointer !== null
+        ? 'grabbing'
+        : under !== null && under !== BARS_ID
+          ? 'pointer'
+          : this.drawingCursor;
+    const css = cursor === null ? null : cursorCss(cursor);
     for (const pane of this.chart.panes()) {
       const row = pane.getHTMLElement();
       if (!row) continue;
@@ -1911,19 +2052,36 @@ export class ChartController {
   }
 
   private drawingDown(event: PointerEvent): void {
-    if (event.button === 1 && (event.ctrlKey || event.metaKey)) {
-      // Ctrl/⌘ and a click of the wheel removes the Fib level under it (D7b).
+    if (event.button === 1) {
       const at = this.pointerInput(event);
-      if (at) this.drawings.removeLevel(at);
+      if (!at) return;
+      // Ctrl/⌘ and a click of the wheel removes the Fib level under it (D7b); a plain one the
+      // drawing or the indicator (§4.52). The candles can't be removed.
+      if (at.mod) this.drawings.removeLevel(at);
+      else if (!this.drawings.wheelClick(at)) {
+        const id = this.seriesUnderPointer();
+        if (id !== null && id !== BARS_ID) this.options.onSeriesRemove?.(id);
+      }
       return;
     }
     if (event.button !== 0 || !event.isPrimary) return;
     // A pane separator's handle resizes panes.
     if (event.target instanceof HTMLElement && event.target.style.cursor === 'row-resize') return;
     const input = this.pointerInput(event);
-    if (!input || !this.drawings.pointerDown(input)) return;
-    this.takenPresses.add(event);
-    this.drawingPointer = event.pointerId;
+    if (!input) return;
+    if (this.drawings.pointerDown(input)) {
+      this.takenPresses.add(event);
+      this.drawingPointer = event.pointerId;
+      return;
+    }
+    // The chart's own press, which it pans with: on the candles or an indicator it selects them,
+    // as it's pressed (TradingView's GIFs), and anywhere else lets them go (§4.52).
+    const id = this.seriesUnderPointer();
+    this.selectSeries(id);
+    if (id !== null && id !== BARS_ID) {
+      this.seriesPointer = event.pointerId;
+      this.applyCursor();
+    }
   }
 
   private drawingMove(event: PointerEvent): void {
@@ -1968,6 +2126,7 @@ export class ChartController {
     const series = input ? this.stack.hovered() : null;
     if (series === null || !this.options.onSeriesMenu) return;
     event.preventDefault();
+    this.selectSeries(series);
     this.options.onSeriesMenu(series, event.clientX, event.clientY);
   }
 
@@ -1983,7 +2142,9 @@ export class ChartController {
 
   /**
    * A double-click on a drawing opens its settings, but not the one that finished a Path or
-   * Polyline: its clicks on the last point (D4b). On its alert mark, it opens its alert (D7b).
+   * Polyline: its clicks on the last point (D4b). On its alert mark, it opens its alert (D7b); on
+   * the candles or an indicator's line, their settings ("You can also double-click on the price
+   * line or bars to access the setting window": TradingView's Help Center; §4.52).
    */
   private drawingOpen(event: MouseEvent): void {
     if (event.timeStamp - this.placedByClickAt < DOUBLE_CLICK_MS) return;
@@ -1995,10 +2156,19 @@ export class ChartController {
       return;
     }
     const hit = this.drawings.hitTest(input.pane, input.x, input.y);
-    if (hit) this.options.drawings?.onOpen?.(hit.id);
+    if (hit) {
+      this.options.drawings?.onOpen?.(hit.id);
+      return;
+    }
+    const series = this.seriesUnderPointer();
+    if (series !== null) this.options.onSeriesOpen?.(series);
   }
 
   private drawingUp(event: PointerEvent, cancelled: boolean): void {
+    if (this.seriesPointer === event.pointerId) {
+      this.seriesPointer = null;
+      this.applyCursor();
+    }
     if (this.drawingPointer !== event.pointerId) return;
     this.drawingPointer = null;
     if (cancelled) {

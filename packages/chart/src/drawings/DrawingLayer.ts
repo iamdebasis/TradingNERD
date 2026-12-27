@@ -33,6 +33,7 @@ import {
   drawHandle,
   drawLabel,
   drawRangeLabel,
+  drawRing,
   drawStatsBox,
   drawTimeLabel,
   drawTrendAngle,
@@ -99,6 +100,13 @@ export interface DrawingLayerHost {
   images?: ImagePictures;
   /** The candles' place in the paint order: 0 until they're moved (docs/SPEC.md §4.47). */
   barsPlace(): number;
+  /** The rings of the candles or the indicator selected (§4.52). */
+  rings?: {
+    /** Where they go on pane `pane`. */
+    at(pane: number): readonly Pt[];
+    /** Whether the pointer is on what's selected, so that it's painted over the pane's stack. */
+    pointed(): boolean;
+  };
 }
 
 /**
@@ -253,54 +261,75 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
 
   /**
    * The drawings over `gap` of the pane's candles and indicators and under the next, over the
-   * grid; with `last`, those over them all, then the selected ones and, over those, the one under
-   * the pointer, wherever they stand, as TradingView lifts them (its GIF of November 2024,
-   * measured frame by frame: the thing under the pointer over all, then the selected one, then
-   * the rest in their order; a candle under the pointer covers even a selected drawing: §4.46).
+   * grid, but those lifted (drawLifted).
    */
-  drawGap(target: DrawTarget, gap: number, last: boolean): void {
+  drawGap(target: DrawTarget, gap: number): void {
     const pane = this.paneIndex();
     if (pane === null) return;
     const { engine } = this.host;
     const bars = this.host.barsPlace();
-    const resting: PlacedShape[] = [];
-    const selected: PlacedShape[] = [];
-    const hovered: PlacedShape[] = [];
-    for (const shape of engine.shapes(pane)) {
-      const { id, z } = shape.drawing;
-      if (engine.isHovered(id)) hovered.push(shape);
-      else if (engine.isSelected(id)) selected.push(shape);
-      else if ((shape.own ? seriesUnder(z, this.places) : across(z, bars, this.places)) === gap) {
-        resting.push(shape);
-      }
-    }
-    const lifted = last ? [...selected, ...hovered] : [];
+    const resting = engine.shapes(pane).filter(({ drawing: { id, z }, own }) => {
+      if (engine.isHovered(id) || engine.isSelected(id)) return false;
+      return (own ? seriesUnder(z, this.places) : across(z, bars, this.places)) === gap;
+    });
     if (engine.activeIds() === null || resting.length < STILL_LAYERS_FROM) {
       this.still.delete(gap);
-      if (resting.length === 0 && lifted.length === 0) return;
-      target.useMediaCoordinateSpace(({ context: ctx }) => {
-        for (const shape of resting) this.drawShape(ctx, shape);
-        for (const shape of lifted) this.drawShape(ctx, shape);
-      });
+      this.drawShapes(target, resting);
       return;
     }
-    // Some moving over many: the still ones copied from their bitmap, the lifted ones, which the
-    // moving are among, painted afresh over them.
+    // Some moving over many: the still ones copied from their bitmap. Those moving are among the
+    // lifted, painted afresh.
     target.useBitmapCoordinateSpace(
       ({ context: ctx, bitmapSize, horizontalPixelRatio: h, verticalPixelRatio: v }) => {
         const still = this.stillLayer(gap, resting, bitmapSize, h, v);
         if (still) ctx.drawImage(still, 0, 0);
-        ctx.save();
-        ctx.scale(h, v);
-        for (const shape of lifted) this.drawShape(ctx, shape);
-        ctx.restore();
       },
     );
   }
 
   /**
-   * Over the pane's series and the crosshair: the box Ctrl/⌘ + drag is drawing or Zoom in's area,
-   * Measure's measurement (D6a), and what each drawing has over it (`drawOverlay`).
+   * The drawings selected and, over them, the one under the pointer, wherever they stand in the
+   * paint order, as TradingView lifts them (its GIF of November 2024, measured frame by frame: the
+   * thing under the pointer over all, then the selected one, then the rest in their order; a
+   * candle under the pointer covers even a selected drawing: §4.46). Under them, the rings of the
+   * candles or the indicator selected, which the stack has lifted to just below: whatever else the
+   * pointer is on covers them with it (its GIF of dragging the candles' row, 43000474299: §4.52).
+   */
+  drawLifted(target: DrawTarget): void {
+    const pane = this.paneIndex();
+    if (pane === null) return;
+    const { engine } = this.host;
+    const lifted = engine.shapes(pane).filter(({ drawing: { id } }) => {
+      return engine.isSelected(id) || engine.isHovered(id);
+    });
+    if (!this.host.rings?.pointed()) this.drawRings(target, pane);
+    const rank = ({ drawing }: PlacedShape) => (engine.isHovered(drawing.id) ? 1 : 0);
+    this.drawShapes(
+      target,
+      lifted.sort((a, b) => rank(a) - rank(b)),
+    );
+  }
+
+  private drawRings(target: DrawTarget, pane: number): void {
+    const rings = this.host.rings?.at(pane) ?? [];
+    if (rings.length === 0) return;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      for (const ring of rings) drawRing(ctx, ring, this.host.background);
+    });
+  }
+
+  private drawShapes(target: DrawTarget, shapes: readonly PlacedShape[]): void {
+    if (shapes.length === 0) return;
+    target.useMediaCoordinateSpace(({ context: ctx }) => {
+      for (const shape of shapes) this.drawShape(ctx, shape);
+    });
+  }
+
+  /**
+   * Over the pane's series and the crosshair: the rings of the candles or the indicator selected
+   * while the pointer is on it, painted over everything else itself (§4.52), the box Ctrl/⌘ + drag
+   * is drawing or Zoom in's area, Measure's measurement (D6a), and what each drawing has over it
+   * (`drawOverlay`).
    */
   private drawTop(target: DrawTarget): void {
     const pane = this.paneIndex();
@@ -311,6 +340,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     const box = engine.selectionBox(pane) ?? engine.zoomBox(pane);
     const measured = engine.measured(pane);
     if (!measured) this.labels.delete('measure');
+    if (this.host.rings?.pointed()) this.drawRings(target, pane);
     if (shapes.length === 0 && !box && !measured) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       this.drawOverlay(ctx, pane, shapes, box, measured, mediaSize);

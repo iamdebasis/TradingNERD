@@ -8,6 +8,7 @@ import {
   VISUAL_ORDER_NAMES,
 } from '@tradingnerd/core';
 import { alertStore } from '../alerts/alertStore';
+import { removeShortcut } from '../drawings/DrawingMenu';
 import { drawingStore, indicatorsHidden, useDrawings } from '../drawings/drawingStore';
 import {
   AddAlertIcon,
@@ -100,7 +101,13 @@ export function seriesEntries({
         ]
       : []),
     hide(indicator.hidden || indicatorsHidden(prefs), (hidden) => hideIndicator(id, hidden)),
-    { label: 'Remove', icon: <TrashIcon />, onSelect: () => indicatorStore.remove(id) },
+    {
+      label: 'Remove',
+      icon: <TrashIcon />,
+      // As TradingView's (its Help Center's GIF of October 2025, 43000474299: ⌫ on a Mac; §4.52).
+      shortcut: removeShortcut(),
+      onSelect: () => drawingStore.removeIndicators([id]),
+    },
     'separator',
     ...(onObjectTree
       ? [{ label: 'Object Tree…', onSelect: onObjectTree }, 'separator' as const]

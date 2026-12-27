@@ -74,6 +74,10 @@ export function withOpacity(color: string, opacity: number): string {
   return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${opacity})`;
 }
 
+/** Whether a CSS color, as withOpacity and Pine's colorCss write one, shows nothing. */
+export const isClear = (color: string | undefined): boolean =>
+  color !== undefined && /^rgba\(.*, 0\)$/.test(color);
+
 export function lineStyleOf(style: StyleValue): LineStyle {
   switch (style.dash) {
     case 'dashed':

@@ -68,7 +68,12 @@ import {
 } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
 import { type DrawingsApi, drawingsApi, lastSaves } from '../data/api';
-import { chartSeries, indicatorStore } from '../indicators/indicatorStore';
+import {
+  chartSeries,
+  type IndicatorStore,
+  indicatorStore,
+  type TakenIndicator,
+} from '../indicators/indicatorStore';
 import type { LastRequest, LastSaver } from '../lib/lastSave';
 import { type Later, later } from '../lib/later';
 import { readJson, writeJson } from '../lib/storage';
@@ -324,6 +329,11 @@ export interface DrawingsState {
   /** The drawings selected on the chart. */
   selection: readonly string[];
   /**
+   * The candles (core's BARS_ID) or the indicator selected on the chart, or null (§4.52): never
+   * with drawings selected. The chart owns it, and tells of each change.
+   */
+  selectedSeries: string | null;
+  /**
    * The groups picked in the Object tree (D3c2), standing for every drawing inside them: their
    * drawings the chart can show are the selection. Gone once the selection changes otherwise.
    */
@@ -373,13 +383,24 @@ interface TypingSession {
 type Places = ReadonlyMap<string, number>;
 
 /**
- * An undo step: the drawings as they were, and, for a move of the candles or an indicator, the
- * places they had (§4.47).
+ * An undo step: the drawings as they were; for a move of the candles or an indicator, the places
+ * they had (§4.47); and for indicators removed, those to put back, or, on redo's side, their ids
+ * to take off again (§4.52).
  */
 interface Step {
   drawings: readonly Drawing[];
   places: Places | null;
+  indicators: { back: readonly TakenIndicator[] } | { gone: readonly string[] } | null;
 }
+
+/** What undoing the removal of an indicator asks of the indicators' store. */
+type IndicatorsOff = Pick<IndicatorStore, 'take' | 'putBack' | 'forget'>;
+
+const NO_INDICATORS: IndicatorsOff = {
+  take: () => [],
+  putBack: () => {},
+  forget: () => {},
+};
 
 /** The places now of the series `changed` names. */
 const placesOf = (series: readonly StackSeries[], changed: Places): Places =>
@@ -412,6 +433,13 @@ export class DrawingStore implements LastSaver {
   readonly series: () => readonly StackSeries[];
   /** Gives the candles and the indicators new places, by id (§4.47). */
   private readonly setPlaces: (places: Places) => void;
+  /** Takes indicators off the chart, and puts them back (§4.52). */
+  private readonly indicators: IndicatorsOff;
+  /**
+   * The indicators removed that undo can still bring back: the drawings on their panes stay at
+   * the gateway, on the other symbols, until it can't.
+   */
+  private readonly held = new Set<string>();
   private past: Step[] = [];
   private future: Step[] = [];
   private loading: AbortController | null = null;
@@ -455,6 +483,7 @@ export class DrawingStore implements LastSaver {
     styles: Pick<ToolStyles, 'remember' | 'set'> | null = null,
     series: () => readonly StackSeries[] = () => [BARS],
     setPlaces: (places: Places) => void = () => {},
+    indicators: IndicatorsOff = NO_INDICATORS,
   ) {
     this.api = api;
     this.panes = panes;
@@ -462,6 +491,7 @@ export class DrawingStore implements LastSaver {
     this.styles = styles;
     this.series = series;
     this.setPlaces = setPlaces;
+    this.indicators = indicators;
     this.value = {
       symbol: null,
       drawings: [],
@@ -476,6 +506,7 @@ export class DrawingStore implements LastSaver {
       zoomOutAsked: 0,
       prefs: sanitizeToolbar(readJson(DRAWING_TOOLBAR_KEY)),
       selection: [],
+      selectedSeries: null,
       picked: [],
       typing: null,
       typingCell: null,
@@ -529,6 +560,7 @@ export class DrawingStore implements LastSaver {
       saveError: this.saveErrors.get(key) ?? null,
     });
     void this.load(key);
+    this.letGoOfRemoved();
   }
 
   /** Loads the symbol's drawings again, after a failed load (an edit asks for it too). */
@@ -568,6 +600,7 @@ export class DrawingStore implements LastSaver {
       });
       for (const listener of [...this.keptListeners]) listener(key, drawings, true);
       if (kept.length !== base.length || early.length > 0) this.queueSave();
+      this.letGoOfRemoved();
     } catch (error) {
       if (controller.signal.aborted || key !== this.value.symbol) return;
       this.commit({ ...this.value, status: 'failed', loadError: message(error) });
@@ -807,6 +840,76 @@ export class DrawingStore implements LastSaver {
     return this.value.drawings.filter((drawing) => !drawing.locked);
   }
 
+  /**
+   * Removes indicators from the chart with the drawings on their panes (TradingView's rule), one
+   * undo step ("...you can click the "Undo" button to cancel the action and restore the
+   * indicator": its Help Center; §4.52): Delete, the trash, a menu's Remove, the mouse wheel's
+   * click, Remove objects.
+   */
+  removeIndicators(ids: readonly string[]): void {
+    this.removeWith(ids, this.value.drawings);
+  }
+
+  /**
+   * Remove objects → Remove drawings & indicators: every indicator, and the drawings Remove
+   * drawings would remove, one undo step.
+   */
+  removeEverything(): void {
+    const going = new Set(this.removable().map((drawing) => drawing.id));
+    this.removeWith(
+      [...this.panes()],
+      this.value.drawings.filter((drawing) => !going.has(drawing.id)),
+    );
+  }
+
+  /** Indicators off the chart, `left` the drawings but those on their panes: one undo step. */
+  private removeWith(ids: readonly string[], left: readonly Drawing[]): void {
+    this.endTyping();
+    const on = this.panes();
+    const going = ids.filter((id) => on.has(id));
+    if (going.length === 0) {
+      if (left.length < this.value.drawings.length) this.apply(left, true);
+      return;
+    }
+    const before = this.value.drawings;
+    // Held first: the indicators' store tells of each one that leaves (below).
+    for (const id of going) this.held.add(id);
+    const back = this.indicators.take(going);
+    const drawings = left.filter(({ pane }) => pane === null || !this.held.has(pane));
+    this.pushStep({ drawings: before, places: null, indicators: { back } });
+    const changed = drawings.length < before.length;
+    this.commit({
+      ...this.value,
+      drawings: changed ? drawings : before,
+      ...this.undoFlags(),
+    });
+    if (changed) this.settle();
+  }
+
+  /** Whether an indicator that left the chart can be brought back by undo. */
+  holds(id: string): boolean {
+    return this.held.has(id);
+  }
+
+  /**
+   * The indicators removed that no undo step brings back any more, after the steps were let go
+   * (another symbol, its drawings loaded, more steps than are kept): the drawings on their panes
+   * go from every symbol, as they do at once when nothing can bring an indicator back.
+   */
+  private letGoOfRemoved(): void {
+    const kept = new Set(
+      [...this.past, ...this.future].flatMap(({ indicators }) =>
+        indicators && 'back' in indicators
+          ? indicators.back.map(({ indicator }) => indicator.id)
+          : [],
+      ),
+    );
+    const gone = [...this.held].filter((id) => !kept.has(id));
+    if (gone.length === 0) return;
+    for (const id of gone) this.held.delete(id);
+    this.dropPanes(gone);
+  }
+
   /** Hide or Show (the Object tree's eye, the menus): one undo step; hiding deselects them. */
   setHidden(ids: readonly string[], hidden: boolean): void {
     this.updateMany(ids, (drawing) =>
@@ -939,7 +1042,11 @@ export class DrawingStore implements LastSaver {
     const series = this.series();
     const moved = move(before, series);
     if (!moved) return;
-    this.pushStep({ drawings: before, places: placesOf(series, moved.places) });
+    this.pushStep({
+      drawings: before,
+      places: placesOf(series, moved.places),
+      indicators: null,
+    });
     this.setPlaces(moved.places);
     this.commit({ ...this.value, drawings: moved.drawings, ...this.undoFlags() });
     if (moved.drawings !== before) this.settle();
@@ -1107,13 +1214,34 @@ export class DrawingStore implements LastSaver {
   private stepBack(from: Step[], to: Step[]): void {
     const step = from.pop();
     if (!step) return;
-    const { drawings, places } = step;
+    const { drawings, places, indicators } = step;
     const now = this.value.drawings;
-    to.push({ drawings: now, places: places && placesOf(this.series(), places) });
+    to.push({
+      drawings: now,
+      places: places && placesOf(this.series(), places),
+      indicators: indicators && this.swapIndicators(indicators),
+    });
     if (places) this.setPlaces(places);
     this.commit({ ...this.value, drawings, ...this.undoFlags() });
     if (drawings !== now) this.queueSave();
     this.dropBlanks();
+  }
+
+  /** A step's indicators put back on the chart, or taken off again; what the other way needs. */
+  private swapIndicators(step: NonNullable<Step['indicators']>): NonNullable<Step['indicators']> {
+    if ('back' in step) {
+      const ids = step.back.map(({ indicator }) => indicator.id);
+      this.indicators.putBack(step.back);
+      for (const id of ids) this.held.delete(id);
+      return { gone: ids };
+    }
+    for (const id of step.gone) this.held.add(id);
+    return { back: this.indicators.take(step.gone) };
+  }
+
+  /** The candles or the indicator selected on the chart, as it reports it (§4.52). */
+  setSelectedSeries(id: string | null): void {
+    if (id !== this.value.selectedSeries) this.commit({ ...this.value, selectedSeries: id });
   }
 
   /**
@@ -1297,8 +1425,8 @@ export class DrawingStore implements LastSaver {
   }
 
   /**
-   * Indicators left the chart: the drawings on their panes go with them (TradingView's rule),
-   * from the undo steps too, as undo can't bring the indicator back.
+   * Indicators left the chart for good, undo unable to bring them back (`letGoOfRemoved`): the
+   * drawings on their panes go with them (TradingView's rule), from the undo steps too.
    */
   dropPanes(ids: readonly string[]): void {
     if (ids.length === 0) return;
@@ -1308,11 +1436,11 @@ export class DrawingStore implements LastSaver {
     // Its own places go too, so a new indicator given the same id isn't moved by an undo (§4.47);
     // a step that was its move alone goes whole, each list's next step being the drawings now.
     const without = (steps: readonly Step[]): Step[] =>
-      steps.flatMap(({ drawings, places }, i) => {
+      steps.flatMap(({ drawings, places, indicators }, i) => {
         const left = places && new Map([...places].filter(([id]) => !gone.has(id)));
         const after = steps[i + 1]?.drawings ?? this.value.drawings;
         if (left?.size === 0 && drawings === after) return [];
-        return [{ drawings: keep(drawings), places: left }];
+        return [{ drawings: keep(drawings), places: left, indicators }];
       });
     this.past = without(this.past);
     this.future = without(this.future);
@@ -1347,9 +1475,9 @@ export class DrawingStore implements LastSaver {
     this.dropping = true;
     try {
       await this.api.dropPanes(panes);
-      for (const pane of panes) {
-        if (!this.droppedAgain.has(pane)) this.droppedPanes.delete(pane);
-      }
+      const dropped = panes.filter((pane) => !this.droppedAgain.has(pane));
+      for (const pane of dropped) this.droppedPanes.delete(pane);
+      this.indicators.forget(dropped);
     } catch {
       this.cancelDropRetry ??= this.later(() => {
         this.cancelDropRetry = null;
@@ -1437,13 +1565,14 @@ export class DrawingStore implements LastSaver {
       this.future = [];
       return;
     }
-    this.pushStep({ drawings, places: null });
+    this.pushStep({ drawings, places: null, indicators: null });
   }
 
   private pushStep(step: Step): void {
     this.past.push(step);
     if (this.past.length > UNDO_LIMIT) this.past.shift();
     this.future = [];
+    this.letGoOfRemoved();
   }
 
   private undoFlags(): Pick<DrawingsState, 'canUndo' | 'canRedo'> {
@@ -1636,16 +1765,21 @@ export const drawingStore = new DrawingStore(
   toolStyles,
   chartSeries,
   (places) => indicatorStore.setPlaces(places),
+  indicatorStore,
 );
+// Those removed before the page was last left, whose drawings on other symbols waited for undo.
+drawingStore.dropPanes(indicatorStore.get().removed);
 
-// An indicator removed from the chart takes the drawings on its pane with it. A new one brings
-// the indicators back while the Hide button hides them, as a new drawing brings the drawings
-// (ours, by TradingView's rule for drawings; provisional §11, D3c3).
+// An indicator that leaves the chart takes the drawings on its pane with it; one undo can bring
+// back does so in its own step (removeIndicators). A new one, not one undo brings back, shows the
+// indicators again while the Hide button hides them, as a new drawing shows the drawings (ours,
+// by TradingView's rule for drawings; provisional §11, D3c3).
 let indicatorsBefore = indicatorIds();
 indicatorStore.subscribe(() => {
   const now = indicatorIds();
-  const removed = [...indicatorsBefore].filter((id) => !now.has(id));
-  const added = [...now].some((id) => !indicatorsBefore.has(id));
+  const held = (id: string) => drawingStore.holds(id);
+  const removed = [...indicatorsBefore].filter((id) => !now.has(id) && !held(id));
+  const added = [...now].some((id) => !indicatorsBefore.has(id) && !held(id));
   indicatorsBefore = now;
   drawingStore.dropPanes(removed);
   if (added && indicatorsHidden(drawingStore.get().prefs)) drawingStore.setPrefs({ hideOn: false });

@@ -1,3 +1,4 @@
+import type { ChartIndicator } from '@tradingnerd/chart';
 import { BARS, BARS_ID, BARS_PLACE, OLDER } from '@tradingnerd/core';
 import { RSI_PINE } from '@tradingnerd/indicators';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,13 @@ import {
   indicatorStore,
   sanitizeIndicators,
 } from './indicatorStore';
+
+/** Every indicator taken off for good, as when nothing can bring them back. */
+function clear(store: IndicatorStore): void {
+  store.take(store.get().list.map(({ id }) => id));
+  const { removed } = store.get();
+  store.forget(removed);
+}
 
 const SCRIPT =
   '//@version=6\nindicator("Average")\nn = input.int(14, "Length")\nplot(ta.sma(close, n))\n';
@@ -129,7 +137,7 @@ describe('the indicators’ places in the paint order (docs/SPEC.md §4.46)', ()
   });
 
   it('gives the drawings the candles and each indicator with the pane it’s painted on', () => {
-    indicatorStore.removeAll();
+    clear(indicatorStore);
     indicatorStore.add('volume');
     indicatorStore.add('rsi');
     const [volume, rsi] = indicatorStore.get().list;
@@ -138,7 +146,7 @@ describe('the indicators’ places in the paint order (docs/SPEC.md §4.46)', ()
       { id: 'volume-1', pane: null, z: volume?.z },
       { id: 'rsi-1', pane: 'rsi-1', z: rsi?.z },
     ]);
-    indicatorStore.removeAll();
+    clear(indicatorStore);
   });
 });
 
@@ -164,7 +172,7 @@ describe('the candles’ place, and new places for them and the indicators (§4.
     const store = new IndicatorStore();
     expect(store.get().bars).toBe(BARS_PLACE);
     store.setPlaces(new Map([[BARS_ID, -5]]));
-    expect(store.get()).toEqual({ list: [], folded: false, bars: -5 });
+    expect(store.get()).toEqual({ list: [], folded: false, bars: -5, removed: [] });
     // Another page load reads it back; put back at 0, there's nothing left to keep.
     expect(new IndicatorStore().get().bars).toBe(-5);
     store.setPlaces(new Map([[BARS_ID, BARS_PLACE]]));
@@ -250,8 +258,27 @@ describe('the candles’ place, and new places for them and the indicators (§4.
   });
 });
 
-describe('Remove objects → Remove indicators (D3c)', () => {
-  it('removes every indicator at once, telling its listeners once', () => {
+describe('taking indicators off the chart, and back (§4.52)', () => {
+  let stored: Map<string, string>;
+
+  beforeEach(() => {
+    stored = new Map();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => stored.set(key, value),
+        removeItem: (key: string) => stored.delete(key),
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const ids = (store: IndicatorStore) => store.get().list.map(({ id }) => id);
+
+  it('takes several at once, telling its listeners once, and nothing when there’s none', () => {
     const store = new IndicatorStore();
     store.add('rsi');
     store.add('volume');
@@ -259,11 +286,67 @@ describe('Remove objects → Remove indicators (D3c)', () => {
     store.subscribe(() => {
       told += 1;
     });
-    store.removeAll();
+    const taken = store.take(['rsi-1', 'volume-1', 'gone-1']);
+    expect(taken.map(({ indicator, index }) => [indicator.id, index])).toEqual([
+      ['rsi-1', 0],
+      ['volume-1', 1],
+    ]);
     expect(store.get().list).toEqual([]);
     expect(told).toBe(1);
-    // Nothing left: nothing to tell.
-    store.removeAll();
+    expect(store.take(['rsi-1'])).toEqual([]);
     expect(told).toBe(1);
+  });
+
+  it('puts them back as they were, in their rows, with what was added since after them', () => {
+    const store = new IndicatorStore();
+    for (const kind of ['volume', 'rsi', 'rsi', 'volume'] as const) store.add(kind);
+    const { settings } = store.get().list[2] as ChartIndicator;
+    store.setSettings('rsi-2', { ...settings, inputs: { ...settings.inputs, length: 50 } });
+    store.setPaneHeights({ 'rsi-1': 0.4 });
+    store.setHidden('rsi-1', true);
+    const before = store.get().list;
+    expect(before[2]?.settings.inputs.length).toBe(50);
+    const taken = store.take(['rsi-1', 'rsi-2']);
+    expect(ids(store)).toEqual(['volume-1', 'volume-2']);
+    store.putBack(taken);
+    expect(store.get()).toMatchObject({ list: before, removed: [] });
+    // With another added meanwhile, which keeps out of their places in the paint order.
+    const again = store.take(['volume-1', 'volume-2']);
+    store.add('rsi');
+    store.putBack(again);
+    expect(ids(store)).toEqual(['volume-1', 'rsi-1', 'rsi-2', 'volume-2', 'rsi-3']);
+    expect(store.get().list.slice(0, 4)).toEqual(before);
+    const back = Math.min(...before.map(({ z }) => z ?? 0));
+    expect(store.get().list[4]?.z).toBeLessThan(back);
+  });
+
+  it('gives no new one the id of one removed until it’s forgotten, over a reload too', () => {
+    const store = new IndicatorStore();
+    store.add('rsi');
+    store.take(['rsi-1']);
+    expect(store.get().removed).toEqual(['rsi-1']);
+    expect(store.add('rsi')).toBe('rsi-2');
+    const reloaded = new IndicatorStore();
+    expect(reloaded.get().removed).toEqual(['rsi-1']);
+    expect(reloaded.add('rsi')).toBe('rsi-3');
+    reloaded.forget(['rsi-1']);
+    expect(reloaded.get().removed).toEqual([]);
+    expect(reloaded.add('rsi')).toBe('rsi-1');
+    // Nothing left on the chart, none removed: nothing is kept.
+    const all = ids(reloaded);
+    reloaded.take(all);
+    expect(stored.has(INDICATORS_KEY)).toBe(true);
+    reloaded.forget(all);
+    expect(stored.has(INDICATORS_KEY)).toBe(false);
+  });
+
+  it('reads damaged ids of those removed as none, and never one on the chart', () => {
+    const rsi = { id: 'rsi-1', kind: 'rsi', settings: {}, hidden: false };
+    const read = (removed: unknown) =>
+      sanitizeIndicators({ version: INDICATORS_VERSION, list: [rsi], removed }).removed;
+    for (const damaged of [undefined, null, 'rsi-2', {}, [3, '', null]]) {
+      expect(read(damaged)).toEqual([]);
+    }
+    expect(read(['rsi-1', 'rsi-2', 'rsi-2', 'volume-1'])).toEqual(['rsi-2', 'volume-1']);
   });
 });

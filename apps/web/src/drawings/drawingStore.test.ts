@@ -1,3 +1,4 @@
+import type { ChartIndicator } from '@tradingnerd/chart';
 import {
   BARS,
   DEFAULT_EMOJI,
@@ -23,7 +24,7 @@ import {
   TOOL_POINTS,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { indicatorStore } from '../indicators/indicatorStore';
+import { IndicatorStore, indicatorStore } from '../indicators/indicatorStore';
 import {
   DEFAULT_TOOLBAR,
   DRAWING_TOOLBAR_KEY,
@@ -179,6 +180,13 @@ async function ready(store: DrawingStore, symbol = 'BINANCE:XRPUSDT'): Promise<v
   store.setSymbol(symbol);
   await settle();
   expect(store.get().status).toBe('ready');
+}
+
+/** Every indicator of the app's own store taken off for good. */
+function clearIndicators(): void {
+  indicatorStore.take(indicatorStore.get().list.map(({ id }) => id));
+  const { removed } = indicatorStore.get();
+  indicatorStore.forget(removed);
 }
 
 describe('the drawings of the chart’s symbol', () => {
@@ -1545,6 +1553,237 @@ describe('the candles and the indicators moved themselves (§4.47)', () => {
   });
 });
 
+describe('indicators removed, and undo (§4.52)', () => {
+  const series = ({ id, kind, z = 0 }: ChartIndicator): StackSeries => ({
+    id,
+    pane: kind === 'volume' ? null : id,
+    z,
+  });
+  /** A store on a chart's own indicators: Volume, two RSIs. */
+  async function chart(gateway = new FakeGateway()) {
+    const indicators = new IndicatorStore();
+    for (const kind of ['volume', 'rsi', 'rsi'] as const) indicators.add(kind);
+    const later = new FakeLater();
+    const on = () => new Set(indicators.get().list.map(({ id }) => id));
+    const store = new DrawingStore(
+      gateway,
+      on,
+      later.later,
+      null,
+      () => [BARS, ...indicators.get().list.map(series)],
+      (places) => indicators.setPlaces(places),
+      indicators,
+    );
+    await ready(store);
+    // One at a time, each in front of the last on its pane.
+    for (const next of [line('a'), line('b', 'rsi-1'), line('c', 'rsi-2'), line('d', 'rsi-1')]) {
+      store.edit([...store.get().drawings, next]);
+    }
+    await store.whenSaved();
+    gateway.saves = [];
+    return { store, indicators, later, gateway, on };
+  }
+  const drawn = (store: DrawingStore) =>
+    store
+      .get()
+      .drawings.map((d) => d.id)
+      .sort();
+  const textOf = (store: DrawingStore, id: string) =>
+    store.get().drawings.find((d) => d.id === id)?.style.text.value;
+  const list = (indicators: IndicatorStore) => indicators.get().list.map(({ id }) => id);
+
+  it('takes the drawings on its pane with it, and undo brings all of it back, in one step', async () => {
+    const { store, indicators, gateway } = await chart();
+    const before = { drawings: store.get().drawings, list: indicators.get().list };
+    store.removeIndicators(['rsi-1']);
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-2']);
+    expect(drawn(store)).toEqual(['a', 'c']);
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual(store.get().drawings);
+    store.undo();
+    expect(store.get().drawings).toEqual(before.drawings);
+    expect(indicators.get().list).toEqual(before.list);
+    await store.whenSaved();
+    expect(gateway.held.get('BINANCE:XRPUSDT')).toEqual(before.drawings);
+    store.redo();
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-2']);
+    expect(drawn(store)).toEqual(['a', 'c']);
+    store.undo();
+    expect(indicators.get()).toMatchObject({ list: before.list, removed: [] });
+    // The step before it: the last drawing.
+    store.undo();
+    expect(drawn(store)).toEqual(['a', 'b', 'c']);
+    expect(list(indicators)).toHaveLength(3);
+    expect(gateway.dropped).toEqual([]);
+  });
+
+  it('leaves one undo brought back alone at the next change, and when another is removed', async () => {
+    const { store, indicators, gateway } = await chart();
+    store.removeIndicators(['rsi-1']);
+    store.undo();
+    store.edit([...store.get().drawings, line('e')]);
+    expect(drawn(store)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    store.removeIndicators(['rsi-2']);
+    expect(drawn(store)).toEqual(['a', 'b', 'd', 'e']);
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-1']);
+    await store.whenSaved();
+    expect(gateway.dropped).toEqual([]);
+  });
+
+  it('removes one with nothing on its pane without saving a drawing, and none that’s not there', async () => {
+    const { store, indicators, gateway } = await chart();
+    const { drawings } = store.get();
+    store.removeIndicators(['volume-1']);
+    expect(list(indicators)).toEqual(['rsi-1', 'rsi-2']);
+    expect(store.get().drawings).toBe(drawings);
+    store.undo();
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-1', 'rsi-2']);
+    await store.whenSaved();
+    expect(gateway.saves).toEqual([]);
+    const { canUndo } = store.get();
+    store.removeIndicators(['gone-1']);
+    store.removeIndicators([]);
+    expect(store.get()).toMatchObject({ canUndo, canRedo: true });
+  });
+
+  it('brings one back with the settings it had when it was last removed, moves and all', async () => {
+    const { store, indicators } = await chart();
+    const was = indicators.get().list[0]?.z;
+    store.reorderSeries('volume-1', 'bring-to-front');
+    const { list: moved } = indicators.get();
+    expect(moved[0]?.z).toBeGreaterThan(0);
+    store.removeIndicators(['volume-1']);
+    store.undo();
+    indicators.setHidden('volume-1', true);
+    store.redo();
+    store.undo();
+    expect(indicators.get().list[0]).toEqual({ ...moved[0], hidden: true });
+    // The step before: its move, which takes its place back alone.
+    store.undo();
+    expect(indicators.get().list[0]).toEqual({ ...moved[0], hidden: true, z: was });
+  });
+
+  it('removes the drawings and the indicators of Remove objects in one step, the locked ones left', async () => {
+    const { store, indicators } = await chart();
+    store.updateMany(['a', 'b'], (d) => ({ ...d, locked: true }));
+    const before = store.get().drawings;
+    store.removeEverything();
+    // Locked, but on a pane that went.
+    expect(drawn(store)).toEqual(['a']);
+    expect(list(indicators)).toEqual([]);
+    store.undo();
+    expect(store.get().drawings).toEqual(before);
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-1', 'rsi-2']);
+    // With no indicator, as Remove drawings.
+    store.removeIndicators(list(indicators));
+    store.setPrefs({ removeLocked: true });
+    store.removeEverything();
+    expect(drawn(store)).toEqual([]);
+    store.undo();
+    expect(drawn(store)).toEqual(['a']);
+  });
+
+  it('keeps its pane’s drawings on other symbols until undo can’t bring it back', async () => {
+    const { store, indicators, gateway } = await chart();
+    gateway.held.set('BINANCE:BTCUSDT', [line('x', 'rsi-1'), line('y')]);
+    store.removeIndicators(['rsi-1']);
+    store.edit([...store.get().drawings, line('e')]);
+    store.undo();
+    await store.whenSaved();
+    await settle();
+    expect(gateway.dropped).toEqual([]);
+    expect(indicators.add('rsi')).toBe('rsi-3');
+    // Another symbol on the chart: undo starts afresh, and they go.
+    await ready(store, 'BINANCE:BTCUSDT');
+    await settle();
+    expect(gateway.dropped).toEqual([['rsi-1']]);
+    expect(drawn(store)).toEqual(['y']);
+    expect(store.holds('rsi-1')).toBe(false);
+    expect(indicators.get().removed).toEqual([]);
+    expect(indicators.add('rsi')).toBe('rsi-1');
+  });
+
+  it('lets one go once more steps are made than are kept, and no other', async () => {
+    const { store, indicators, gateway } = await chart();
+    store.removeIndicators(['rsi-1']);
+    store.removeIndicators(['rsi-2']);
+    // The step that drew them, then rsi-1's, are pushed out by the last two of these.
+    for (let i = 0; i < UNDO_LIMIT - 1; i++) {
+      expect(gateway.dropped).toEqual([]);
+      store.edit([...store.get().drawings, line(`n${i}`)]);
+      await settle();
+    }
+    expect(gateway.dropped).toEqual([['rsi-1']]);
+    expect(indicators.get().removed).toEqual(['rsi-2']);
+    for (let i = 0; i < UNDO_LIMIT; i++) store.undo();
+    expect(store.get().canUndo).toBe(false);
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-2']);
+  });
+
+  it('lets one removed before the drawings came go once they have', async () => {
+    const gateway = new FakeGateway();
+    const { store, indicators } = await chart(gateway);
+    gateway.held.set('BINANCE:BTCUSDT', [line('x', 'rsi-2'), line('y')]);
+    gateway.hold = true;
+    store.setSymbol('BINANCE:BTCUSDT');
+    store.removeIndicators(['rsi-2']);
+    await settle();
+    expect(gateway.dropped).toEqual([]);
+    gateway.answer();
+    await settle();
+    expect(gateway.dropped).toEqual([['rsi-2']]);
+    expect(drawn(store)).toEqual(['y']);
+    expect(store.get().canUndo).toBe(false);
+    expect(list(indicators)).toEqual(['volume-1', 'rsi-1']);
+  });
+
+  it('sends the drop of one let go as the page closes, not of one undo can bring back', async () => {
+    const { store, indicators, gateway, later } = await chart();
+    store.removeIndicators(['rsi-1']);
+    await store.whenSaved();
+    expect(store.unsent()).toEqual([]);
+    // Its id is kept from new ones for the next page load, which drops it.
+    expect(indicators.get().removed).toEqual(['rsi-1']);
+    gateway.failDrops = true;
+    store.setSymbol('BINANCE:BTCUSDT');
+    await settle();
+    expect(store.unsent()).toHaveLength(1);
+    expect(indicators.get().removed).toEqual(['rsi-1']);
+    gateway.failDrops = false;
+    later.run();
+    await settle();
+    expect(gateway.dropped).toEqual([['rsi-1']]);
+    expect(store.unsent()).toEqual([]);
+    expect(indicators.get().removed).toEqual([]);
+  });
+
+  it('keeps what’s typed on the chart in a step of its own before it', async () => {
+    const { store, indicators } = await chart();
+    store.beginTyping('b', null);
+    store.typed('b', 'high');
+    store.removeIndicators(['rsi-1']);
+    expect(store.get().typing).toBeNull();
+    expect(drawn(store)).toEqual(['a', 'c']);
+    store.undo();
+    expect(textOf(store, 'b')).toBe('high');
+    expect(list(indicators)).toHaveLength(3);
+    store.undo();
+    expect(textOf(store, 'b')).toBe('');
+  });
+
+  it('holds what’s selected on the chart, the candles or one indicator', async () => {
+    const { store } = await chart();
+    let told = 0;
+    store.subscribe(() => told++);
+    store.setSelectedSeries('rsi-1');
+    store.setSelectedSeries('rsi-1');
+    expect(store.get().selectedSeries).toBe('rsi-1');
+    expect(told).toBe(1);
+    store.setSelectedSeries(null);
+    expect(store.get().selectedSeries).toBeNull();
+  });
+});
+
 describe('the left toolbar’s state', () => {
   it('remembers the last line tool chosen and the modes, in this browser', () => {
     const store = new DrawingStore(new FakeGateway());
@@ -1719,7 +1958,27 @@ describe('the Hide button’s modes (D3c3)', () => {
       indicatorStore.add('volume');
       expect(drawingStore.get().prefs.hideOn).toBe(true);
     } finally {
-      indicatorStore.removeAll();
+      clearIndicators();
+      drawingStore.setPrefs({ hideMode: 'drawings', hideOn: false });
+    }
+  });
+
+  it('leaves them hidden when undo brings one back (§4.52)', () => {
+    try {
+      indicatorStore.add('rsi');
+      drawingStore.removeIndicators(['rsi-1']);
+      expect(indicatorStore.get().list).toEqual([]);
+      drawingStore.hide('indicators');
+      drawingStore.undo();
+      expect(indicatorStore.get().list.map(({ id }) => id)).toEqual(['rsi-1']);
+      expect(drawingStore.get().prefs.hideOn).toBe(true);
+      // Taken off by redo: still not for good.
+      drawingStore.redo();
+      expect(drawingStore.holds('rsi-1')).toBe(true);
+      expect(indicatorStore.get()).toMatchObject({ list: [], removed: ['rsi-1'] });
+      drawingStore.undo();
+    } finally {
+      clearIndicators();
       drawingStore.setPrefs({ hideMode: 'drawings', hideOn: false });
     }
   });

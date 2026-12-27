@@ -33,13 +33,16 @@ const setText = (element: HTMLElement | null, text: string) => {
  * crossed eye after the title showing them again, as TradingView's legend (its Help Center GIF,
  * Candles have disappeared from the chart, October 2025). Under the pointer the title has a box
  * with its "…" (More) over what follows it, as TradingView's has (its Help Center image of
- * October 2025, 43000667881): the symbol's menu, which a right-click on the title opens too.
+ * October 2025, 43000667881): the symbol's menu, which a right-click on the title opens too. A
+ * press on it selects the candles, the box then blue (§4.52).
  */
 export function Legend({
   ref,
   seriesHidden = false,
   onShowSeries,
   onMore,
+  onSelect,
+  selected = false,
   menuOpen = false,
   passive = false,
   children,
@@ -51,6 +54,10 @@ export function Legend({
   onShowSeries?: () => void;
   /** The symbol's menu asked for: by its "…", or by a right-click on its title. */
   onMore?: (event: ReactMouseEvent<HTMLElement>) => void;
+  /** A press on its title or its "…" selects the candles (docs/SPEC.md §4.52). */
+  onSelect?: () => void;
+  /** The candles are selected: the title's box stays, blue. */
+  selected?: boolean;
   /** Its menu is open: the "…" stays. */
   menuOpen?: boolean;
   /** A drawing tool is on: the title lets its clicks through to the chart. */
@@ -162,8 +169,12 @@ export function Legend({
           className={styles.head}
           data-field="head"
           data-menu={menuOpen || undefined}
+          data-selected={selected || undefined}
           data-passive={passive || undefined}
           onContextMenu={onMore}
+          onPointerDown={(event) => {
+            if (event.button === 0) onSelect?.();
+          }}
         >
           {coin ? (
             <CoinLogo
