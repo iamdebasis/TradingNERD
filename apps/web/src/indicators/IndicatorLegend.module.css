@@ -2,8 +2,9 @@
  * Measured from docs/reference/01-chart-layout.png at 2× (CSS px): rows 24 px apart from the
  * legend's left edge, 14 px text; a hidden indicator's title #575757 with the 16 × 12 crossed-out
  * eye (#DBDBDB) 10 px after it; under the rows a 27 × 21 fold button, 1 px #3D3D3D outline, its
- * 8 × 5 chevron centered. Visible rows, values and the hover buttons are provisional
- * (docs/SPEC.md §11).
+ * 8 × 5 chevron centered. The row's box and its buttons are measured from TradingView's Help
+ * Center (docs/SPEC.md §4.52), in its light theme: their colors here are provisional (§11), as
+ * the values are.
  */
 .rows {
   display: flex;
@@ -21,6 +22,37 @@
   line-height: 18px;
   white-space: nowrap;
   pointer-events: auto;
+}
+
+/*
+ * The name, a script's mark and the row's buttons. Under the pointer, with its menu open, or
+ * selected, they get TradingView's box: 24 px tall, its 1 px outline 5 px left of the name, the
+ * buttons 28 px apart, over the values rather than moving them. It's grey (#DBDBDB in the light
+ * theme, as the symbol's: here that one's color), blue (#2962FF) while the indicator is selected.
+ */
+.head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+}
+
+.row:is(:hover, :has(:focus-visible), [data-menu], [data-selected]) .head {
+  z-index: 1;
+}
+
+.row:is(:hover, :has(:focus-visible), [data-menu], [data-selected]) .head::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-5px - 28px * var(--buttons)) 0 -5px;
+  border: 1px solid var(--color-chip);
+  border-radius: 4px;
+  background: var(--color-bg);
+  content: "";
+}
+
+.row[data-selected] .head::before {
+  border-color: var(--color-accent);
 }
 
 .title {
@@ -76,39 +108,24 @@
   }
 }
 
-.hiddenEye {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-left: 10px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  cursor: pointer;
-}
-
-/* Hide, Settings, Source code, Remove and More, on the row under the mouse (or with focus in it,
-   or its menu open). */
+/*
+ * Hide, Settings, Source code, Remove and More: 28 × 20 px each with no gap, the first 4 px after
+ * the name, so its 16 px glyph stands 10 px after it. A hidden indicator's crossed eye is the
+ * first, there always.
+ */
 .buttons {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  margin-left: 8px;
-}
-
-.row:hover .buttons,
-.row:focus-within .buttons,
-.row[data-menu] .buttons {
+  position: absolute;
+  top: 2px;
+  left: calc(100% + 4px);
   display: flex;
 }
 
 .button {
-  display: flex;
+  display: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 22px;
+  width: 28px;
+  height: 20px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -117,12 +134,16 @@
   cursor: pointer;
 }
 
+.button[data-always],
+.row:is(:hover, :has(:focus-visible), [data-menu], [data-selected]) .button {
+  display: flex;
+}
+
 .button:hover {
   background: var(--color-gutter);
 }
 
 .button:focus-visible,
-.hiddenEye:focus-visible,
 .fold:focus-visible {
   outline: 1px solid var(--color-accent);
   outline-offset: -1px;

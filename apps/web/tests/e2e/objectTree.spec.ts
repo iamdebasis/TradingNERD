@@ -532,7 +532,7 @@ test.describe('the menus (D3c)', () => {
     await expect(menuItems(treeMenu(page))).toHaveText([
       'Visual order',
       'Hide',
-      'Remove',
+      /^Remove(⌫|Del)$/,
       'Settings…',
     ]);
     await treeMenu(page).getByRole('menuitem', { name: 'Settings…' }).click();
@@ -606,11 +606,16 @@ test.describe('Remove objects (D3c)', () => {
     await menu.getByRole('menuitem', { name: 'Remove 2 drawings & 1 indicator' }).click();
     await expect.poll(() => idsOf(page)).toEqual([]);
     await expect(page.locator('[data-indicator="volume-1"]')).toHaveCount(0);
-    // Undo brings the drawings back; the switch stays on.
+    // Undo brings the drawings and the indicator back, in one step (§4.52); the switch stays on.
     await page.keyboard.press('ControlOrMeta+KeyZ');
     await expect.poll(() => idsOf(page)).toEqual(['a', 'b']);
+    await expect(page.locator('[data-indicator="volume-1"]')).toHaveCount(1);
     await drawingTools(page).getByRole('button', { name: 'Remove objects' }).click();
     await expect(always).toHaveAttribute('aria-checked', 'true');
+    await menu.getByRole('menuitem', { name: 'Remove 1 indicator', exact: true }).click();
+    await expect(page.locator('[data-indicator="volume-1"]')).toHaveCount(0);
+    await expect.poll(() => idsOf(page)).toEqual(['a', 'b']);
+    await drawingTools(page).getByRole('button', { name: 'Remove objects' }).click();
     await expect(menu.getByRole('menuitem', { name: 'Remove 0 indicators' })).toBeDisabled();
     // Off again: the locked one stays.
     await always.click();
@@ -618,7 +623,7 @@ test.describe('Remove objects (D3c)', () => {
     await expect.poll(() => idsOf(page)).toEqual(['b']);
   });
 
-  test('removing an indicator drops its drawings for every symbol at the gateway (§11, item 159)', async ({
+  test('removing an indicator drops its drawings for every symbol, once undo can’t bring it back (§11, item 159; §4.52)', async ({
     page,
     market,
   }) => {
@@ -640,15 +645,27 @@ test.describe('Remove objects (D3c)', () => {
     await legend.hover();
     await legend.getByRole('button', { name: 'Remove' }).click();
     await expect.poll(() => idsOf(page)).toEqual(['x']);
-    await expect.poll(() => market.droppedPanes).toEqual([['rsi-1']]);
-    expect(market.drawings.get('BINANCE:LINKUSDT')?.map((d) => d.id)).toEqual(['k']);
-    // A new RSI takes the same id: the other symbol's old drawing doesn't come back on it.
+    // Undo can bring it back, its drawing with it: the other symbol's stays meanwhile.
+    await page.keyboard.press('ControlOrMeta+KeyZ');
+    await expect.poll(() => idsOf(page)).toEqual(['x', 'r']);
+    await page.keyboard.press('ControlOrMeta+Shift+KeyZ');
+    await expect.poll(() => idsOf(page)).toEqual(['x']);
+    await expect(legend).toHaveCount(0);
+    expect(market.droppedPanes).toEqual([]);
+    expect(market.drawings.get('BINANCE:LINKUSDT')?.map((d) => d.id)).toEqual(['k', 'l']);
+    // A new RSI has an id of its own. On the other symbol nothing brings the old one back any
+    // more, and its drawing there goes.
     await addIndicator(page, 'Relative Strength Index');
+    await expect(page.locator('[data-indicator="rsi-2"]')).toHaveCount(1);
     await page
       .getByRole('complementary', { name: 'Watchlist' })
       .getByRole('button', { name: 'LINKUSDT', exact: true })
       .click();
     await expect.poll(() => idsOf(page)).toEqual(['k']);
+    await expect.poll(() => market.droppedPanes).toEqual([['rsi-1']]);
+    await expect
+      .poll(() => market.drawings.get('BINANCE:LINKUSDT')?.map((d) => d.id))
+      .toEqual(['k']);
   });
 });
 

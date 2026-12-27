@@ -3403,6 +3403,59 @@ describe('the measurers (D6a)', () => {
   });
 });
 
+describe('a click of the mouse wheel (§4.52)', () => {
+  const across = (id: string, y: number, options: Partial<Drawing> = {}) =>
+    given(
+      id,
+      'trend-line',
+      [
+        [10, 500 - y],
+        [30, 500 - y],
+      ],
+      options,
+    );
+
+  it('removes the drawing under it, selected or not, in one edit, and no other', () => {
+    engine.setDrawings([across('a', 100), across('b', 200), across('c', 300)]);
+    engine.select(['a', 'b']);
+    selections = [];
+    expect(engine.wheelClick(input(205, 200))).toBe(true);
+    expect(edits.map((list) => list.map((d) => d.id))).toEqual([['a', 'c']]);
+    expect(selections).toEqual([['a']]);
+    expect(engine.wheelClick(input(205, 300))).toBe(true);
+    expect(lastEdit().map((d) => d.id)).toEqual(['a']);
+    expect(selections).toEqual([['a']]);
+    // Off every drawing: the chart's own.
+    expect(engine.wheelClick(input(600, 400))).toBe(false);
+    expect(edits).toHaveLength(2);
+  });
+
+  it('leaves a locked one, and every one while all are locked', () => {
+    engine.setDrawings([across('a', 100, { locked: true }), across('b', 200)]);
+    expect(engine.wheelClick(input(205, 100))).toBe(true);
+    engine.setSettings({ lockAll: true });
+    expect(engine.wheelClick(input(205, 200))).toBe(true);
+    expect(edits).toEqual([]);
+  });
+
+  it('does nothing with a tool or the ruler in hand, nor while one is drawn or moved', () => {
+    engine.setDrawings([across('a', 100)]);
+    engine.setSettings({ tool: 'ray' });
+    expect(engine.wheelClick(input(205, 100))).toBe(true);
+    engine.pointerDown(input(300, 300));
+    expect(engine.wheelClick(input(205, 100))).toBe(true);
+    engine.cancel();
+    engine.setSettings({ tool: null, mode: 'measure' });
+    expect(engine.wheelClick(input(205, 100))).toBe(true);
+    engine.setSettings({ mode: null });
+    engine.pointerDown(input(205, 100));
+    engine.pointerMove(input(255, 150), true);
+    expect(engine.wheelClick(input(255, 150))).toBe(true);
+    engine.pointerUp(input(255, 150));
+    expect(edits.every((list) => list.length === 1)).toBe(true);
+  });
+});
+
 describe('whose the pointer is, the drawings’ or the chart’s (§4.46)', () => {
   const taken = () => engine.takesPointer();
 

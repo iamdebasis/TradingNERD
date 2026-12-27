@@ -4,9 +4,9 @@ import { readJson, writeJson } from '../lib/storage';
 /**
  * The Object tree's panel (docs/SPEC.md §5.27, D3c, D3c2): whether it's open on the right (kept
  * in this browser, as the alert manager's is), the groups folded in it (kept in this browser
- * too), and what it asks of the chart, which owns the drawings' selection and the settings
- * dialogs: select these drawings, open these settings. The chart pane answers each request once,
- * in order, by its number.
+ * too), and what it asks of the chart, which owns the selection and the settings dialogs: select
+ * these drawings, the candles or an indicator, open these settings. The chart pane answers each
+ * request once, in order, by its number.
  */
 
 /** Where the panel's open state is kept. */
@@ -19,6 +19,8 @@ export const KEPT_FOLDED = 500;
 /** A request without its number, which the store gives it. */
 export type TreeAsk =
   | { kind: 'select'; ids: readonly string[] }
+  /** The candles (core's BARS_ID) or an indicator (§4.52). */
+  | { kind: 'select-series'; id: string }
   /** A group's settings name it: they're titled with its name, which they rename (D3c2). */
   | { kind: 'drawing-settings'; ids: readonly string[]; group?: string | null }
   | { kind: 'indicator-settings'; id: string };
@@ -89,7 +91,7 @@ export class ObjectTreeStore {
     this.commit({ ...this.value, folded: new Set(kept) });
   }
 
-  /** Asks the chart to select these drawings, or to open these settings. */
+  /** Asks the chart to select these, or to open these settings. */
   ask(ask: TreeAsk): void {
     this.seq += 1;
     const request = { ...ask, seq: this.seq } as TreeRequest;

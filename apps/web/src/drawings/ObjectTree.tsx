@@ -131,7 +131,7 @@ export function ObjectTree({
   /** Opens Chart settings, the symbol's Settings… (§4.47). */
   onChartSettings(): void;
 }) {
-  const { drawings, selection, picked, prefs } = useDrawings();
+  const { drawings, selection, selectedSeries, picked, prefs } = useDrawings();
   /** The symbol's bars hidden by its row's eye (D3c3). */
   const { seriesHidden } = useChartSettings();
   const { folded } = useObjectTree();
@@ -157,10 +157,7 @@ export function ObjectTree({
   );
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const selectedSet = useMemo(() => new Set(selection), [selection]);
-  /**
-   * A row selected in the tree alone, its key: the symbol's, an indicator's or a hidden
-   * drawing's, which the chart can't select.
-   */
+  /** A hidden drawing selected in the tree alone, its row's key: the chart can't select it. */
   const [only, setOnly] = useState<string | null>(null);
   /** The row a Shift-click's range starts from. */
   const anchor = useRef<string | null>(null);
@@ -180,14 +177,17 @@ export function ObjectTree({
 
   // The chart's selection and the tree's own one row are one or the other.
   useEffect(() => {
-    if (selection.length > 0 || picked.length > 0) setOnly(null);
-  }, [selection, picked]);
+    if (selection.length > 0 || picked.length > 0 || selectedSeries !== null) setOnly(null);
+  }, [selection, picked, selectedSeries]);
   useEffect(() => {
     if (only !== null && !rows.some((row) => row.key === only)) setOnly(null);
   }, [only, rows]);
   // A rename waits for its row to stay selected: another selection meanwhile drops it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a change of selection is the cue
-  useEffect(() => () => window.clearTimeout(renameTimer.current), [selection, picked, only]);
+  useEffect(
+    () => () => window.clearTimeout(renameTimer.current),
+    [selection, picked, selectedSeries, only],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => setHeld(event.ctrlKey || event.metaKey);
@@ -221,16 +221,22 @@ export function ObjectTree({
     drawingStore.pick(groups, ids);
     select(ids);
   };
+  /**
+   * One row alone: the symbol's or an indicator's, which the chart selects (TradingView's tree and
+   * chart share one selection: §4.52), or a hidden drawing's, which it can't.
+   */
   const selectOnly = (row: TreeRow) => {
-    setOnly(row.key);
+    const series = seriesOf(row);
+    setOnly(series === null ? row.key : null);
     drawingStore.pick([], []);
-    if (selection.length > 0) select([]);
+    if (series !== null) objectTreeStore.ask({ kind: 'select-series', id: series });
+    else if (selection.length > 0 || selectedSeries !== null) select([]);
   };
   const insidePicked = (row: ItemRow) => groupsAround(row).some((id) => pickedSet.has(id));
   /** A row selected itself, inside a group picked, or neither. */
   const rowState = (row: TreeRow): 'self' | 'inside' | null => {
     if (row.key === only) return 'self';
-    if (!isItemRow(row)) return null;
+    if (!isItemRow(row)) return seriesOf(row) === selectedSeries ? 'self' : null;
     if (insidePicked(row)) return 'inside';
     if (row.kind === 'group') return pickedSet.has(row.id) ? 'self' : null;
     return selectedSet.has(row.id) ? 'self' : null;
@@ -792,7 +798,7 @@ function RowButtons({
     hidden = row.hidden;
     removable = true;
     onEye = () => indicatorStore.setHidden(row.id, !hidden);
-    onRemove = () => indicatorStore.remove(row.id);
+    onRemove = () => drawingStore.removeIndicators([row.id]);
   }
   const orange = off && !hidden;
   return (

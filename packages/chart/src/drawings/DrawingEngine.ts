@@ -1689,6 +1689,25 @@ export class DrawingEngine {
     return true;
   }
 
+  /**
+   * A click of the mouse wheel on a drawing removes it, selected or not ("Just hover your cursor
+   * over a drawing or indicator, click on the mouse wheel and the object will be deleted":
+   * TradingView's blog, 23 September 2020; §4.52), a locked one never, as Delete leaves it. True
+   * while the pointer is on a drawing, or the drawings' otherwise.
+   */
+  wheelClick(input: PointerInput): boolean {
+    if (this.settings.tool || this.settings.mode !== null || this.activePane() !== null)
+      return true;
+    const hit = this.hitTest(input.pane, input.x, input.y);
+    const drawing = hit ? this.find(hit.id) : undefined;
+    if (!drawing) return false;
+    if (drawing.locked || this.settings.lockAll) return true;
+    this.setSelection(this.selected.filter((id) => id !== drawing.id));
+    this.setHover(null, null);
+    this.edit(this.drawings.filter((item) => item.id !== drawing.id));
+    return true;
+  }
+
   /** The drawings being moved or placed now, or null: every other one stays still meanwhile. */
   activeIds(): ReadonlySet<string> | null {
     if (this.placing) return new Set([PREVIEW_ID]);

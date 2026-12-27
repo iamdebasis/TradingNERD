@@ -37,9 +37,11 @@ describe('the drawings’ places among a pane’s candles and indicators', () =>
     const target = {
       useMediaCoordinateSpace: (paint: (scope: unknown) => void) => paint({ context: {} }),
     };
-    return Array.from({ length: places.length + 1 }, (_, gap) => {
+    // Each gap's drawings, then those lifted over them all.
+    return Array.from({ length: places.length + 2 }, (_, gap) => {
       drawn.length = 0;
-      layer.drawGap(target as never, gap, gap === places.length);
+      if (gap > places.length) layer.drawLifted(target as never);
+      else layer.drawGap(target as never, gap);
       return drawn.join(' ');
     });
   }
@@ -49,7 +51,7 @@ describe('the drawings’ places among a pane’s candles and indicators', () =>
 
   it('paints each drawing over what it stands over, in the drawings’ own order', () => {
     const shapes = [at('a', -40), at('b', -25), at('c', -19), at('d', -18), at('e', 3)];
-    expect(gaps(shapes, places)).toEqual(['a', 'b', 'c d', 'e']);
+    expect(gaps(shapes, places)).toEqual(['a', 'b', 'c d', 'e', '']);
   });
 
   it('lifts the selected ones over the candles, and the one under the pointer over those', () => {
@@ -58,25 +60,74 @@ describe('the drawings’ places among a pane’s candles and indicators', () =>
       '',
       '',
       'c',
-      'e a d b',
+      'e',
+      'a d b',
     ]);
     // One both selected and under the pointer is painted once.
     expect(gaps(shapes, places, { hovered: 'a', selected: ['a'] })).toEqual([
       '',
       'b',
       'c d',
-      'e a',
+      'e',
+      'a',
     ]);
   });
 
   it('paints a line of another pane under this pane’s lines, or over them if over the candles', () => {
     const shapes = [at('cross', -10, false), at('front', 4, false)];
-    expect(gaps(shapes, [-60])).toEqual(['cross', 'front']);
+    expect(gaps(shapes, [-60])).toEqual(['cross', 'front', '']);
     // The candles moved: sent under both lines, then brought over both.
-    expect(gaps(shapes, [-60], { bars: -20 })).toEqual(['', 'cross front']);
-    expect(gaps(shapes, [-60], { bars: 9 })).toEqual(['cross front', '']);
+    expect(gaps(shapes, [-60], { bars: -20 })).toEqual(['', 'cross front', '']);
+    expect(gaps(shapes, [-60], { bars: 9 })).toEqual(['cross front', '', '']);
     // At the candles' own place, behind them, as this pane's own drawings go.
-    expect(gaps(shapes, [-60], { bars: 4 })).toEqual(['cross front', '']);
+    expect(gaps(shapes, [-60], { bars: 4 })).toEqual(['cross front', '', '']);
+  });
+
+  it('paints the rings of what’s selected under the lifted drawings, or over all if pointed at', () => {
+    let pointed = false;
+    const drawn: string[] = [];
+    const layer = new DrawingLayer({
+      engine: {
+        shapes: () => [at('line', -40)],
+        isHovered: () => true,
+        isSelected: () => false,
+        selectionBox: () => null,
+        zoomBox: () => null,
+        measured: () => null,
+      },
+      background: '#0F0F0F',
+      rings: { at: (pane: number) => [{ x: 10 * pane + 5, y: 7 }], pointed: () => pointed },
+    } as unknown as DrawingLayerHost);
+    vi.spyOn(layer, 'paneIndex').mockReturnValue(1);
+    const inner = layer as unknown as {
+      drawShape(ctx: unknown, shape: { drawing: { id: string } }): void;
+      drawOverlay(): void;
+    };
+    vi.spyOn(inner, 'drawShape').mockImplementation((_ctx, { drawing }) => drawn.push(drawing.id));
+    vi.spyOn(inner, 'drawOverlay').mockImplementation(() => {});
+    const context = {
+      ...{ save() {}, restore() {}, setLineDash() {}, beginPath() {}, fill() {}, stroke() {} },
+      arc: (x: number, y: number) => drawn.push(`ring ${x} ${y}`),
+    };
+    const target = {
+      useMediaCoordinateSpace: (paint: (scope: unknown) => void) => paint({ context }),
+    };
+    const painted = (paint: () => void) => {
+      drawn.length = 0;
+      paint();
+      return [...new Set(drawn)];
+    };
+    const lifted = () => painted(() => layer.drawLifted(target as never));
+    const top = () =>
+      painted(() =>
+        layer
+          .paneViews()[0]
+          ?.renderer()
+          ?.draw(target as never),
+      );
+    expect([lifted(), top()]).toEqual([['ring 15 7', 'line'], []]);
+    pointed = true;
+    expect([lifted(), top()]).toEqual([['line'], ['ring 15 7']]);
   });
 
   it('paints its handles and the selecting box over everything, on the top layer alone', () => {

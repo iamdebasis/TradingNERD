@@ -58,7 +58,7 @@
  * (its Help Center image of October 2025, 43000667881, at 2.5×): 24 px tall, its outline 5 px
  * left of the logo, a 28 px button for the "…" after the title, and 1 px of outline past it. It
  * covers the pill and the values under it rather than moving them. The outline's color is the
- * fold button's, as TradingView's two are alike.
+ * fold button's, as TradingView's two are alike; blue while the candles are selected (§4.52).
  */
 .head {
   position: relative;
@@ -74,11 +74,11 @@
   pointer-events: none;
 }
 
-.head:is(:hover, :focus-within, [data-menu]) {
+.head:is(:hover, :has(:focus-visible), [data-menu], [data-selected]) {
   z-index: 1;
 }
 
-.head:is(:hover, :focus-within, [data-menu])::before {
+.head:is(:hover, :has(:focus-visible), [data-menu], [data-selected])::before {
   position: absolute;
   z-index: -1;
   inset: -3px -33px -3px -5px;
@@ -86,6 +86,10 @@
   border-radius: 4px;
   background: var(--color-bg);
   content: "";
+}
+
+.head[data-selected]::before {
+  border-color: var(--color-accent);
 }
 
 /* Kept in the page while it doesn't show, so the keyboard reaches it. */
@@ -108,7 +112,7 @@
   pointer-events: none;
 }
 
-.head:is(:hover, :focus-within, [data-menu]) .more {
+.head:is(:hover, :has(:focus-visible), [data-menu], [data-selected]) .more {
   opacity: 1;
   pointer-events: auto;
 }

@@ -602,7 +602,7 @@ const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? 
  * indicators from the chart?, and its image): "Remove N drawings", "Remove N indicators", "Remove
  * N drawings & N indicators", then the "Always remove locked drawings" switch, off at first. The
  * drawings counted are those that would go: locked ones only with the switch on, none while Lock
- * all is on (D3c). Removed drawings come back with undo; indicators don't, as before.
+ * all is on (D3c). What's removed comes back with undo, the indicators too (§4.52).
  */
 function RemoveMenu({
   anchor,
@@ -645,15 +645,12 @@ function RemoveMenu({
         drawingStore.removeAll(),
       )}
       {item(`Remove ${counted(indicators, 'indicator')}`, indicators === 0, () =>
-        indicatorStore.removeAll(),
+        drawingStore.removeIndicators(indicatorStore.get().list.map(({ id }) => id)),
       )}
       {item(
         `Remove ${counted(drawings, 'drawing')} & ${counted(indicators, 'indicator')}`,
         drawings === 0 && indicators === 0,
-        () => {
-          drawingStore.removeAll();
-          indicatorStore.removeAll();
-        },
+        () => drawingStore.removeEverything(),
       )}
       <hr className={styles.divider} />
       <button

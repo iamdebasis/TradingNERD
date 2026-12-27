@@ -741,10 +741,16 @@ test('removes one level with the Eraser and ⌘ held, or with ⌘ and the wheel�
   };
   const undo = () => page.keyboard.press('ControlOrMeta+KeyZ');
 
-  // ⌘ and the wheel's click on 0.618, no tool chosen (TradingView's Help Center, 43000543443);
-  // without ⌘, or between two levels, nothing goes.
+  // Without ⌘, the wheel's click takes the whole drawing (its blog, 23 September 2020; §4.52).
+  const ids = async () => (await drawingsOf(page)).map((item) => item.id);
   const at618 = await onLevel(page, 'f', 4);
   await wheelClick(at618);
+  await expect.poll(ids).toEqual(['c']);
+  await undo();
+  await expect.poll(ids).toEqual(['f', 'c']);
+
+  // ⌘ and the wheel's click on 0.618, no tool chosen (TradingView's Help Center, 43000543443);
+  // between two levels nothing goes.
   const { level, onPage } = await shapeOf(page, 'f');
   const between = (level(4).ends[0].y + level(5).ends[0].y) / 2;
   await mod(() => wheelClick(onPage({ x: level(4).ends[0].x + 60, y: between })));
@@ -776,13 +782,11 @@ test('removes one level with the Eraser and ⌘ held, or with ⌘ and the wheel�
   const at1 = await onLevel(page, 'c', 6, 0.6);
   await mod(() => clickAt(page, at1));
   await expect.poll(() => hidden('c')).toEqual([1]);
-  expect((await drawingsOf(page)).map((item) => item.id)).toEqual(['f', 'c']);
+  expect(await ids()).toEqual(['f', 'c']);
   await clickAt(page, await onLevel(page, 'c', 0, 0.6));
-  await expect.poll(async () => (await drawingsOf(page)).map((item) => item.id)).toEqual(['f']);
+  await expect.poll(ids).toEqual(['f']);
   await undo();
-  await expect
-    .poll(async () => (await drawingsOf(page)).map((item) => item.id))
-    .toEqual(['f', 'c']);
+  await expect.poll(ids).toEqual(['f', 'c']);
   expect(await hidden('c')).toEqual([1]);
   await undo();
   await expect.poll(() => hidden('c')).toEqual([]);

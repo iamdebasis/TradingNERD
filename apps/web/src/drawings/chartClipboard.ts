@@ -144,6 +144,12 @@ export function installChartClipboard(
     }
   };
 
+  // On Linux the browser pastes the text last selected with a click of the mouse wheel. Here that
+  // click removes what it's on (§4.52), and would leave a Text too; a field keeps its own.
+  const onWheelClick = (event: MouseEvent) => {
+    if (event.button === 1 && !theirs(event)) event.preventDefault();
+  };
+
   // The window lost focus: something may be copied elsewhere, to be pasted first.
   const onBlur = (event: FocusEvent) => {
     if (event.target === window) drawingStore.clipboardChanged();
@@ -174,6 +180,7 @@ export function installChartClipboard(
   document.addEventListener('copy', onCopy);
   document.addEventListener('cut', onCut);
   document.addEventListener('paste', onPaste);
+  document.addEventListener('mouseup', onWheelClick);
   window.addEventListener('blur', onBlur);
   element.addEventListener('dragenter', onDragOver);
   element.addEventListener('dragover', onDragOver);
@@ -185,6 +192,7 @@ export function installChartClipboard(
     document.removeEventListener('copy', onCopy);
     document.removeEventListener('cut', onCut);
     document.removeEventListener('paste', onPaste);
+    document.removeEventListener('mouseup', onWheelClick);
     window.removeEventListener('blur', onBlur);
     element.removeEventListener('dragenter', onDragOver);
     element.removeEventListener('dragover', onDragOver);

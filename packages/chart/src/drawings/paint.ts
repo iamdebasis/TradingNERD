@@ -260,6 +260,26 @@ export function drawHandle(ctx: CanvasRenderingContext2D, at: Pt, look: HandleLo
   ctx.restore();
 }
 
+/**
+ * A ring of the selected candles or indicator (docs/SPEC.md §4.52), measured from TradingView's
+ * images at 2×: 8 px across, its line 1 px in the handles' blue, the chart's background in it and
+ * 1 px round it, over whatever is there.
+ */
+export function drawRing(ctx: CanvasRenderingContext2D, at: Pt, background: string): void {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, 5, 0, Math.PI * 2);
+  ctx.fillStyle = background;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, 3.5, 0, Math.PI * 2);
+  ctx.strokeStyle = ANCHOR_COLOR;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** The stats box's size for these rows, CSS px. */
 export function statsBoxSize(
   ctx: CanvasRenderingContext2D,

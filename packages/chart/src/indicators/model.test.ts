@@ -5,6 +5,7 @@ import { luminance } from '../plugins/ValueLabelsPrimitive';
 import {
   columnPoints,
   formatIndicatorValue,
+  isClear,
   linePoints,
   lineStyleOf,
   NO_VALUE,
@@ -48,6 +49,12 @@ describe('colors and line styles', () => {
   it('turns a color and an opacity into CSS', () => {
     expect(withOpacity('#089981', 0.5)).toBe('rgba(8, 153, 129, 0.5)');
     expect(withOpacity('#7E57C2', 1)).toBe('#7E57C2');
+    // One that shows nothing: at no opacity, whatever its color.
+    expect(isClear(withOpacity('#7E57C2', 0))).toBe(true);
+    expect(isClear(withOpacity('#7E57C2', 0.05))).toBe(false);
+    expect(isClear(withOpacity('#7E57C2', 0.5))).toBe(false);
+    expect(isClear('#000000')).toBe(false);
+    expect(isClear(undefined)).toBe(false);
   });
 
   it("maps the Style tab's dashes onto the library's", () => {

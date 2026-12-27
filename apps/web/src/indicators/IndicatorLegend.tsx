@@ -5,7 +5,7 @@ import {
   NO_VALUE,
 } from '@tradingnerd/chart';
 import { displayFormat, type PlotSpec, type SymbolContext, styleOf } from '@tradingnerd/indicators';
-import { type MouseEvent as ReactMouseEvent, useLayoutEffect } from 'react';
+import { type CSSProperties, type MouseEvent as ReactMouseEvent, useLayoutEffect } from 'react';
 import { BUILTIN_CODE, definitionOf } from './definitions';
 import styles from './IndicatorLegend.module.css';
 import {
@@ -22,8 +22,10 @@ import {
 /** No script waiting. */
 const NONE: ReadonlySet<string> = new Set();
 
-/** What a row's buttons do. */
+/** What a row and its buttons do. */
 export interface RowActions {
+  /** Selects it on the chart: a press anywhere on its row (docs/SPEC.md §4.52). */
+  onSelect(id: string): void;
   onHide(id: string, hidden: boolean): void;
   onSettings(id: string): void;
   onRemove(id: string): void;
@@ -127,9 +129,11 @@ function shownPlots(indicator: ChartIndicator): boolean[] {
  * the inputs it shows, dimmer ("RSI 14 close", "Vol · XRP"; the user's screenshot of 27 October),
  * its values in their plots' colors, and on hover its Hide, Settings, Source code and Remove
  * buttons and More (…), its menu, which a right-click on the row opens too (its Help Center,
- * 43000482922). The Style tab can leave out its inputs and its values. A hidden indicator keeps
- * its row: the title dimmed, no values, and a crossed-out eye that shows it again. A double-click
- * on the title opens its settings.
+ * 43000482922). The buttons and the name are in a box that covers the values, grey under the
+ * pointer and blue while the indicator is selected, which a press on the row does (§4.52). The
+ * Style tab can leave out its inputs and its values. A hidden indicator keeps its row: the title
+ * dimmed, no values, and a crossed-out eye that shows it again. A double-click on the title opens
+ * its settings, and a click of the mouse wheel on it removes the indicator.
  */
 export function IndicatorRow({
   indicator,
@@ -139,6 +143,7 @@ export function IndicatorRow({
   error,
   loading = false,
   menuFor = null,
+  selected = null,
 }: {
   indicator: ChartIndicator;
   symbol: SymbolContext;
@@ -150,6 +155,8 @@ export function IndicatorRow({
   loading?: boolean;
   /** The indicator whose menu is open: its row keeps its buttons. */
   menuFor?: string | null | undefined;
+  /** What's selected on the chart, the candles or an indicator, by its id. */
+  selected?: string | null | undefined;
 }) {
   const definition = definitionOf(indicator);
   const name = definition.legendName(symbol);
@@ -165,47 +172,116 @@ export function IndicatorRow({
     return () => values.register(indicator.id, null);
   });
 
-  const menuOpen = menuFor === indicator.id;
+  const { id, hidden } = indicator;
+  const menuOpen = menuFor === id;
+  const isSelected = selected === id;
+  const source = hasSource(indicator);
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: its "…" opens the same menu
+    // biome-ignore lint/a11y/noStaticElementInteractions: its "…" opens the same menu, and its name selects it
+    // biome-ignore lint/a11y/useKeyWithClickEvents: its buttons take the keys, whose clicks come here
     <div
       className={styles.row}
-      data-hidden={indicator.hidden || undefined}
-      data-indicator={indicator.id}
+      data-hidden={hidden || undefined}
+      data-indicator={id}
       data-menu={menuOpen || undefined}
-      onContextMenu={(event) => actions.onMore(indicator.id, event)}
+      data-selected={isSelected || undefined}
+      onContextMenu={(event) => actions.onMore(id, event)}
+      // On the press, as TradingView's GIFs show it; by the keyboard, on its name's or a button's
+      // click, which comes with no press.
+      onPointerDown={(event) => {
+        if (event.button === 0) actions.onSelect(id);
+      }}
+      onClick={(event) => {
+        if (event.detail === 0) actions.onSelect(id);
+      }}
     >
-      <button
-        type="button"
-        className={styles.title}
-        title={definition.name}
-        onDoubleClick={() => actions.onSettings(indicator.id)}
+      <span
+        className={styles.head}
+        style={{ '--buttons': source ? 5 : 4 } as CSSProperties}
+        data-field="row-head"
       >
-        {name}
-        {inputs !== '' && (
-          <>
-            {' '}
-            <span className={styles.inputs}>{inputs}</span>
-          </>
-        )}
-      </button>
-      {error !== undefined && !indicator.hidden ? (
-        <span className={styles.error} role="img" aria-label={`Error: ${error}`} title={error}>
-          <ErrorIcon />
-        </span>
-      ) : loading && !indicator.hidden ? (
-        <span className={styles.loading} role="status" aria-label="Loading" title="Loading" />
-      ) : indicator.hidden ? (
         <button
           type="button"
-          className={styles.hiddenEye}
-          aria-label="Show"
-          title="Show"
-          onClick={() => actions.onHide(indicator.id, false)}
+          className={styles.title}
+          title={definition.name}
+          aria-pressed={isSelected}
+          onDoubleClick={() => actions.onSettings(id)}
+          onAuxClick={(event) => {
+            if (event.button === 1) actions.onRemove(id);
+          }}
         >
-          <EyeCrossedIcon />
+          {name}
+          {inputs !== '' && (
+            <>
+              {' '}
+              <span className={styles.inputs}>{inputs}</span>
+            </>
+          )}
         </button>
-      ) : (
+        {error !== undefined && !hidden ? (
+          <span className={styles.error} role="img" aria-label={`Error: ${error}`} title={error}>
+            <ErrorIcon />
+          </span>
+        ) : loading && !hidden ? (
+          <span className={styles.loading} role="status" aria-label="Loading" title="Loading" />
+        ) : null}
+        <span className={styles.buttons}>
+          <button
+            type="button"
+            className={styles.button}
+            // A hidden one's crossed eye shows always.
+            data-always={hidden || undefined}
+            aria-label={hidden ? 'Show' : 'Hide'}
+            title={hidden ? 'Show' : 'Hide'}
+            onClick={() => actions.onHide(id, !hidden)}
+          >
+            {hidden ? <EyeCrossedIcon /> : <EyeIcon />}
+          </button>
+          <button
+            type="button"
+            className={styles.button}
+            aria-label="Settings"
+            title="Settings"
+            onClick={() => actions.onSettings(id)}
+          >
+            <GearIcon />
+          </button>
+          {source && (
+            <button
+              type="button"
+              className={styles.button}
+              aria-label="Source code"
+              title="Source code"
+              onClick={() => actions.onSource(id)}
+            >
+              <CodeIcon />
+            </button>
+          )}
+          <button
+            type="button"
+            className={styles.button}
+            aria-label="Remove"
+            title="Remove"
+            onClick={() => actions.onRemove(id)}
+          >
+            <TrashIcon />
+          </button>
+          <button
+            type="button"
+            className={styles.button}
+            aria-label="More"
+            title="More"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(event) => actions.onMore(id, event)}
+          >
+            <MoreIcon />
+          </button>
+        </span>
+      </span>
+      {error === undefined &&
+        !loading &&
+        !hidden &&
         definition.plots.map((plot, p) =>
           shown[p] ? (
             <span
@@ -219,61 +295,7 @@ export function IndicatorRow({
               {NO_VALUE}
             </span>
           ) : null,
-        )
-      )}
-      <span className={styles.buttons}>
-        {!indicator.hidden && (
-          <button
-            type="button"
-            className={styles.button}
-            aria-label="Hide"
-            title="Hide"
-            onClick={() => actions.onHide(indicator.id, true)}
-          >
-            <EyeIcon />
-          </button>
         )}
-        <button
-          type="button"
-          className={styles.button}
-          aria-label="Settings"
-          title="Settings"
-          onClick={() => actions.onSettings(indicator.id)}
-        >
-          <GearIcon />
-        </button>
-        {hasSource(indicator) && (
-          <button
-            type="button"
-            className={styles.button}
-            aria-label="Source code"
-            title="Source code"
-            onClick={() => actions.onSource(indicator.id)}
-          >
-            <CodeIcon />
-          </button>
-        )}
-        <button
-          type="button"
-          className={styles.button}
-          aria-label="Remove"
-          title="Remove"
-          onClick={() => actions.onRemove(indicator.id)}
-        >
-          <TrashIcon />
-        </button>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label="More"
-          title="More"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(event) => actions.onMore(indicator.id, event)}
-        >
-          <MoreIcon />
-        </button>
-      </span>
     </div>
   );
 }
@@ -297,6 +319,7 @@ export function PriceLegendRows({
   /** The scripts waiting for their requests' data. */
   waiting?: ReadonlySet<string>;
   menuFor?: string | null;
+  selected?: string | null;
 }) {
   if (indicators.length === 0) return null;
   return (
@@ -347,6 +370,7 @@ export function PaneLegends({
   errors: ReadonlyMap<string, string>;
   waiting?: ReadonlySet<string>;
   menuFor?: string | null;
+  selected?: string | null;
 }) {
   return (
     <>

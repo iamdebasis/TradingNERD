@@ -29,6 +29,7 @@ import {
 } from '@tradingnerd/pine';
 import {
   AreaSeries,
+  type AreaSeriesOptions,
   type AutoscaleInfo,
   BarSeries,
   CandlestickSeries,
@@ -37,16 +38,21 @@ import {
   type IPriceLine,
   type ISeriesApi,
   LineSeries,
+  type LineSeriesOptions,
   LineStyle,
   LineType,
   type LineWidth,
+  type Logical,
+  MismatchDirection,
   type PriceFormatCustom,
   PriceScaleMode,
   type SeriesType,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
+import type { Pt } from '../drawings/geometry';
 import type { StackUnit } from '../PaneStack';
+import { LINE_REACH, type LinePoint, lineDistance } from '../pick';
 import type { AxisContext } from '../plugins/axisLabel';
 import { type BackgroundBand, BackgroundPrimitive } from '../plugins/BackgroundPrimitive';
 import { CrosshairPrimitive } from '../plugins/CrosshairPrimitive';
@@ -61,6 +67,7 @@ import {
   columnPoint,
   columnPoints,
   formatIndicatorValue,
+  isClear,
   linePoint,
   linePoints,
   lineStyleOf,
@@ -87,6 +94,11 @@ import { builtinTimeframe, TimeframedRun } from './timeframed';
 const VOLUME_SCALE = 'tn-volume';
 /** A line drawn clear: it only carries its pane's levels and fills. */
 const CLEAR = 'rgba(0, 0, 0, 0)';
+/**
+ * Out of the library's reach: what the pointer is on is ours to say for a line (linesAt), and a
+ * series drawn clear is on nothing.
+ */
+const NO_REACH = { hitTestTolerance: -1e6 };
 /** Pine's plot styles whose lines break where a value is na (the others join over it). */
 const BREAKS = new Set(['linebr', 'steplinebr', 'areabr']);
 /** Pine's plot styles drawn as points, without a line. */
@@ -809,6 +821,84 @@ export class IndicatorLayer {
     });
   }
 
+  /**
+   * Where the rings of the selected indicator go on these bars (docs/SPEC.md §4.52): on each of
+   * its lines at its value, on a column's top and a candle's close, as TradingView's images have
+   * them; none on its marks (shapes and arrows: provisional, §11), its levels and its fills, nor
+   * where a plot draws nothing on the bar. Null when it isn't on the chart.
+   */
+  ringPoints(id: string, bars: readonly number[]): { pane: number; points: Pt[] } | null {
+    const view = this.views.find((item) => item.indicator.id === id);
+    if (!view) return null;
+    const points: Pt[] = [];
+    for (const { series, ghost, marks } of view.plots) {
+      if (ghost || marks) continue;
+      const own = series.options() as { color?: string; lineColor?: string };
+      for (const bar of bars) {
+        const point = series.dataByIndex(bar) as {
+          value?: number;
+          close?: number;
+          color?: string;
+          lineColor?: string;
+        } | null;
+        const value = point?.value ?? point?.close;
+        const color = point?.lineColor ?? point?.color ?? own.lineColor ?? own.color;
+        if (value === undefined || isClear(color)) continue;
+        const x = this.chart.timeScale().logicalToCoordinate(bar as Logical);
+        const y = series.priceToCoordinate(value);
+        if (x !== null && y !== null) points.push({ x, y });
+      }
+    }
+    return { pane: view.paneIndex(), points };
+  }
+
+  /**
+   * The indicators with a line of theirs within reach of a point of pane `pane`, in its px, and how
+   * far off each is (pick.ts): their lines and their areas' edges, but no clear ones.
+   */
+  linesAt(pane: number, at: Pt): Map<string, number> {
+    const found = new Map<string, number>();
+    const scale = this.chart.timeScale();
+    for (const view of this.views) {
+      if (view.paneIndex() !== pane) continue;
+      for (const { series, ghost, marks } of view.plots) {
+        const type = series.seriesType();
+        if (ghost || marks || (type !== 'Line' && type !== 'Area')) continue;
+        const own = series.options() as Partial<LineSeriesOptions & AreaSeriesOptions>;
+        const points = own.lineVisible === false;
+        const reach =
+          LINE_REACH + (points ? (own.pointMarkersRadius ?? 0) : (own.lineWidth ?? 1) / 2);
+        const [from, to] = [at.x - reach, at.x + reach].map((x) => scale.coordinateToLogical(x));
+        if (from == null || to == null) continue;
+        // The points of the bars in reach and the next either way, however far: a line may be joined
+        // over bars without one.
+        const near = [series.dataByIndex(from - 1, MismatchDirection.NearestLeft)];
+        for (let bar: number = from; bar <= to; bar++) near.push(series.dataByIndex(bar));
+        near.push(series.dataByIndex(to + 1, MismatchDirection.NearestRight));
+        const line = near.flatMap((data): LinePoint[] => {
+          const point = data as {
+            time: Time;
+            value?: number;
+            color?: string;
+            lineColor?: string;
+          } | null;
+          if (point?.value === undefined) return [];
+          const x = scale.timeToCoordinate(point.time);
+          const y = series.priceToCoordinate(point.value);
+          if (x === null || y === null) return [];
+          const color = point.lineColor ?? point.color ?? own.lineColor ?? own.color;
+          return [{ x, y, drawn: !isClear(color) }];
+        });
+        const look = points ? 'points' : own.lineType === LineType.WithSteps ? 'steps' : 'line';
+        const away = lineDistance(at, line, look);
+        const { id } = view.indicator;
+        if (away <= reach && away < (found.get(id) ?? Number.POSITIVE_INFINITY))
+          found.set(id, away);
+      }
+    }
+    return found;
+  }
+
   /** Why each script draws nothing, by its id: its compile or runtime error. */
   /**
    * The Pine Logs of each script on the chart that logs, in the legend's order: "each script
@@ -1210,6 +1300,7 @@ export class IndicatorLayer {
         priceFormat: this.priceFormat(view),
         priceScaleId: placement === 'volume' ? VOLUME_SCALE : 'right',
         ...(carries ? { autoscaleInfoProvider: this.levelScale(view, ghost) } : {}),
+        ...(ghost || spec.kind === 'line' || spec.kind === 'marks' ? NO_REACH : {}),
       };
       const series = this.addPlotSeries(view, spec, style, ghost, common, paneIndex);
       const marks = spec.kind === 'marks' && !ghost ? new MarksPrimitive(this.font) : null;
@@ -1438,8 +1529,7 @@ export class IndicatorLayer {
   private teardown(view: IndicatorView): void {
     // Its worker stops, unless its run went on in the view built in its place.
     if (!view.runKept) view.script?.dispose();
-    // Its series take their levels and primitives with them; an emptied pane closes.
-    for (const series of view.stacked()) this.chart.removeSeries(series);
+    const gone = view.stacked();
     view.series = [];
     view.under = null;
     view.over = null;
@@ -1452,6 +1542,9 @@ export class IndicatorLayer {
     view.crosshair = null;
     if (view.trades) this.priceSeries?.detachPrimitive(view.trades);
     view.trades = null;
+    // Its series take their levels and primitives with them; an emptied pane closes. Out of the
+    // view first: with each, the library asks again what the pointer is on (linesAt).
+    for (const series of gone) this.chart.removeSeries(series);
   }
 
   /**
