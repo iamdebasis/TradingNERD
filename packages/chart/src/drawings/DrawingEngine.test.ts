@@ -14,6 +14,7 @@ import {
   newDrawing,
   newGlyph,
   newImageDrawing,
+  PATTERN_TOOLS,
   type Resolution,
   removedFrom,
   withCellText,
@@ -5319,6 +5320,205 @@ describe('the Gann box, square, square fixed and fan (D7e)', () => {
       // On its diagonal, from (105, 400) to (505, 200).
       expect(wipe(angles, 345, 280)).toBeNull();
       expect(hit(345, 280)).toBe('b');
+    });
+  });
+});
+
+describe('the chart patterns (D8a)', () => {
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const hit = (x: number, y: number) => engine.hitTest(0, x, y)?.id ?? null;
+  const written = (id: string, pane = 0) => shapeOn(id, pane).labels.map((label) => label.lines[0]);
+  /** Bars 10, 20 … 70 and their prices, a zigzag: at (105, 400), (205, 200), (305, 350) … */
+  const ZIGZAG: [number, number][] = [
+    [10, 100],
+    [20, 300],
+    [30, 150],
+    [40, 350],
+    [50, 200],
+    [60, 300],
+    [70, 120],
+  ];
+  const pixels = ZIGZAG.map(([bar, price]): [number, number] => [bar * 10 + 5, 500 - price]);
+  const pattern = (tool: (typeof PATTERN_TOOLS)[number]) =>
+    given('p', tool, ZIGZAG.slice(0, defaultCount(tool)));
+  const defaultCount = (tool: (typeof PATTERN_TOOLS)[number]) =>
+    tool === 'abcd-pattern' || tool === 'triangle-pattern'
+      ? 4
+      : tool === 'head-and-shoulders' || tool === 'three-drives-pattern'
+        ? 7
+        : 5;
+
+  describe('placing', () => {
+    it('places each with a click for every point', () => {
+      for (const tool of PATTERN_TOOLS) {
+        const count = defaultCount(tool);
+        engine.setSettings({ tool });
+        const before = edits.length;
+        for (const [x, y] of pixels.slice(0, count - 1)) click(x, y);
+        expect(edits).toHaveLength(before);
+        click(...(pixels[count - 1] as [number, number]));
+        expect(lastEdit().at(-1)).toMatchObject({
+          tool,
+          points: ZIGZAG.slice(0, count).map(([bar, price]) => ({ time: at(bar), price })),
+        });
+        expect(engine.debug().placing).toBeNull();
+      }
+      expect(toolDone).toBe(6);
+    });
+
+    it('shows what its points so far and the pointer’s make', () => {
+      engine.setSettings({ tool: 'xabcd-pattern' });
+      click(105, 400);
+      // Its two points in one place: its handles alone.
+      expect(shapeOn('preview')).toMatchObject({ steps: null, labels: [] });
+      expect(shapeOn('preview').handles).toHaveLength(2);
+      engine.pointerMove(input(205, 200), false);
+      expect(written('preview')).toEqual(['X', 'A']);
+      click(205, 200);
+      engine.pointerMove(input(305, 350), false);
+      // X–A–B, its ratio on X–B and the triangle filled (a video's still, SPEC §4.54).
+      expect(written('preview')).toEqual(['0.75', 'X', 'A', 'B']);
+      expect(shapeOn('preview').fills).toHaveLength(1);
+      expect(shapeOn('preview').handles).toHaveLength(3);
+      expect(shapeOn('preview').paths[0]?.points).toHaveLength(3);
+      click(305, 350);
+      click(405, 150);
+      engine.pointerMove(input(505, 300), false);
+      expect(shapeOn('preview').labels).toHaveLength(9);
+    });
+
+    it('shows a Triangle’s outline, and a Head and shoulders’ neckline, once it has the points', () => {
+      const lines = () => shapeOn('preview').looks.length;
+      engine.setSettings({ tool: 'triangle-pattern' });
+      for (const [x, y] of pixels.slice(0, 3)) click(x, y);
+      expect(lines()).toBe(3);
+      engine.cancel();
+      engine.setSettings({ tool: 'head-and-shoulders' });
+      for (const [x, y] of pixels.slice(0, 3)) click(x, y);
+      expect(lines()).toBe(0);
+      click(...(pixels[3] as [number, number]));
+      expect(lines()).toBe(1);
+      expect(written('preview')).toEqual(['Left shoulder', 'Head']);
+    });
+
+    it('keeps none whose points are all in one place, and one with some of them there', () => {
+      engine.setSettings({ tool: 'abcd-pattern' });
+      for (let i = 0; i < 4; i++) click(105, 400);
+      expect(edits).toEqual([]);
+      expect(engine.debug().placing).toBeNull();
+      engine.setSettings({ tool: 'abcd-pattern' });
+      for (const [x, y] of [
+        [105, 400],
+        [105, 400],
+        [205, 300],
+        [305, 350],
+      ] as const) {
+        click(x, y);
+      }
+      expect(edits).toHaveLength(1);
+      expect(lastEdit()).toHaveLength(1);
+      expect(lastEdit()[0]?.points).toHaveLength(4);
+    });
+
+    it('holds none with Shift', () => {
+      engine.setSettings({ tool: 'abcd-pattern' });
+      click(105, 400);
+      engine.pointerMove(input(305, 390, { shift: true }), false);
+      expect(engine.debug().placing?.points[1]).toEqual({ time: at(30), price: 110 });
+    });
+
+    it('takes the magnet’s prices', () => {
+      engine.setSettings({ tool: 'abcd-pattern', magnetOn: true, magnet: 'strong' });
+      // Bar 10's high is 120 and bar 20's low 110.
+      click(105, 375);
+      click(205, 392);
+      expect(engine.debug().placing?.points.slice(0, 2)).toEqual([
+        { time: at(10), price: 120 },
+        { time: at(20), price: 110 },
+      ]);
+    });
+  });
+
+  it('marks each of its points on the axes, with a handle on each', () => {
+    for (const tool of PATTERN_TOOLS) {
+      engine.setDrawings([pattern(tool)]);
+      const { axis, axisLabels, handles } = shapeOn('p');
+      const own = pixels.slice(0, defaultCount(tool));
+      expect(axisLabels).toBe(true);
+      expect(axis.map(({ x, y }) => [x, y])).toEqual(own);
+      expect(handles.map(({ x, y, square }) => [x, y, square])).toEqual(
+        own.map(([x, y]) => [x, y, false]),
+      );
+    }
+  });
+
+  it('stands on the pane it was drawn in, its ratios from its own prices there', () => {
+    const points = [20, 80, 50, 70].map((price, i) => ({ time: at(10 + 10 * i), price }));
+    engine.setDrawings([{ ...pattern('abcd-pattern'), points, pane: 'rsi' }]);
+    expect(engine.shapes(0)).toEqual([]);
+    expect(written('p', 1)).toEqual(['0.5', '0.667', 'A', 'B', 'C', 'D']);
+  });
+
+  describe('clicks', () => {
+    it('take one by its lines, its dotted lines, its labels and its background', () => {
+      engine.setDrawings([pattern('xabcd-pattern')]);
+      // On X–A; on the dotted A–C by its end; on A's label, over it; in the triangle X–A–B.
+      expect([hit(155, 300), hit(250, 189), hit(205, 185), hit(200, 300)]).toEqual(
+        Array(4).fill('p'),
+      );
+      // On the ratio on X–B's middle, at (205, 375); then past A's label, and outside it all.
+      expect([hit(205, 375), hit(205, 170), hit(600, 100)]).toEqual(['p', null, null]);
+      const bare = pattern('xabcd-pattern');
+      bare.style.fill.on = false;
+      engine.setDrawings([bare]);
+      expect([hit(155, 300), hit(200, 300)]).toEqual(['p', null]);
+    });
+
+    it('take a line under a pattern’s background before it', () => {
+      engine.setDrawings([given('l', 'horizontal-line', [[0, 200]]), pattern('xabcd-pattern')]);
+      expect(hit(200, 300)).toBe('l');
+      expect(hit(200, 280)).toBe('p');
+    });
+
+    it('take a Head and shoulders by its neckline, as far as the pane’s edge', () => {
+      // Its points 3 and 5 at 150 and 200: 50 px up over 200, so 100 at x 505 + 200.
+      const flat = given('p', 'head-and-shoulders', [...ZIGZAG.slice(0, 6), [70, 260]] as [
+        number,
+        number,
+      ][]);
+      engine.setDrawings([flat]);
+      expect(hit(780, 500 - (200 + (780 - 505) / 4))).toBe('p');
+      engine.setDrawings([pattern('head-and-shoulders')]);
+      expect(hit(780, 500 - (200 + (780 - 505) / 4))).toBeNull();
+    });
+  });
+
+  describe('drags', () => {
+    it('move the point whose handle is dragged alone, Shift or not', () => {
+      for (const shift of [false, true]) {
+        engine.setDrawings([pattern('three-drives-pattern')]);
+        engine.select(['p']);
+        drag([505, 300], [525, 280], { shift });
+        const points = lastEdit()[0]?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+        expect(points).toEqual(ZIGZAG.map((point, i) => (i === 4 ? [52, 220] : point)));
+      }
+    });
+
+    it('move it whole by a line, a label or its background', () => {
+      for (const from of [
+        [155, 300],
+        [205, 185],
+        [215, 300],
+      ] as [number, number][]) {
+        engine.setDrawings([pattern('cypher-pattern')]);
+        drag(from, [from[0] + 30, from[1] + 20]);
+        const points = lastEdit()[0]?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+        expect(points).toEqual(ZIGZAG.slice(0, 5).map(([bar, price]) => [bar + 3, price - 20]));
+      }
     });
   });
 });

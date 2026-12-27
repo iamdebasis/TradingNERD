@@ -2,6 +2,7 @@ import type { DrawingLineStyle } from '@tradingnerd/core';
 import { luminance } from '../plugins/ValueLabelsPrimitive';
 import type { Curve, Run } from './ellipses';
 import { angleOf, dashOf, formatAngle, HANDLE_RADIUS, type Pt, type Rect } from './geometry';
+import type { DotsStep, LabelStep } from './parts';
 import { RANGE_LABEL, type RangeLabelLayout } from './ranges';
 import type { StatsIcon, StatsRow } from './stats';
 import type { TextField } from './textBox';
@@ -163,6 +164,60 @@ export function strokePath(
   }
   if (closed) ctx.closePath();
   ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * A chart pattern's dotted line (D8a): square dots as long as it's wide, twice that apart (measured
+ * on TradingView's images, SPEC §4.54), counted from the whole line's start, so they stay put on it
+ * as the chart is dragged.
+ */
+export function strokeDots(ctx: CanvasRenderingContext2D, { line, start }: DotsStep): void {
+  const { width } = line;
+  const every = 3 * width;
+  const [a, b] = crisp(ctx, line.a, line.b, width);
+  ctx.save();
+  ctx.strokeStyle = line.color;
+  ctx.lineWidth = width;
+  ctx.setLineDash([width, 2 * width]);
+  ctx.lineDashOffset = ((start % every) + every) % every;
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * How far under its box's middle a chart pattern's label writes its line, in its text's size: 4.5
+ * px at 12, as TradingView's images at 2 device px have it (their letters' feet 14.5 px down a 20
+ * px box; at 2.5 device px 14.8; §4.54).
+ */
+const LABEL_BASELINE = 0.375;
+/** Its box's corners are this round, CSS px, at any size of text (measured at 12 and 14 px). */
+const PATTERN_LABEL_RADIUS = 4;
+
+/** A chart pattern's label (D8a): its box on whole device pixels, its text centred in it. */
+export function drawLabelBox(ctx: CanvasRenderingContext2D, { field, color }: LabelStep): void {
+  const { box, size, lines } = field;
+  if (!box) return;
+  const { a: sx, d: sy } = ctx.getTransform();
+  const left = Math.round(box.left * sx) / sx;
+  const top = Math.round(box.top * sy) / sy;
+  const width = Math.round((box.right - box.left) * sx) / sx;
+  const height = Math.round((box.bottom - box.top) * sy) / sy;
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(left, top, width, height, PATTERN_LABEL_RADIUS);
+  ctx.fill();
+  ctx.font = field.font;
+  ctx.fillStyle = field.color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(lines[0] ?? '', left + width / 2, top + height / 2 + size * LABEL_BASELINE);
   ctx.restore();
 }
 

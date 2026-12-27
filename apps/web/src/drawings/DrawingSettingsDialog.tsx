@@ -31,6 +31,7 @@ import {
   isLineTool,
   isMeasurerTool,
   isNoteTool,
+  isPatternTool,
   isPitchforkTool,
   type LineEnd,
   levelName,
@@ -829,6 +830,7 @@ function StyleTab({
   }
   if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
   if (isMeasurerTool(drawing.tool)) return <MeasurerStyle drawing={drawing} onStyle={onStyle} />;
+  if (isPatternTool(drawing.tool)) return <PatternStyle drawing={drawing} onStyle={onStyle} />;
   // An Image's picture, which a click replaces, and its Transparency (D5d2).
   if (drawing.tool === 'image') {
     return <ImageStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
@@ -2832,6 +2834,45 @@ function NoteStyle({
     default:
       return color('Flag');
   }
+}
+
+/**
+ * A chart pattern's Style tab, as TradingView's dialogs show it (its Help Center's images of 2025
+ * and 2026; D8a): Label, its labels' color, size, Bold and Italic; Border, its color and thickness;
+ * and Background, which an ABCD and a Three drives pattern don't have. A Head and shoulders' dialog
+ * isn't seen: it's the XABCD's here (provisional, §11).
+ */
+function PatternStyle({
+  drawing,
+  onStyle,
+}: {
+  drawing: Drawing;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { style } = drawing;
+  const { text } = style;
+  const options = TOOL_OPTIONS[drawing.tool];
+  return (
+    <>
+      <SwatchRow label="Label">
+        <TextLook
+          look={text}
+          label="Label"
+          onLook={(change) => onStyle({ text: { ...text, ...change } })}
+        />
+      </SwatchRow>
+      <LineRow
+        name={options.lineName}
+        style={style}
+        onStyle={onStyle}
+        ends={options.ends}
+        styled={options.styledLine}
+      />
+      {options.fill !== 'none' && (
+        <BackgroundRow fill={style.fill} opacityOnly={false} onFill={(fill) => onStyle({ fill })} />
+      )}
+    </>
+  );
 }
 
 /**

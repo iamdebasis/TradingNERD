@@ -110,6 +110,22 @@ export const FIB_ROUND_TOOLS = [
 export const GANN_TOOLS = ['gann-box', 'gann-square-fixed', 'gann-square', 'gann-fan'] as const;
 
 /**
+ * The Chart patterns section of TradingView's Patterns, its toolbar's group after the Gann and
+ * Fibonacci tools, in its menu's order ("CHART PATTERNS": the user's screenshot of 27 December
+ * 2026; docs/SPEC.md §4.54, D8a): each a solid line through its points, dotted lines between some
+ * of them, and its labels in boxes, worked out by the chart's `patterns.ts`. The menu's Elliott
+ * waves and Cycles are D8b's and D8c's.
+ */
+export const PATTERN_TOOLS = [
+  'xabcd-pattern',
+  'cypher-pattern',
+  'head-and-shoulders',
+  'abcd-pattern',
+  'triangle-pattern',
+  'three-drives-pattern',
+] as const;
+
+/**
  * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
  * after the Fibonacci and pattern tools ("With measurers, you can gauge time and date": its Help
  * Center, Drawing tools available on TradingView; D6a). Its Forecasting and Volume-based sections
@@ -222,6 +238,7 @@ export const DRAWING_TOOLS = [
   ...TREND_LINE_TOOLS,
   ...FIB_TOOLS,
   ...GANN_TOOLS,
+  ...PATTERN_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -248,6 +265,7 @@ export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
 export type FibRoundTool = (typeof FIB_ROUND_TOOLS)[number];
 export type GannTool = (typeof GANN_TOOLS)[number];
 export type GannSquareTool = 'gann-square' | 'gann-square-fixed';
+export type PatternTool = (typeof PATTERN_TOOLS)[number];
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -290,6 +308,11 @@ export function isGannSquareTool(value: unknown): value is GannSquareTool {
 /** In the "Gann and Fibonacci tools" group, whichever its section. */
 export function isFibOrGannTool(value: unknown): value is FibTool | GannTool {
   return isFibTool(value) || isGannTool(value);
+}
+
+/** In the Patterns group's Chart patterns section (D8a). */
+export function isPatternTool(value: unknown): value is PatternTool {
+  return (PATTERN_TOOLS as readonly unknown[]).includes(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -421,6 +444,13 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'gann-square-fixed': 'Gann square fixed',
   'gann-square': 'Gann square',
   'gann-fan': 'Gann fan',
+  // As the user's screenshot of the menu writes them (27 December 2026; D8a).
+  'xabcd-pattern': 'XABCD pattern',
+  'cypher-pattern': 'Cypher pattern',
+  'head-and-shoulders': 'Head and shoulders',
+  'abcd-pattern': 'ABCD pattern',
+  'triangle-pattern': 'Triangle pattern',
+  'three-drives-pattern': 'Three drives pattern',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -515,8 +545,12 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * opposite corners, their levels counted from the first; a Gann square fixed's first corner, then
  * a point one of its five units away, on the side its square opens to; a Gann fan's start, then a
  * point its 1/1 ray goes through (their Help Center's images, measured: docs/SPEC.md §4.49; D7e).
+ * A chart pattern's highs and lows, in order: X, A, B, C and D; A to D; a head and shoulders'
+ * start, left shoulder, neckline, head, neckline, right shoulder and end; a three drives' start,
+ * then its drives and the retracements between them (their Coordinates tabs' rows, and their
+ * images' handles: docs/SPEC.md §4.54; D8a).
  */
-export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
+export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 7> = {
   'trend-line': 2,
   ray: 2,
   'info-line': 2,
@@ -549,6 +583,12 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4> = {
   'gann-square-fixed': 2,
   'gann-square': 2,
   'gann-fan': 2,
+  'xabcd-pattern': 5,
+  'cypher-pattern': 5,
+  'head-and-shoulders': 7,
+  'abcd-pattern': 4,
+  'triangle-pattern': 4,
+  'three-drives-pattern': 7,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -1010,6 +1050,33 @@ const GANN_FAN_OPTIONS: ToolOptions = {
   fixedLevels: true,
   toolbarLineStyle: false,
 };
+/**
+ * The ABCD and Three drives patterns (D8a): Label, a color, a size, Bold and Italic; Border, a
+ * color and a thickness ("Can change the color of the border as well as its thickness":
+ * TradingView's Help Center, their pages of 2025 and their images); Coordinates; Visibility. No
+ * line style (one page, the Cypher's, says "as well as their thickness and line style", but its
+ * own image shows none, nor do the Charting Library's docs' overrides or any toolbar seen) and no
+ * Background. Their floating toolbars aren't seen: the others', without the Background their
+ * settings don't have (provisional §11).
+ */
+const PATTERN_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  lineName: 'Border',
+  styledLine: false,
+  toolbarLine: true,
+  toolbarText: 'always',
+};
+/**
+ * The XABCD, Cypher, Head and shoulders and Triangle patterns (D8a): as theirs, with a Background.
+ * Their floating toolbar: Templates, Line color, Background, Text color, thickness, Settings, Lock,
+ * Remove, More (videos' stills of 2024 to 2026: docs/SPEC.md §4.54). A Cypher's isn't seen: the
+ * XABCD's, as their dialogs are the same (provisional §11).
+ */
+const FILLED_PATTERN_OPTIONS: ToolOptions = {
+  ...PATTERN_OPTIONS,
+  fill: 'color',
+  toolbarFill: true,
+};
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -1056,6 +1123,12 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'gann-square-fixed': GANN_SQUARE_OPTIONS,
   'gann-square': GANN_SQUARE_OPTIONS,
   'gann-fan': GANN_FAN_OPTIONS,
+  'xabcd-pattern': FILLED_PATTERN_OPTIONS,
+  'cypher-pattern': FILLED_PATTERN_OPTIONS,
+  'head-and-shoulders': FILLED_PATTERN_OPTIONS,
+  'abcd-pattern': PATTERN_OPTIONS,
+  'triangle-pattern': FILLED_PATTERN_OPTIONS,
+  'three-drives-pattern': PATTERN_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -2148,6 +2221,17 @@ function shapeLook(style: DrawingStyle, color: string, filled = true): void {
   style.text.color = color;
 }
 
+/**
+ * A chart pattern in its color, 2 px, its background that color at 15%, its labels' text white,
+ * 12 px, neither bold nor italic (D8a).
+ */
+function patternLook(style: DrawingStyle, color: string, filled = true): void {
+  style.color = color;
+  style.fill = { on: filled, color: `${color}26` };
+  style.text.color = '#FFFFFF';
+  style.text.size = 12;
+}
+
 /** Each tool's style as TradingView starts it (provisional, §11). */
 export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
   const style = copyStyle(BASE_STYLE);
@@ -2321,6 +2405,27 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
     case 'gann-fan':
       style.fill = { on: true, color: '#00000033' };
       style.levels = GANN_FAN_LEVELS.map((level) => ({ ...level }));
+      break;
+    // The chart patterns (D8a): TradingView's own defaults (Charting Library docs, each tool's
+    // overrides, read 2026-12-27: Fivepointspattern, Cypherpattern, Headandshoulders, Abcd,
+    // Trianglepattern, Threedrivers), the same in their Help Center's images: 2 px, transparency
+    // 85 where they have a background. Threedrivers' docs name one too, but its dialog has no
+    // Background row and its images none under it: none.
+    case 'xabcd-pattern':
+    case 'cypher-pattern':
+      patternLook(style, DRAWING_BLUE);
+      break;
+    case 'head-and-shoulders':
+      patternLook(style, '#089981');
+      break;
+    case 'abcd-pattern':
+      patternLook(style, '#089981', false);
+      break;
+    case 'triangle-pattern':
+      patternLook(style, '#673AB7');
+      break;
+    case 'three-drives-pattern':
+      patternLook(style, '#673AB7', false);
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -2593,10 +2698,11 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   // color is its border's alone, a brush's its line's (the Highlighter's with the opacity the
   // color editor keeps). A Table's too: the pencil its lines', the bucket its background's (its
   // images of September 2025; D5c).
-  // A measurer's too (its toolbar's pencil and bucket: TradingView's images of August 2026; D6a).
-  if (isGeometricTool(drawing.tool) || isMeasurerTool(drawing.tool) || drawing.tool === 'table') {
-    return { ...drawing, style };
-  }
+  // A measurer's too (its toolbar's pencil and bucket: TradingView's images of August 2026; D6a),
+  // and a chart pattern's (its toolbar's, in videos' stills of 2024 to 2026; D8a).
+  const { tool } = drawing;
+  const apart = isMeasurerTool(tool) || isPatternTool(tool) || tool === 'table';
+  if (isGeometricTool(tool) || apart) return { ...drawing, style };
   if (options.levels) {
     for (const level of [...style.levels, ...style.timeLevels]) level.color = color;
     const { fans, arcs, angles } = style.gann;

@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   cutSegment,
   drawField,
+  drawLabelBox,
   drawRangeLabel,
   fillArea,
   fillBand,
   markerTextSide,
   strokeCurve,
+  strokeDots,
   strokeLevel,
   strokePath,
   textOn,
   withAlpha,
 } from './paint';
-import type { TextField } from './textBox';
+import { plainField, type TextField } from './textBox';
 
 describe('withAlpha', () => {
   it('gives a color at an opacity, its own opacity kept', () => {
@@ -467,5 +469,77 @@ describe('a curve and the band between two (D7d)', () => {
       ...['move 9 9', 'line 8 7', 'close'],
       'fill rgba(41, 98, 255, 0.2) evenodd',
     ]);
+  });
+});
+
+describe('a chart pattern’s dotted line and label (D8a)', () => {
+  /** A context at a scale that writes down what it's told. */
+  function recorder(scale: number) {
+    const calls: string[] = [];
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      lineWidth: 0,
+      lineCap: '',
+      lineDashOffset: 0,
+      getTransform: () => ({ a: scale, d: scale }),
+      save() {},
+      restore() {},
+      beginPath() {},
+      setLineDash: (dash: number[]) => calls.push(`dash ${dash.join(' ')}`),
+      moveTo: (x: number, y: number) => calls.push(`move ${x} ${y}`),
+      lineTo: (x: number, y: number) => calls.push(`line ${x} ${y}`),
+      stroke: () => {
+        const { strokeStyle, lineWidth, lineCap, lineDashOffset } = ctx;
+        calls.push(`stroke ${strokeStyle} ${lineWidth} ${lineCap} +${lineDashOffset}`);
+      },
+      roundRect: (...at: number[]) => calls.push(`roundRect ${at.join(' ')}`),
+      fill: () => calls.push(`fill ${ctx.fillStyle}`),
+      fillText(text: string, x: number, y: number) {
+        const { font, fillStyle, textAlign, textBaseline } = ctx;
+        calls.push(`text ${text} ${x} ${y} ${font} ${fillStyle} ${textAlign} ${textBaseline}`);
+      },
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+  }
+  const line = {
+    a: { x: 3, y: 4 },
+    b: { x: 33, y: 44 },
+    color: '#089981',
+    width: 2,
+    lineStyle: 'dotted' as const,
+  };
+
+  it('has square dots as long as it’s wide, twice that apart, counted from its own start', () => {
+    const { ctx, calls } = recorder(2);
+    strokeDots(ctx, { line, start: 20 });
+    strokeDots(ctx, { line, start: -20 });
+    strokeDots(ctx, { line: { ...line, width: 1 }, start: 0 });
+    const drawn = ['move 3 4', 'line 33 44'];
+    expect(calls).toEqual([
+      ...['dash 2 4', ...drawn, 'stroke #089981 2 butt +2'],
+      ...['dash 2 4', ...drawn, 'stroke #089981 2 butt +4'],
+      ...['dash 1 2', ...drawn, 'stroke #089981 1 butt +0'],
+    ]);
+  });
+
+  it('has its box on whole device pixels, 4 px round, its text centred, 0.375 of its size down', () => {
+    const box = { left: 100.3, top: 50.2, right: 116.3, bottom: 70.2 };
+    const place = { left: 104.3, top: 54.2, width: 8 };
+    const field = { ...plainField('A', place, '12px x', 12, '#FFFFFF'), box };
+    const { ctx, calls } = recorder(2);
+    drawLabelBox(ctx, { field, color: '#2962FF' });
+    // From 100.5, 50 to 116.5, 70: its text's feet 14.5 px down it, as TradingView's image has it.
+    expect(calls.slice(1)).toEqual([
+      'roundRect 100.5 50 16 20 4',
+      'fill #2962FF',
+      'text A 108.5 64.5 12px x #FFFFFF center alphabetic',
+    ]);
+    const none = recorder(2);
+    drawLabelBox(none.ctx, { field: { ...field, box: null }, color: '#2962FF' });
+    expect(none.calls).toEqual([]);
   });
 });

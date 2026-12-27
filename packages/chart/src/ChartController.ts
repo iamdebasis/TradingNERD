@@ -1545,7 +1545,8 @@ export class ChartController {
       /**
        * A fan's or a Pitchfan's bands, lines and texts in the order they're painted (D7c): a
        * line's own width and style, a text's place; the round Fib tools' curves, by the ends of
-       * each part that shows, and the bands between them (D7d); null for any other drawing.
+       * each part that shows, and the bands between them (D7d); a chart pattern's dotted lines,
+       * zigzag and labels, each label's box and what it says (D8a); null for any other drawing.
        */
       steps:
         | (
@@ -1554,6 +1555,15 @@ export class ChartController {
             | { fill: Pt[]; color: string }
             | { band: true; color: string }
             | { text: LevelTextShown; color: string }
+            | { dots: Pt[]; color: string; width: number; start: number }
+            | { path: Pt[]; color: string; width: number }
+            | {
+                labelBox: { left: number; top: number; right: number; bottom: number } | null;
+                value: string;
+                color: string;
+                textColor: string;
+                font: string;
+              }
           )[]
         | null;
     }[];
@@ -1686,6 +1696,24 @@ export class ChartController {
                   [from, pieces[pieces.length - 1]?.to ?? from].map(move),
                 );
                 return { curve: ends, color, width, lineStyle };
+              }
+              if ('dots' in step) {
+                const { a, b, color, width } = step.dots.line;
+                return { dots: [move(a), move(b)], color, width, start: step.dots.start };
+              }
+              if ('path' in step) {
+                const { points, color, width } = step.path;
+                return { path: points.map(move), color, width };
+              }
+              if ('label' in step) {
+                const { field, color } = step.label;
+                return {
+                  labelBox: field.box && frame(field.box),
+                  value: field.lines[0] ?? '',
+                  color,
+                  textColor: field.color,
+                  font: field.font,
+                };
               }
               const { a, b, color, width, lineStyle } = step.line;
               return { line: [move(a), move(b)], color, width, lineStyle };

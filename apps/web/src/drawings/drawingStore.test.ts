@@ -16,6 +16,7 @@ import {
   newDrawing,
   newImageDrawing,
   OLDER,
+  PATTERN_TOOLS,
   recolorDrawing,
   type StackItem,
   type StackSeries,
@@ -1837,6 +1838,26 @@ describe('the left toolbar’s state', () => {
       expect(sanitizeToolbar({ fibTool: tool }).fibTool).toBe(tool);
     }
     expect(sanitizeToolbar({ lineTool: 'fib-channel' }).lineTool).toBe('trend-line');
+  });
+
+  it('remembers the last chart pattern as the patterns’ choice (D8a)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    expect(store.get().prefs.patternTool).toBe('xabcd-pattern');
+    for (const tool of PATTERN_TOOLS) {
+      store.setTool(tool);
+      expect(store.get().prefs.patternTool).toBe(tool);
+      expect(sanitizeToolbar({ patternTool: tool }).patternTool).toBe(tool);
+    }
+    store.setTool('ray');
+    const again = new DrawingStore(new FakeGateway()).get().prefs;
+    expect([again.patternTool, again.lineTool, again.shapeTool]).toEqual([
+      'three-drives-pattern',
+      'ray',
+      'rectangle',
+    ]);
+    // Another group's tool isn't taken as a pattern, nor a pattern as another group's.
+    expect(sanitizeToolbar({ patternTool: 'triangle' }).patternTool).toBe('xabcd-pattern');
+    expect(sanitizeToolbar({ shapeTool: 'triangle-pattern' }).shapeTool).toBe('rectangle');
   });
 
   it('keeps a brush or a path as the geometric shapes’ choice too (D4b)', () => {
