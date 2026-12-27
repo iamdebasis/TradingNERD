@@ -24,6 +24,7 @@ import {
   type OlderCapsStatus,
   PICTURE_PROBLEMS,
   PROTOCOL_VERSION,
+  parseDrawingsChange,
   parseDrawingsRemoval,
   parseFlagState,
   parseFormula,
@@ -49,14 +50,17 @@ import {
   uniqueListName,
   type Watchlist,
   type WatchlistSection,
+  withChange,
 } from '@tradingnerd/core';
 import { NYSE_2026 } from '@tradingnerd/core/testing';
+import { type ClosingRequest, takeClosing } from './closing';
 
 export { expect };
 
 /**
  * Browser tests run against a mock gateway (REST routes plus a routed WebSocket), so they're
- * deterministic and never touch the network. The clock is pinned to 16:09:54 UTC, 7 h 50 min
+ * deterministic and never touch the network. What a page sends as it closes goes past Playwright's
+ * routes, so it's taken apart (closing.ts). The clock is pinned to 16:09:54 UTC, 7 h 50 min
  * 06 s before the daily close, which is the countdown in docs/reference/01-chart-layout.png.
  */
 export const NOW = Date.parse('2026-10-18T16:09:54Z');
@@ -646,6 +650,8 @@ export interface MockMarket {
   failImages(failure: 'unreachable' | { status: number; message: string } | null): void;
   /** Every flag state the page saved, in order. */
   readonly flagSaves: FlagState[];
+  /** What the page sent as it closed, reloaded or left, in order: kept as the gateway keeps it. */
+  readonly closingSaves: ClosingRequest[];
   /** While true, watchlist loads fail as if the gateway were unreachable. */
   failWatchlistLoads(failing: boolean): void;
   /** How many watchlist loads were refused. */
@@ -821,6 +827,7 @@ class MockGateway implements MockMarket {
   readonly watchlistSaves: Watchlist[] = [];
   flags: FlagState = structuredClone(DEFAULT_FLAG_STATE);
   readonly flagSaves: FlagState[] = [];
+  readonly closingSaves: ClosingRequest[] = [];
   drawings = new Map<string, Drawing[]>();
   readonly drawingSaves: SymbolDrawings[] = [];
   readonly droppedPanes: string[][] = [];
@@ -854,6 +861,76 @@ class MockGateway implements MockMarket {
 
   constructor(page: Page) {
     this.page = page;
+  }
+
+  private saveFlags(body: unknown): FlagState | null {
+    const saved = parseFlagState(body);
+    if (!saved) return null;
+    this.flags = saved;
+    this.flagSaves.push(saved);
+    return saved;
+  }
+
+  private saveDrawings(body: unknown): SymbolDrawings | null {
+    const sent = parseSymbolDrawings(body);
+    if (!sent) return null;
+    // Each new or changed drawing stamped with the time, as the gateway does (D3c3).
+    const before = this.drawings.get(sent.symbol) ?? [];
+    const saved = { ...sent, drawings: stampDrawings(before, sent.drawings, Date.now()) };
+    this.drawings.set(saved.symbol, saved.drawings);
+    this.drawingSaves.push(saved);
+    return saved;
+  }
+
+  /** How many drawings went, or null when it isn't a list of panes. */
+  private dropPanes(body: unknown): number | null {
+    const sent = (body as { panes?: unknown } | null)?.panes;
+    const panes = Array.isArray(sent) ? sent.filter((pane) => typeof pane === 'string') : [];
+    if (panes.length === 0) return null;
+    this.droppedPanes.push(panes);
+    let removed = 0;
+    for (const [symbol, list] of this.drawings) {
+      const kept = list.filter((drawing) => drawing.pane === null || !panes.includes(drawing.pane));
+      removed += list.length - kept.length;
+      if (kept.length !== list.length) this.drawings.set(symbol, kept);
+    }
+    return removed;
+  }
+
+  private saveTemplates(body: unknown): ToolTemplates | null {
+    const saved = parseToolTemplates(body);
+    if (!saved) return null;
+    const tools = { ...this.templates.tools };
+    if (saved.templates.length > 0) tools[saved.tool] = saved.templates;
+    else delete tools[saved.tool];
+    this.templates = { tools };
+    this.templateSaves.push(saved);
+    return saved;
+  }
+
+  private saveList(list: MockList, body: unknown): boolean {
+    const saved = parseWatchlist(body);
+    if (!saved) return false;
+    list.sections = saved.sections;
+    this.watchlistSaves.push(saved);
+    return true;
+  }
+
+  /** What the page sent as it closed, kept as the gateway's routes keep it. */
+  closing(request: ClosingRequest): void {
+    this.closingSaves.push(request);
+    const { method, path, body } = request;
+    const list = this.lists.find((item) => path === `/api/watchlists/${item.id}`);
+    const change =
+      method === 'PATCH' && path === '/api/drawings' ? parseDrawingsChange(body) : null;
+    if (change) {
+      const { symbol } = change;
+      this.saveDrawings({ symbol, drawings: withChange(this.drawings.get(symbol) ?? [], change) });
+    } else if (method === 'PUT' && path === '/api/drawings') this.saveDrawings(body);
+    else if (method === 'POST' && path === '/api/drawings/drop-panes') this.dropPanes(body);
+    else if (method === 'PUT' && path === '/api/drawing-templates') this.saveTemplates(body);
+    else if (method === 'PUT' && path === '/api/flags') this.saveFlags(body);
+    else if (method === 'PUT' && list) this.saveList(list, body);
   }
 
   async install(pinClock: boolean): Promise<void> {
@@ -918,30 +995,21 @@ class MockGateway implements MockMarket {
       }),
     );
     await this.page.route(/\/api\/flags$/, (route) => {
-      if (route.request().method() === 'PUT') {
-        const saved = parseFlagState(route.request().postDataJSON());
-        if (!saved)
-          return route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
-        this.flags = saved;
-        this.flagSaves.push(saved);
-        return route.fulfill({ json: saved });
-      }
-      return route.fulfill({ json: this.flags });
+      if (route.request().method() !== 'PUT') return route.fulfill({ json: this.flags });
+      const saved = this.saveFlags(route.request().postDataJSON());
+      return saved
+        ? route.fulfill({ json: saved })
+        : route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
     });
     // The user's drawings, per symbol (apps/gateway/src/routes/drawings.ts): never the real file.
     await this.page.route(/\/api\/drawings(\?.*)?$/, (route) => {
       const request = route.request();
       if (this.failingDrawings) return route.abort('connectionrefused');
       if (request.method() === 'PUT') {
-        const sent = parseSymbolDrawings(request.postDataJSON());
-        if (!sent)
-          return route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
-        // Each new or changed drawing stamped with the time, as the gateway does (D3c3).
-        const before = this.drawings.get(sent.symbol) ?? [];
-        const saved = { ...sent, drawings: stampDrawings(before, sent.drawings, Date.now()) };
-        this.drawings.set(saved.symbol, saved.drawings);
-        this.drawingSaves.push(saved);
-        return route.fulfill({ json: saved });
+        const saved = this.saveDrawings(request.postDataJSON());
+        return saved
+          ? route.fulfill({ json: saved })
+          : route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
       }
       const symbol = drawingsKey(new URL(request.url()).searchParams.get('symbol') ?? '');
       return route.fulfill({ json: { symbol, drawings: this.drawings.get(symbol) ?? [] } });
@@ -950,22 +1018,10 @@ class MockGateway implements MockMarket {
     // POST /api/drawings/drop-panes): never the real file.
     await this.page.route(/\/api\/drawings\/drop-panes$/, (route) => {
       if (this.failingDrawings) return route.abort('connectionrefused');
-      const body = route.request().postDataJSON() as { panes?: unknown };
-      const panes = Array.isArray(body?.panes)
-        ? body.panes.filter((p) => typeof p === 'string')
-        : [];
-      if (panes.length === 0)
-        return route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
-      this.droppedPanes.push(panes);
-      let removed = 0;
-      for (const [symbol, list] of this.drawings) {
-        const kept = list.filter(
-          (drawing) => drawing.pane === null || !panes.includes(drawing.pane),
-        );
-        removed += list.length - kept.length;
-        if (kept.length !== list.length) this.drawings.set(symbol, kept);
-      }
-      return route.fulfill({ json: { removed } });
+      const removed = this.dropPanes(route.request().postDataJSON());
+      return removed === null
+        ? route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } })
+        : route.fulfill({ json: { removed } });
     });
     // "Manage layout drawings" (D3c3; the gateway's GET /api/drawings/symbols and POST
     // /api/drawings/remove): every symbol's drawings listed, and removed; never the real file.
@@ -995,15 +1051,10 @@ class MockGateway implements MockMarket {
       const request = route.request();
       if (this.failingDrawings) return route.abort('connectionrefused');
       if (request.method() === 'PUT') {
-        const saved = parseToolTemplates(request.postDataJSON());
-        if (!saved)
-          return route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
-        const tools = { ...this.templates.tools };
-        if (saved.templates.length > 0) tools[saved.tool] = saved.templates;
-        else delete tools[saved.tool];
-        this.templates = { tools };
-        this.templateSaves.push(saved);
-        return route.fulfill({ json: saved });
+        const saved = this.saveTemplates(request.postDataJSON());
+        return saved
+          ? route.fulfill({ json: saved })
+          : route.fulfill({ status: 400, json: { error: 'bad_request', message: 'x' } });
       }
       return route.fulfill({ json: this.templates });
     });
@@ -1086,11 +1137,7 @@ class MockGateway implements MockMarket {
       }
       if (method === 'GET') return route.fulfill({ json: list });
       if (method === 'PUT') {
-        const saved = parseWatchlist(request.postDataJSON());
-        if (!saved) return bad();
-        list.sections = saved.sections;
-        this.watchlistSaves.push(saved);
-        return route.fulfill({ json: list });
+        return this.saveList(list, request.postDataJSON()) ? route.fulfill({ json: list }) : bad();
       }
       if (method === 'PATCH') {
         const body = request.postDataJSON() as { name?: unknown; favorite?: unknown };
@@ -1550,8 +1597,11 @@ export const test = base.extend<{
   market: [
     async ({ page, realClock }, use) => {
       const gateway = new MockGateway(page);
+      const stop = await takeClosing(page, (request) => gateway.closing(request));
       await gateway.install(!realClock);
       await use(gateway);
+      // The page is still open here and closes next: what it sends then goes nowhere.
+      await stop();
     },
     { auto: true },
   ],

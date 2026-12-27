@@ -3680,6 +3680,38 @@ export function parseDrawingsRemoval(value: unknown): DrawingsRemoval | null {
   return { symbol, ids: [...new Set(value.ids as string[])] };
 }
 
+/**
+ * PATCH /api/drawings: what changed of a symbol's drawings since the gateway last had them, for
+ * the last save as the page closes (docs/SPEC.md §4.51). A browser lets such a save carry 64 KiB,
+ * which a whole list can pass. Protocol 36.
+ */
+export interface DrawingsChange {
+  symbol: string;
+  /** The new and the changed ones, whole, each with its place in the paint order (`z`). */
+  drawings: Drawing[];
+  /** The ids of those that went. */
+  removed: string[];
+}
+
+export function parseDrawingsChange(value: unknown): DrawingsChange | null {
+  if (!isRecord(value)) return null;
+  const changed = parseSymbolDrawings(value);
+  const gone = parseDrawingsRemoval({ symbol: value.symbol, ids: value.removed });
+  // No list means every one in a removal: here it isn't a change.
+  return changed && gone?.ids ? { ...changed, removed: gone.ids } : null;
+}
+
+/** A symbol's drawings with a change laid into them, in their paint order. */
+export function withChange(
+  drawings: readonly Drawing[],
+  change: Pick<DrawingsChange, 'drawings' | 'removed'>,
+): Drawing[] {
+  const replaced = new Set([...change.removed, ...change.drawings.map((drawing) => drawing.id)]);
+  const kept = drawings.filter((drawing) => !replaced.has(drawing.id));
+  const all = [...kept, ...change.drawings];
+  return inOrder(all, all);
+}
+
 /** The answer to a removal: how many drawings went. */
 export interface DrawingsRemoved {
   symbol: string;

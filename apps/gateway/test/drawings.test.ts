@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   BARS_PLACE,
   type Drawing,
+  MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
   OLDER,
   parseLayoutDrawings,
@@ -262,7 +263,7 @@ describe('the drawings routes', () => {
     expect(bad.statusCode).toBe(400);
   });
 
-  it('takes a symbol’s drawings past the usual 1 MiB body limit', async () => {
+  it('takes a symbol’s drawings, and a change to them, past the usual 1 MiB body limit', async () => {
     const drawings = Array.from({ length: 2_500 }, (_, i) => {
       const drawing = line(`d${i}`, 1 + i / 1000);
       drawing.style.text.value = 'x'.repeat(400);
@@ -278,6 +279,13 @@ describe('the drawings routes', () => {
     });
     expect(put.statusCode).toBe(200);
     expect(fileOf(dataDir).symbols['A:B']).toHaveLength(2_500);
+    const patch = await app.inject({
+      method: 'PATCH',
+      url: '/api/drawings',
+      payload: { symbol: 'C:D', drawings, removed: [] },
+    });
+    expect(patch.statusCode).toBe(200);
+    expect(fileOf(dataDir).symbols['C:D']).toHaveLength(2_500);
   });
 });
 
@@ -536,6 +544,85 @@ describe('“Manage layout drawings”: every symbol listed, removed by symbol o
         payload: { ids: ['a'] },
       });
       expect(bad.statusCode).toBe(400);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('only what changed of a symbol’s drawings: the last save as a page closes', () => {
+  const placed = (id: string, z: number, price?: number): Drawing => ({ ...line(id, price), z });
+
+  it('lays new and changed drawings in, takes out those that went, and leaves the rest', async () => {
+    const dataDir = freshDir();
+    let now = NOW;
+    const store = at(dataDir, undefined, () => now);
+    await store.put({ symbol: 'A:B', drawings: [placed('a', 3), placed('b', 5), placed('c', 7)] });
+    await store.put({ symbol: 'C:D', drawings: [placed('x', 3)] });
+    now += 60_000;
+    const change = {
+      symbol: 'a:b',
+      drawings: [placed('b', 5, 9), placed('d', 9)],
+      removed: ['c'],
+    };
+    const kept = [saved(placed('a', 3)), saved(placed('b', 5, 9), now), saved(placed('d', 9), now)];
+    expect(await store.change(change)).toEqual({ symbol: 'A:B', drawings: kept });
+    expect(fileOf(dataDir).symbols).toEqual({ 'A:B': kept, 'C:D': [saved(placed('x', 3))] });
+    // Come twice (a browser may send it again), it leaves the same drawings and times.
+    now += 60_000;
+    expect((await store.change(change)).drawings).toEqual(kept);
+  });
+
+  it('keeps the first drawing of a symbol that had none, and drops a symbol left with none', async () => {
+    const dataDir = freshDir();
+    const store = at(dataDir);
+    await store.change({ symbol: 'A:B', drawings: [placed('a', 3)], removed: [] });
+    expect(Object.keys(fileOf(dataDir).symbols)).toEqual(['A:B']);
+    await store.change({ symbol: 'A:B', drawings: [], removed: ['a'] });
+    expect(fileOf(dataDir).symbols).toEqual({});
+  });
+
+  it('runs after the save before it, building on what that saved', async () => {
+    const dataDir = freshDir();
+    const store = at(dataDir);
+    const saving = store.put({ symbol: 'A:B', drawings: [placed('a', 3)] });
+    const changing = store.change({ symbol: 'A:B', drawings: [placed('b', 5)], removed: [] });
+    await Promise.all([saving, changing]);
+    expect(fileOf(dataDir).symbols['A:B']?.map((d) => d.id)).toEqual(['a', 'b']);
+  });
+
+  it('refuses what isn’t a change, and more drawings than a symbol holds', async () => {
+    const dataDir = freshDir();
+    const store = at(dataDir);
+    for (const bad of [null, { symbol: 'A:B', drawings: [] }, { symbol: 'A:B', removed: ['a'] }]) {
+      await expect(store.change(bad)).rejects.toBeInstanceOf(MarketError);
+    }
+    const full = Array.from({ length: MAX_DRAWINGS_PER_SYMBOL }, (_, i) => placed(`d${i}`, i + 2));
+    await store.put({ symbol: 'A:B', drawings: full });
+    await expect(
+      store.change({ symbol: 'A:B', drawings: [placed('one-more', 9_999)], removed: [] }),
+    ).rejects.toThrow('Too many drawings on one symbol');
+    expect(fileOf(dataDir).symbols['A:B']).toHaveLength(MAX_DRAWINGS_PER_SYMBOL);
+  });
+
+  it('is offered as PATCH /api/drawings', async () => {
+    const app = Fastify();
+    app.setErrorHandler((error, _request, reply) => {
+      reply.code(error instanceof MarketError ? 400 : 500).send({ error: 'x' });
+    });
+    const store = at(freshDir());
+    registerDrawingRoutes(app, store);
+    await app.ready();
+    try {
+      const send = (payload: object) =>
+        app.inject({ method: 'PATCH', url: '/api/drawings', payload });
+      const answer = await send({ symbol: 'A:B', drawings: [placed('a', 3)], removed: [] });
+      expect([answer.statusCode, answer.json()]).toEqual([
+        200,
+        { symbol: 'A:B', drawings: [saved(placed('a', 3))] },
+      ]);
+      expect((await send({ symbol: 'A:B', drawings: [] })).statusCode).toBe(400);
+      expect((await store.get('A:B')).drawings.map((d) => d.id)).toEqual(['a']);
     } finally {
       await app.close();
     }

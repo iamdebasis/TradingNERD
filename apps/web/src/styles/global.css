@@ -11,6 +11,15 @@ body,
   margin: 0;
 }
 
+/*
+ * A sideways swipe where nothing scrolls stays in the app: without this, Chrome and Firefox go
+ * back a page. Safari needs lib/swipeGuard.ts.
+ */
+html,
+body {
+  overscroll-behavior-x: none;
+}
+
 body {
   background: var(--color-gutter);
   color: var(--color-text);

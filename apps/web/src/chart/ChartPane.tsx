@@ -18,7 +18,7 @@ import {
 } from 'react';
 import { drawingAlertMarks, markAlert } from '../alerts/alertModel';
 import { alertStore } from '../alerts/alertStore';
-import { imageSrc, marketApi, searchApi } from '../data/api';
+import { backgroundMarketApi, imageSrc, marketApi, searchApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
 import { type ChartProblem, installChartClipboard } from '../drawings/chartClipboard';
 import { DrawingMenu } from '../drawings/DrawingMenu';
@@ -350,7 +350,7 @@ export function ChartPane({
       } else frame = requestAnimationFrame(refresh);
     };
     const loader = new RequestLoader({
-      api: marketApi,
+      api: backgroundMarketApi,
       feed: gateway,
       background: chartTheme.background,
       onHistory: () => schedule('history'),

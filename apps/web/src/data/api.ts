@@ -1,6 +1,7 @@
 import {
   API_PREFIX,
   type BarsResponse,
+  type DrawingsChange,
   type DrawingsRemoved,
   type DrawingTemplates,
   type ErrorCode,
@@ -52,6 +53,8 @@ import {
   type WatchlistSummary,
   type WatchlistsIndex,
 } from '@tradingnerd/core';
+import type { LastRequest } from '../lib/lastSave';
+import { type Lane, RequestLanes } from './lanes';
 
 /** A failed gateway call, with the gateway's error code or `network` if it couldn't be reached. */
 export class ApiError extends Error {
@@ -105,11 +108,15 @@ async function getJson(
   return body;
 }
 
-export const marketApi: MarketApi = {
+/** The requests that ask exchanges wait for their lane's turn; every other goes at once. */
+const lanes = new RequestLanes();
+
+const exchangeOf = (symbol: string) => symbol.split(':', 1)[0] ?? '';
+
+const marketIn = (lane: Lane): MarketApi => ({
   async resolveSymbol(symbol, signal) {
-    const body = await getJson(
-      `${API_PREFIX}/symbols/resolve?symbol=${encodeURIComponent(symbol)}`,
-      signal,
+    const body = await lanes.run(lane, exchangeOf(symbol), signal, () =>
+      getJson(`${API_PREFIX}/symbols/resolve?symbol=${encodeURIComponent(symbol)}`, signal),
     );
     const info = parseSymbolInfo(body);
     if (!info)
@@ -121,12 +128,21 @@ export const marketApi: MarketApi = {
     const params = new URLSearchParams({ symbol, resolution, countBack: String(countBack) });
     if (to !== null) params.set('to', String(to));
     if (session === 'extended') params.set('session', session);
-    const body = await getJson(`${API_PREFIX}/bars?${params}`, signal);
+    const body = await lanes.run(lane, exchangeOf(symbol), signal, () =>
+      getJson(`${API_PREFIX}/bars?${params}`, signal),
+    );
     const bars = parseBarsResponse(body);
     if (!bars) throw new ApiError('internal_error', 'The gateway sent malformed bars');
     return bars;
   },
-};
+});
+
+/** The chart's own symbol and bars. */
+export const marketApi = marketIn('chart');
+/** What the scripts on the chart request, and the alerts: after the chart's own. */
+export const backgroundMarketApi = marketIn('background');
+/** The watchlist's rows: last, one at a time per exchange. */
+export const rowMarketApi = marketIn('lookup');
 
 export interface SearchRequest {
   query: string;
@@ -143,14 +159,18 @@ export const searchApi = {
     const params = new URLSearchParams({ query: request.query, offset: String(request.offset) });
     if (request.exchange) params.set('exchange', request.exchange);
     if (request.category) params.set('category', request.category);
-    const body = await getJson(`${API_PREFIX}/symbols/search?${params}`, signal);
+    const body = await lanes.run('chart', '', signal, () =>
+      getJson(`${API_PREFIX}/symbols/search?${params}`, signal),
+    );
     const results = parseSymbolSearchResponse(body);
     if (!results) throw new ApiError('internal_error', 'The gateway sent malformed search results');
     return results;
   },
 
   async exchanges(signal?: AbortSignal): Promise<ExchangeSummary[]> {
-    const list = parseExchangeList(await getJson(`${API_PREFIX}/exchanges`, signal));
+    const list = parseExchangeList(
+      await lanes.run('chart', '', signal, () => getJson(`${API_PREFIX}/exchanges`, signal)),
+    );
     if (!list) throw new ApiError('internal_error', 'The gateway sent a malformed exchange list');
     return list.exchanges;
   },
@@ -198,8 +218,8 @@ const listPath = (id: string) => `${API_PREFIX}/watchlists/${encodeURIComponent(
 export const watchlistsApi = {
   index: async (signal?: AbortSignal) => index(await getJson(`${API_PREFIX}/watchlists`, signal)),
   get: async (id: string, signal?: AbortSignal) => oneList(await getJson(listPath(id), signal)),
-  save: async (id: string, list: Watchlist) =>
-    oneList(await getJson(listPath(id), undefined, sendJson('PUT', list))),
+  save: async (id: string, list: Watchlist, signal?: AbortSignal) =>
+    oneList(await getJson(listPath(id), signal, sendJson('PUT', list))),
   create: async (list: NewWatchlist) =>
     summary(await getJson(`${API_PREFIX}/watchlists`, undefined, sendJson('POST', list))),
   update: async (id: string, change: { name?: string; favorite?: boolean }) =>
@@ -283,8 +303,8 @@ export const drawingsApi = {
     symbolDrawings(
       await getJson(`${API_PREFIX}/drawings?symbol=${encodeURIComponent(symbol)}`, signal),
     ),
-  save: async (drawings: SymbolDrawings): Promise<SymbolDrawings> =>
-    symbolDrawings(await getJson(`${API_PREFIX}/drawings`, undefined, sendJson('PUT', drawings))),
+  save: async (drawings: SymbolDrawings, signal?: AbortSignal): Promise<SymbolDrawings> =>
+    symbolDrawings(await getJson(`${API_PREFIX}/drawings`, signal, sendJson('PUT', drawings))),
   /** A removed indicator's drawings, dropped from every symbol (D3c; SPEC §11, item 159). */
   dropPanes: async (panes: readonly string[]): Promise<void> => {
     await getJson(`${API_PREFIX}/drawings/drop-panes`, undefined, sendJson('POST', { panes }));
@@ -319,10 +339,10 @@ export const drawingTemplatesApi = {
       parseDrawingTemplates(await getJson(`${API_PREFIX}/drawing-templates`, signal)),
       'template list',
     ),
-  save: async (templates: ToolTemplates): Promise<ToolTemplates> =>
+  save: async (templates: ToolTemplates, signal?: AbortSignal): Promise<ToolTemplates> =>
     checked(
       parseToolTemplates(
-        await getJson(`${API_PREFIX}/drawing-templates`, undefined, sendJson('PUT', templates)),
+        await getJson(`${API_PREFIX}/drawing-templates`, signal, sendJson('PUT', templates)),
       ),
       'template list',
     ),
@@ -362,17 +382,31 @@ export const flagsApi = {
     return state;
   },
 
-  async save(state: FlagState): Promise<FlagState> {
+  async save(state: FlagState, signal?: AbortSignal): Promise<FlagState> {
     const saved = parseFlagState(
-      await getJson(`${API_PREFIX}/flags`, undefined, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(state),
-      }),
+      await getJson(`${API_PREFIX}/flags`, signal, sendJson('PUT', state)),
     );
     if (!saved) throw new ApiError('internal_error', 'The gateway sent malformed flags');
     return saved;
   },
+};
+
+const last = (method: LastRequest['method'], path: string, body: unknown): LastRequest => ({
+  path,
+  method,
+  body: JSON.stringify(body),
+});
+
+/** The saves above as they're made while the page closes (lib/lastSave.ts; docs/SPEC.md §4.51). */
+export const lastSaves = {
+  /** What changed alone: a browser lets it carry 64 KiB, which a whole list can pass. */
+  drawings: (change: DrawingsChange) => last('PATCH', `${API_PREFIX}/drawings`, change),
+  droppedPanes: (panes: readonly string[]) =>
+    last('POST', `${API_PREFIX}/drawings/drop-panes`, { panes }),
+  templates: (templates: ToolTemplates) =>
+    last('PUT', `${API_PREFIX}/drawing-templates`, templates),
+  watchlist: (id: string, list: Watchlist) => last('PUT', listPath(id), list),
+  flags: (state: FlagState) => last('PUT', `${API_PREFIX}/flags`, state),
 };
 
 async function logoStatus(path: string, init: RequestInit = {}): Promise<LogoStatus> {

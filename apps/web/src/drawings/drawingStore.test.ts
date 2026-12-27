@@ -92,9 +92,15 @@ class FakeGateway {
     return { symbol, drawings: this.held.get(symbol) ?? [] };
   };
 
-  save = async (value: SymbolDrawings): Promise<SymbolDrawings> => {
-    if (this.holdSaves) await new Promise<void>((resolve) => this.saving.push(resolve));
-    if (this.failSaves) throw new Error('The local gateway is not reachable');
+  save = async (value: SymbolDrawings, signal?: AbortSignal): Promise<SymbolDrawings> => {
+    const { failSaves } = this;
+    if (this.holdSaves) {
+      await new Promise<void>((resolve, reject) => {
+        this.saving.push(resolve);
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      });
+    }
+    if (failSaves) throw new Error('The local gateway is not reachable');
     this.saves.push({ symbol: value.symbol, drawings: value.drawings.slice() });
     this.held.set(value.symbol, value.drawings.slice());
     return value;
@@ -923,6 +929,173 @@ describe('the Object tree (D3c)', () => {
     later.run();
     await store.whenSaved();
     expect(gateway.held.get('A:B')?.map((d) => d.id)).toEqual(['a']);
+  });
+});
+
+describe('the last save as the page closes', () => {
+  const sent = (store: DrawingStore) =>
+    store.unsent().map(({ method, path, body }) => {
+      const change = JSON.parse(body) as { symbol: string; drawings: Drawing[]; removed: string[] };
+      return {
+        to: `${method} ${path}`,
+        ...change,
+        drawings: change.drawings?.map((drawing) => drawing.id),
+      };
+    });
+  const patch = (symbol: string, drawings: string[], removed: string[] = []) => ({
+    to: 'PATCH /api/drawings',
+    symbol,
+    drawings,
+    removed,
+  });
+
+  it('has nothing to send once everything is saved', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set('A:B', [line('a')]);
+    const store = storeOf(gateway);
+    await ready(store, 'A:B');
+    expect(store.unsent()).toEqual([]);
+    store.edit([...store.get().drawings, line('b')]);
+    await store.whenSaved();
+    expect(store.unsent()).toEqual([]);
+    expect(store.failing()).toBe(false);
+  });
+
+  it('carries only what changed since the gateway last had them, while a save is on its way', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set('A:B', [line('a'), line('b'), line('c'), line('d')]);
+    const store = storeOf(gateway);
+    await ready(store, 'A:B');
+    gateway.holdSaves = true;
+    const [a, b, , d] = store.get().drawings as [Drawing, Drawing, Drawing, Drawing];
+    store.edit([a, { ...b, points: line('b').points.map((p) => ({ ...p, price: 9 })) }, d]);
+    expect(sent(store)).toEqual([patch('A:B', ['b'], ['c'])]);
+    // One waiting behind it: the newest, with what the first may not have brought either.
+    store.edit([...store.get().drawings, line('e')]);
+    expect(sent(store)).toEqual([patch('A:B', ['b', 'e'], ['c'])]);
+    expect(store.unsent()[0]?.body).toContain('"price":9');
+    // Answered, the first save's changes are the gateway's: only the newer one's are left.
+    gateway.finishSave();
+    await settle();
+    expect(sent(store)).toEqual([patch('A:B', ['e'])]);
+    gateway.finishSave();
+    await store.whenSaved();
+    expect(store.unsent()).toEqual([]);
+  });
+
+  it('carries the changes of a save that failed, on a symbol no longer shown too', async () => {
+    const gateway = new FakeGateway();
+    const later = new FakeLater();
+    const store = storeOf(gateway, undefined, later);
+    await ready(store, 'A:B');
+    gateway.failSaves = true;
+    store.edit([line('a')]);
+    await store.whenSaved();
+    await ready(store, 'C:D');
+    expect(store.failing()).toBe(true);
+    expect(sent(store)).toEqual([patch('A:B', ['a'])]);
+    gateway.failSaves = false;
+    later.run();
+    await store.whenSaved();
+    expect(store.failing()).toBe(false);
+    expect(store.unsent()).toEqual([]);
+  });
+
+  it('never sends a failed save again over a newer one that was made', async () => {
+    const gateway = new FakeGateway();
+    const later = new FakeLater();
+    const store = storeOf(gateway, undefined, later);
+    await ready(store, 'A:B');
+    gateway.failSaves = true;
+    store.edit([line('a')]);
+    // On its way, that one fails; the next, waiting behind it, is made.
+    store.edit([line('a'), line('b')]);
+    gateway.failSaves = false;
+    await store.whenSaved();
+    later.run();
+    await store.whenSaved();
+    expect(gateway.saves.map((save) => save.drawings.map((d) => d.id))).toEqual([['a', 'b']]);
+    expect(store.unsent()).toEqual([]);
+  });
+
+  it('takes out a drawing the gateway may have from a save that got no answer', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store, 'A:B');
+    gateway.failSaves = true;
+    store.edit([line('a')]);
+    await store.whenSaved();
+    // Whether that save was made isn't known, so the last one says that the line went.
+    store.edit([]);
+    expect(sent(store)).toEqual([patch('A:B', [], ['a'])]);
+  });
+
+  it('carries text still being typed, and leaves out an empty Text', async () => {
+    const gateway = new FakeGateway();
+    const store = storeOf(gateway);
+    await ready(store, 'A:B');
+    gateway.holdSaves = true;
+    const text = (id: string) => newDrawing(id, 'text', [{ time: 1_700_000_000, price: 1 }]);
+    store.beginTyping('t', text('t'));
+    store.finish();
+    expect(store.unsent()).toEqual([]);
+    store.beginTyping('u', text('u'));
+    store.typed('u', 'A note');
+    // Neither saved nor waiting while it's typed.
+    expect(store.unsent()).toEqual([]);
+    store.finish();
+    expect(sent(store)).toEqual([patch('A:B', ['u'])]);
+    expect(store.unsent()[0]?.body).toContain('A note');
+  });
+
+  it('adds what was drawn before the symbol’s drawings came, and removes nothing', async () => {
+    const gateway = new FakeGateway();
+    gateway.held.set('A:B', [line('a')]);
+    gateway.failLoads = true;
+    const store = storeOf(gateway);
+    store.setSymbol('A:B');
+    await settle();
+    expect(store.failing()).toBe(false);
+    store.edit([line('b')]);
+    expect(sent(store)).toEqual([patch('A:B', ['b'])]);
+    // Those drawings can't be reached, and nor may the last save be: the browser asks first.
+    await settle();
+    expect(store.get().status).toBe('failed');
+    expect(store.failing()).toBe(true);
+  });
+
+  it('drops a removed indicator’s drawings with it', async () => {
+    const gateway = new FakeGateway();
+    gateway.dropGate = new Promise(() => {});
+    const store = storeOf(gateway, () => new Set(['rsi-1']));
+    await ready(store, 'A:B');
+    store.dropPanes(['rsi-1']);
+    expect(store.unsent()).toEqual([
+      { path: '/api/drawings/drop-panes', method: 'POST', body: '{"panes":["rsi-1"]}' },
+    ]);
+    // Drawings on a pane that's gone never show: nothing to ask about.
+    expect(store.failing()).toBe(false);
+  });
+
+  it('stops the save on its way, which is made again should the page come back', async () => {
+    const gateway = new FakeGateway();
+    const later = new FakeLater();
+    const store = storeOf(gateway, undefined, later);
+    await ready(store, 'A:B');
+    gateway.holdSaves = true;
+    store.edit([line('a')]);
+    store.edit([line('a'), line('b')]);
+    gateway.holdSaves = false;
+    store.stop();
+    await store.whenSaved();
+    // The one waiting behind it isn't sent either: the last save has them both.
+    expect(gateway.saves).toEqual([]);
+    expect(store.unsent()).toHaveLength(1);
+    expect(store.failing()).toBe(false);
+    expect(store.get().saveError).toBeNull();
+    later.run();
+    await store.whenSaved();
+    expect(gateway.held.get('A:B')?.map((d) => d.id)).toEqual(['a', 'b']);
   });
 });
 

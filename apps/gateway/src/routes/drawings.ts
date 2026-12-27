@@ -12,7 +12,12 @@ export function registerDrawingRoutes(app: FastifyInstance, store: DrawingsStore
   );
   app.put(`${API_PREFIX}/drawings`, { bodyLimit: BODY_LIMIT }, (request) =>
     store.put(request.body),
-  ); // A removed indicator's drawings, from every symbol (item 159; D3c).
+  );
+  // Only what changed: the last save as a page closes (§4.51).
+  app.patch(`${API_PREFIX}/drawings`, { bodyLimit: BODY_LIMIT }, (request) =>
+    store.change(request.body),
+  );
+  // A removed indicator's drawings, from every symbol (item 159; D3c).
   app.post(`${API_PREFIX}/drawings/drop-panes`, (request) => store.dropPanes(request.body));
   // "Manage layout drawings": every symbol's drawings listed, and removed by symbol or one (D3c3).
   app.get(`${API_PREFIX}/drawings/symbols`, () => store.summary());

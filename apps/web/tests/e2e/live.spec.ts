@@ -1,7 +1,23 @@
 import { expect, type Page, test } from '@playwright/test';
 import { DEFAULT_WATCHLIST } from '@tradingnerd/core';
+import { takeClosing } from './closing';
 
 // Real Binance data through the real gateway. Opt-in: `pnpm test:e2e:live`.
+
+/**
+ * These tests read your real gateway and never write to it: every save is answered here as if it
+ * were made, and what a page sends as it closes goes nowhere (closing.ts). A route added later
+ * comes before these.
+ */
+test.beforeEach(async ({ page }) => {
+  await page.route(/\/api\//, (route) =>
+    route.request().method() === 'GET'
+      ? route.continue()
+      : route.fulfill({ json: route.request().postDataJSON() ?? {} }),
+  );
+  const stop = await takeClosing(page, () => {});
+  await stop();
+});
 
 test('real Binance data flows end to end', { tag: '@live' }, async ({ page }) => {
   const problems: string[] = [];
@@ -41,13 +57,23 @@ test('real Binance data flows end to end', { tag: '@live' }, async ({ page }) =>
 });
 
 /**
- * The page sees the default watchlist and its saves are answered here: your real
- * data/watchlist.json is neither changed nor relied on (pairs you've added can't get in the way).
+ * The page sees one list, the default one, and its saves are answered here: your real watchlists
+ * are neither changed nor relied on (pairs you've added can't get in the way).
  */
 async function useDefaultWatchlist(page: Page) {
-  let list: unknown = structuredClone(DEFAULT_WATCHLIST);
-  await page.route(/\/api\/watchlist$/, (route) => {
-    if (route.request().method() === 'PUT') list = route.request().postDataJSON();
+  const list = {
+    id: 'live-test',
+    name: 'Watchlist',
+    favorite: false,
+    ...structuredClone(DEFAULT_WATCHLIST),
+  };
+  const count = list.sections.reduce((sum, section) => sum + section.symbols.length, 0);
+  const lists = [{ id: list.id, name: list.name, favorite: false, count }];
+  await page.route(/\/api\/watchlists$/, (route) =>
+    route.fulfill({ json: { activeId: list.id, lists } }),
+  );
+  await page.route(/\/api\/watchlists\/live-test$/, (route) => {
+    if (route.request().method() === 'PUT') Object.assign(list, route.request().postDataJSON());
     return route.fulfill({ json: list });
   });
 }
