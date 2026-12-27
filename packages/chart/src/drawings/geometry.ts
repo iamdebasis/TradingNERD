@@ -132,14 +132,21 @@ export function wedge(from: Pt, first: Pt, second: Pt, size: Size, margin = MARG
   // Four times the pane's farthest corner's distance: the far edges stay past the pane.
   const reach = 4 * (Math.abs(from.x) + Math.abs(from.y) + size.width + size.height + margin);
   const far = (d: Pt): Pt => ({ x: from.x + d.x * reach, y: from.y + d.y * reach });
-  let corners: Pt[] = [from, far(u), far(between), far(v)];
-  // Each edge of the pane in turn cuts off what's past it.
+  return cutToPane([from, far(u), far(between), far(v)], size, margin);
+}
+
+/**
+ * The part of an area with no dents that shows on the pane (and `margin` beyond it), its corners in
+ * order; null where none of it does: each edge of the pane in turn cuts off what's past it.
+ */
+export function cutToPane(area: readonly Pt[], size: Size, margin = MARGIN): Pt[] | null {
   const inside: ((p: Pt) => number)[] = [
     (p) => p.x + margin,
     (p) => size.width + margin - p.x,
     (p) => p.y + margin,
     (p) => size.height + margin - p.y,
   ];
+  let corners = [...area];
   for (const depth of inside) corners = cutArea(corners, depth);
   return corners.length < 3 ? null : corners;
 }

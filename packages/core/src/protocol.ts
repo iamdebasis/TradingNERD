@@ -71,8 +71,10 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     arcs and corner labels).
  * 36: PATCH /api/drawings: what changed of a symbol's drawings, for the last save as the page
  *     closes.
+ * 37: the chart patterns (D8a): the XABCD, Cypher, Head and shoulders, ABCD, Triangle and Three
+ *     drives patterns, with four, five or seven points each.
  */
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 37;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

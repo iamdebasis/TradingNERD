@@ -112,17 +112,44 @@ export interface BandStep {
 }
 
 /**
+ * A chart pattern's dotted line (D8a): its dots as long as it's wide and twice that apart, where
+ * they'd be were the whole line drawn, `start` CSS px along it, so they stay put on it as the
+ * chart is dragged.
+ */
+export interface DotsStep {
+  line: LookLine;
+  start: number;
+}
+
+/** A solid line of many points, its corners round, in one look (a chart pattern's zigzag, D8a). */
+export interface PathStep extends ShapePath {
+  color: string;
+  width: number;
+}
+
+/** A line of text in a filled box with round corners, the field's `box` (a chart pattern, D8a). */
+export interface LabelStep {
+  field: TextField;
+  /** The box's color. */
+  color: string;
+}
+
+/**
  * One step of a drawing painted in an order of its own: a line, a filled area or a text (D7c), a
  * curve or the band between two (D7d). In TradingView's fans a band lies over the line before it
  * and under its own, so no one order of all the bands and all the lines gives their look; its
- * circles' and arcs' bands and rings lie as those do.
+ * circles' and arcs' bands and rings lie as those do. A chart pattern's dotted lines, zigzag and
+ * labels are steps too (D8a).
  */
 export type PaintStep =
   | { line: LookLine }
   | { fill: FillArea }
   | { text: TextField }
   | { curve: CurveStep }
-  | { band: BandStep };
+  | { band: BandStep }
+  | { dots: DotsStep }
+  | { path: PathStep }
+  | { label: LabelStep };
 
 export interface ShapeParts {
   lines: [Pt, Pt][];
@@ -143,7 +170,7 @@ export interface ShapeParts {
   arcs?: LookArc[];
   /** What to paint, in its order, in place of the lines and fills above (D7c's fans, D7d, D7e). */
   steps?: PaintStep[];
-  /** The texts among its steps, where a click takes the drawing (D7c's fan's labels, D7d's). */
+  /** The texts among its steps, where a click takes the drawing (D7c's fan's, D7d's, D8a's). */
   labels?: TextField[];
 }
 

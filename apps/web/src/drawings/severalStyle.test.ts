@@ -280,6 +280,40 @@ describe('the Gann tools’ lines and backgrounds (D7e)', () => {
   });
 });
 
+describe('a chart pattern’s border, background and labels (D8a)', () => {
+  const xabcd = make('x', 'xabcd-pattern');
+  const abcd = make('a', 'abcd-pattern', '#089981');
+
+  it('have a color and a thickness, no line style; the labels a color and a size', () => {
+    expect([hasLine('xabcd-pattern'), hasWidth('xabcd-pattern')]).toEqual([true, true]);
+    expect(hasLineStyle('xabcd-pattern')).toBe(false);
+    expect([hasText('xabcd-pattern'), hasTextColor('xabcd-pattern')]).toEqual([true, true]);
+    const style = severalStyle([xabcd, abcd]);
+    expect(style.line?.color).toEqual({ value: '#2962FF', mixed: true });
+    expect(style.line?.lineStyle).toBeNull();
+    // The ABCD pattern has no background: the XABCD's alone.
+    expect(style.fill?.color.mixed).toBe(false);
+    expect(style.text).toEqual({ value: '#FFFFFF', mixed: false });
+  });
+
+  it('take each change on its own, a line style none of them', () => {
+    const both = [xabcd, abcd];
+    expect(withLine(both, { lineStyle: 'dashed' })).toEqual(both);
+    expect(withLine(both, { width: 4 }).map(({ style }) => style.width)).toEqual([4, 4]);
+    const filled = withFill(both, { on: false });
+    expect(filled.map(({ style }) => style.fill.on)).toEqual([false, abcd.style.fill.on]);
+    const written = withTextColor(both, '#131722');
+    expect(written.map(({ style }) => [style.text.color, style.color])).toEqual([
+      ['#131722', '#2962FF'],
+      ['#131722', '#089981'],
+    ]);
+    // Line color is the border's and the labels' boxes'; the background keeps its own.
+    const [red] = withLineColor([xabcd], '#F23645');
+    expect([red?.style.color, red?.style.fill]).toEqual(['#F23645', xabcd.style.fill]);
+    expect(sizedText(xabcd, 16).style.text.size).toBe(16);
+  });
+});
+
 describe('Displacement (D3c2)', () => {
   // A chart of minute bars: bar n at time 60 n.
   const chart = {

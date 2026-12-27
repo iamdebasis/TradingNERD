@@ -7,6 +7,7 @@ import {
   MAX_TABLE_ROWS,
   newDrawing,
   newImageDrawing,
+  PATTERN_TOOLS,
   TABLE_COLUMN_WIDTH,
   TOOL_POINTS,
 } from '@tradingnerd/core';
@@ -195,6 +196,24 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
       expect(shown([make('a', tool)]), tool).toEqual(own);
       const { alert, lineColor } = toolbarButtons([make('a', tool)], null);
       expect([alert, lineColor?.mixed], tool).toEqual([false, true]);
+    }
+  });
+
+  it('gives a chart pattern its color, background, labels’ color and thickness, no line style', () => {
+    // TradingView's toolbars on an XABCD, a Head and shoulders and a Triangle pattern (videos'
+    // stills of 2024 to 2026; D8a); an ABCD's and a Three drives', with no background, without it
+    // (provisional, §11). No alert on any (its Help Center's list of the drawings with alerts).
+    for (const tool of PATTERN_TOOLS) {
+      const filled = tool !== 'abcd-pattern' && tool !== 'three-drives-pattern';
+      expect(shown([make('a', tool)]), tool).toEqual([
+        'Templates',
+        'Line color',
+        ...(filled ? ['Background color'] : []),
+        'Text color',
+        'Line thickness',
+      ]);
+      const { alert, text, width } = toolbarButtons([make('a', tool)], null);
+      expect([alert, text?.value, width?.value], tool).toEqual([false, '#FFFFFF', 2]);
     }
   });
 

@@ -44,8 +44,8 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * rectangle, a circle and an ellipse, its GIFs of November 2024: the line's color and thickness;
  * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
  * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b);
- * every Fib tool, its levels (D7a, D7c, D7d), and every Gann tool, all its lines (D7e). Which have
- * a line style too: `hasLineStyle`.
+ * every Fib tool, its levels (D7a, D7c, D7d), and every Gann tool, all its lines (D7e); a chart
+ * pattern, its border (`toolbarLine`; D8a). Which have a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -78,9 +78,9 @@ export const hasWidth = (tool: DrawingTool) =>
 /**
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
- * item 292), and most Fib tools', whose toolbars have the thickness without the style (D7a, D7c,
- * D7d: a time zone's and a speed resistance fan's have both), as the Gann tools' do but a box's
- * (D7e).
+ * item 292), a chart pattern's (its dialogs' Border and its toolbars have none; D8a), and most Fib
+ * tools', whose toolbars have the thickness without the style (D7a, D7c, D7d: a time zone's and a
+ * speed resistance fan's have both), as the Gann tools' do but a box's (D7e).
  */
 export const hasLineStyle = (tool: DrawingTool) =>
   hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;
@@ -144,7 +144,7 @@ export function fillsOf({ tool, style }: Drawing): DrawingFill[] {
 
 /**
  * A drawing with text of its own, or whose toolbar has Text color: a Price label's price (D5b), a
- * Table's cells (D5c). Its text's size can be chosen.
+ * Table's cells (D5c), a chart pattern's labels (D8a). Its text's size can be chosen.
  */
 export const hasText = (tool: DrawingTool) =>
   TOOL_OPTIONS[tool].text || TOOL_OPTIONS[tool].toolbarText !== 'none';

@@ -66,6 +66,7 @@ import {
   isLineTool,
   isMeasurerTool,
   isNoteTool,
+  isPatternTool,
   isShapeTool,
   layoutDrawingOf,
   levelName,
@@ -88,6 +89,7 @@ import {
   newDrawingText,
   newGlyph,
   newImageDrawing,
+  PATTERN_TOOLS,
   PITCHFAN_LEVELS,
   PITCHFORK_LEVELS,
   PITCHFORK_TOOLS,
@@ -782,8 +784,8 @@ describe('what changed of a symbol’s drawings (PATCH /api/drawings)', () => {
     z,
   });
 
-  it('is protocol 36: reads the changed drawings with their places and the ids that went, each once', () => {
-    expect(PROTOCOL_VERSION).toBe(36);
+  it('came with protocol 36: reads the changed drawings with their places and the ids that went, each once', () => {
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(36);
     const drawings = [at('a', 3), at('b', 5)];
     expect(parseDrawingsChange({ symbol: 'okx:btcusdt', drawings, removed: ['c', 'c'] })).toEqual({
       symbol: 'OKX:BTCUSDT',
@@ -840,6 +842,7 @@ describe('the geometric shapes (D4a)', () => {
       ...TREND_LINE_TOOLS,
       ...FIB_TOOLS,
       ...GANN_TOOLS,
+      ...PATTERN_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1327,13 +1330,15 @@ describe('the Text (D5a)', () => {
     // D5b's notes with text: always (a Note's and a Pin's toolbars in TradingView's images of 2025
     // and 2026; the others' provisional §11), a size on a Pin's ("14", its image of 2026).
     // D5c's Table's too (its images of September 2025), not a Signpost's, whose text has no color.
-    // D6a's measurers' too (TradingView's images of August 2026).
+    // D6a's measurers' too (TradingView's images of August 2026), and D8a's chart patterns'
+    // (videos' stills of 2024 to 2026).
     const noted = ['note', 'price-note', 'pin', 'table', 'callout', 'comment', 'price-label'];
     const lines = LINES_TYPED_ON.filter((tool) => tool !== 'arrow');
-    expect(rule('always')).toEqual([...lines, ...MEASURER_TOOLS, 'arrow', 'text', ...noted]);
+    const labeled = [...PATTERN_TOOLS, ...MEASURER_TOOLS];
+    expect(rule('always')).toEqual([...lines, ...labeled, 'arrow', 'text', ...noted]);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
     expect(rule('none')).toHaveLength(
-      DRAWING_TOOLS.length - LINES_TYPED_ON.length - MEASURER_TOOLS.length - 1 - noted.length - 2,
+      DRAWING_TOOLS.length - LINES_TYPED_ON.length - labeled.length - 1 - noted.length - 2,
     );
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarSize)).toEqual([
       'text',
@@ -1354,10 +1359,12 @@ describe('the Text (D5a)', () => {
     // lines are a color alone, nor its Signpost; nor D5d2's image and D5d1's emoji and icon,
     // which have no line; nor D6a's measurers (a color and a thickness: TradingView's Help
     // Center, Date and price range drawing tools, and its images of August 2026); nor D7e's Gann
-    // squares (the Charting Library's properties: a color and a width for each of their lines).
+    // squares (the Charting Library's properties: a color and a width for each of their lines),
+    // and D8a's chart patterns (the same properties, their dialogs' images and videos' stills).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'gann-square-fixed',
       'gann-square',
+      ...PATTERN_TOOLS,
       ...MEASURER_TOOLS,
       'brush',
       'circle',
@@ -1608,8 +1615,10 @@ describe('the notes (D5b)', () => {
       'flag-mark',
     ]);
     // And D5c's Table's lines (its pencil, TradingView's images of September 2025), D5d1's
-    // icon's color (provisional §11) and D6a's measurers' lines (its images of August 2026).
+    // icon's color (provisional §11), D6a's measurers' lines (its images of August 2026) and
+    // D8a's chart patterns' borders (videos' stills of 2024 to 2026).
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
+      ...PATTERN_TOOLS,
       ...MEASURER_TOOLS,
       'note',
       'price-note',
@@ -2226,9 +2235,9 @@ describe('the measurers: the Price range, the Date range and the Date and price 
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the Gann tools, in the toolbar’s order, with TradingView’s names', () => {
+  it('come after the chart patterns, in the toolbar’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('gann-fan');
+    const from = DRAWING_TOOLS.indexOf('three-drives-pattern');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -3202,5 +3211,113 @@ describe('curves bending through their points, an older file’s converted once 
     expect(parseDrawingsFile(parseDrawingsFile(older))?.symbols['A:B']?.[0]?.points[2]).toEqual(
       at(200, 50),
     );
+  });
+});
+
+describe('the chart patterns: XABCD, Cypher, Head and shoulders, ABCD, Triangle, Three drives (D8a)', () => {
+  const at = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + (i % 2) * 5 + i }));
+  const filled = ['xabcd-pattern', 'cypher-pattern', 'head-and-shoulders', 'triangle-pattern'];
+
+  it('are after the Gann tools in TradingView’s menu order, with its names', () => {
+    expect([...PATTERN_TOOLS]).toEqual([
+      'xabcd-pattern',
+      'cypher-pattern',
+      'head-and-shoulders',
+      'abcd-pattern',
+      'triangle-pattern',
+      'three-drives-pattern',
+    ]);
+    const from = DRAWING_TOOLS.indexOf('gann-fan');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 7)).toEqual([...PATTERN_TOOLS]);
+    expect(PATTERN_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'XABCD pattern',
+      'Cypher pattern',
+      'Head and shoulders',
+      'ABCD pattern',
+      'Triangle pattern',
+      'Three drives pattern',
+    ]);
+    expect(DRAWING_TOOLS.filter(isPatternTool)).toEqual([...PATTERN_TOOLS]);
+    // The shape named Triangle isn't one, nor is a tool of a later version.
+    expect(['triangle', 'elliott-impulse', 'gann-fan', null, 5].some(isPatternTool)).toBe(false);
+  });
+
+  it('take a click for each of their points: 5, 5, 7, 4, 4 and 7', () => {
+    expect(PATTERN_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([5, 5, 7, 4, 4, 7]);
+    expect(PATTERN_TOOLS.map(toolClicks)).toEqual([5, 5, 7, 4, 4, 7]);
+  });
+
+  it('start with TradingView’s colors: 2 px, a background at 15%, white 12 px labels', () => {
+    const looks = PATTERN_TOOLS.map((tool) => {
+      const { color, width, lineStyle, fill, text } = defaultDrawingStyle(tool);
+      expect([width, lineStyle]).toEqual([2, 'solid']);
+      expect([text.color, text.size, text.bold, text.italic]).toEqual([
+        '#FFFFFF',
+        12,
+        false,
+        false,
+      ]);
+      return `${color} ${fill.on ? fill.color : 'none'}`;
+    });
+    expect(looks).toEqual([
+      '#2962FF #2962FF26',
+      '#2962FF #2962FF26',
+      '#089981 #08998126',
+      '#089981 none',
+      '#673AB7 #673AB726',
+      '#673AB7 none',
+    ]);
+  });
+
+  it('offer Label, Border and, but for an ABCD and a Three drives, Background', () => {
+    for (const tool of PATTERN_TOOLS) {
+      const background = filled.includes(tool);
+      expect(TOOL_OPTIONS[tool]).toMatchObject({
+        lineName: 'Border',
+        fill: background ? 'color' : 'none',
+        text: false,
+        typing: false,
+        coordinates: true,
+        styleTab: true,
+        styledLine: false,
+        colorOnly: false,
+        levels: false,
+        anchor: false,
+        toolbarLine: true,
+        toolbarFill: background,
+        toolbarText: 'always',
+        toolbarSize: false,
+        toolbarWidth: true,
+      });
+    }
+  });
+
+  it('read back as written, only with every one of their points', () => {
+    for (const tool of PATTERN_TOOLS) {
+      const count = TOOL_POINTS[tool];
+      const drawing = newDrawing('a', tool, at(count), null);
+      drawing.style.color = '#ABCDEF';
+      drawing.style.width = 4;
+      drawing.style.fill = { on: !drawing.style.fill.on, color: '#11223344' };
+      Object.assign(drawing.style.text, { color: '#000000', size: 20, bold: true, italic: true });
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: at(count - 1) })).toBeNull();
+      expect(parseDrawing({ ...drawing, points: at(count + 1) })).toBeNull();
+      // They have no line style: one a file gives them reads as solid.
+      expect(parseDrawingStyle({ lineStyle: 'dashed' }, tool).lineStyle).toBe('solid');
+    }
+  });
+
+  it('take Line color on their lines and labels’ boxes alone, their Background apart', () => {
+    for (const tool of PATTERN_TOOLS) {
+      const drawing = newDrawing('a', tool, at(TOOL_POINTS[tool]), null);
+      const { style } = recolorDrawing(drawing, '#FF0000');
+      expect(style).toEqual({ ...drawing.style, color: '#FF0000' });
+    }
+  });
+
+  it('came with protocol 37', () => {
+    expect(PROTOCOL_VERSION).toBe(37);
   });
 });

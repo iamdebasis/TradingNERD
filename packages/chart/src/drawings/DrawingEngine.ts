@@ -29,6 +29,7 @@ import {
   isLineTool,
   isMeasurerTool,
   isNoteTool,
+  isPatternTool,
   isPitchforkTool,
   MAX_DRAWING_POINTS,
   MAX_WRAP_WIDTH,
@@ -39,6 +40,7 @@ import {
   newDrawingId,
   newGlyph,
   newTable,
+  type PatternTool,
   type Resolution,
   SIGNPOST_POSITION,
   sameCell,
@@ -110,6 +112,7 @@ import type {
   ShapePath,
   TextFrame,
 } from './parts';
+import { patternParts } from './patterns';
 import { pitchfan } from './pitchfan';
 import { pitchfork } from './pitchforks';
 import { cutAround, type Measures, rangeParts, volumeBetween } from './ranges';
@@ -473,7 +476,7 @@ export interface PlacedShape {
    * drawings painted fills first, then lines.
    */
   steps: PaintStep[] | null;
-  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's, D7e's. */
+  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's to D8a's. */
   labels: TextField[];
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
@@ -1826,7 +1829,8 @@ export class DrawingEngine {
     // labels and texts (D7a; ours, provisional §11), a fan's labels too (D7c) and the round Fib
     // tools' (D7d), their bands never (TradingView's GIF: a click on one goes through to the
     // chart), and the Gann tools' (D7e), a box's and a square's bands taking a click as a
-    // rectangle's background does and a fan's none (ours, provisional §11).
+    // rectangle's background does and a fan's none (ours, provisional §11). A chart pattern's
+    // labels too, and its background as a shape's (D8a; ours, provisional §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -2317,7 +2321,8 @@ export class DrawingEngine {
 
   /**
    * The drawing being placed, as it would be: a three-point tool shows only its first line, in
-   * its look, until its second point is down (the third would only echo the second; ours).
+   * its look, until its second point is down (the third would only echo the second; ours); a chart
+   * pattern shows what its points so far make (D8a).
    */
   private preview(placing: Placing): Drawing {
     const { tool, points, key, index } = placing;
@@ -2338,6 +2343,9 @@ export class DrawingEngine {
     // Gann tools have two points, so they show whole from their first click, as TradingView's do
     // (a video's stills of a square being placed, April 2026; D7e).
     if (isFibTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, 2), key);
+    // A chart pattern shows all its points so far make, the pointer's among them (TradingView's
+    // videos of an XABCD pattern, a Triangle pattern and a Head and shoulders being placed; D8a).
+    if (isPatternTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, index + 1), key);
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
     first.style.color = look.color;
@@ -2400,6 +2408,7 @@ export class DrawingEngine {
     if (isMeasurerTool(tool)) return own ? this.rangeShape(shape) : null;
     if (isFibTool(tool)) return own ? this.fibShape(shape, tool) : null;
     if (isGannTool(tool)) return own ? this.gannShape(shape, tool) : null;
+    if (isPatternTool(tool)) return own ? this.patternShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -2613,6 +2622,31 @@ export class DrawingEngine {
       const metrics = tool === 'gann-square' ? this.gannMetrics(drawing, pane) : null;
       parts = gannSquare(tool, points, metrics, style, size, family, this.measure);
     }
+    if (!parts) return null;
+    this.takeParts(shape, parts);
+    return shape;
+  }
+
+  /**
+   * A chart pattern on its own pane (D8a, patterns.ts): it marks each of its points on the axes
+   * while selected. With them all still in one place as it's placed, only its handles.
+   */
+  private patternShape(shape: PlacedShape, tool: PatternTool): PlacedShape | null {
+    if (shape.points.some((point) => point === null)) return null;
+    const points = shape.points as Pt[];
+    const { drawing, size } = shape;
+    if (drawing.id === PREVIEW_ID && degenerate(tool, drawing.points)) {
+      shape.handles = points.map((at, point) => ({ ...at, point, square: false }));
+      return shape;
+    }
+    const parts = patternParts(tool, {
+      points,
+      prices: drawing.points.map((point) => point.price),
+      style: drawing.style,
+      size,
+      family: this.family(),
+      measure: this.measure,
+    });
     if (!parts) return null;
     this.takeParts(shape, parts);
     return shape;
@@ -4151,14 +4185,15 @@ function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
 /**
  * Points that make nothing to see or take, so nothing is drawn: a line's two, or a channel's
  * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
- * fewer than two of a drawing of any number of points, or all of them in one place (D4b). Never
- * a note's.
+ * fewer than two of a drawing of any number of points, or all of them in one place (D4b), as a
+ * chart pattern's (D8a). Never a note's.
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
   // A note shows its box, label or balloon wherever its points are, in one place too (D5b).
   if (isNoteTool(tool)) return false;
   if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
+  if (isPatternTool(tool)) return points.every((point) => samePoint(point, a));
   if (points.length < 2) return false;
   if (tool === 'regression-trend') return a?.time === b?.time;
   if (isPitchforkTool(tool) || tool === 'pitchfan' || tool === 'triangle') {
@@ -4194,10 +4229,12 @@ function shift45(tool: DrawingTool): boolean {
   // list has the fan, but not the time tools or the Pitchfan; D7d: it has the Fib circles, whose
   // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge), nor the Gann
   // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
-  // Shift" doesn't say what those are, so it's left out: §11).
+  // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns (D8a: that
+  // list has none either).
   if (
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
+    isPatternTool(tool) ||
     (isFibOrGannTool(tool) && tool !== 'fib-speed-resistance-fan') ||
     tool === 'table' ||
     tool === 'signpost'

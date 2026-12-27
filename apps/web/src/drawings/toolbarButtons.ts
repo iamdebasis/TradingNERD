@@ -26,7 +26,10 @@ import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
  * row, its border's color (the pencil), Background, Text color, then Settings, Lock, the anchor,
  * Remove, More (its Help Center image of September 2025; D5c). Add alert is a line's, a channel's
  * and a rectangle's, one selected alone (D6b; §11, item 294). A rectangle's T isn't ours yet
- * (§11, item 296).
+ * (§11, item 296). An XABCD's, a Cypher's, a Triangle's and a Head and shoulders pattern's,
+ * Templates, Line color, Background, Text color (its labels'), the thickness, no Line style (its
+ * Help Center images, 2025 and 2026; D8a); an ABCD's and a Three drives', which have no background,
+ * the same without it (their toolbars aren't seen: provisional §11).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */

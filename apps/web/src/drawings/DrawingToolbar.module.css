@@ -343,6 +343,14 @@
 }
 
 /*
+ * The Patterns' menu (D8a), measured from the user's screenshot of TradingView's (27 December 2026,
+ * at 2×): 357 px wide, the rest as the trend line tools'.
+ */
+.menu[data-width="patterns"] {
+  width: 357px;
+}
+
+/*
  * The geometric shapes' menu (D4a), measured from TradingView's Help Center image of it (2026,
  * at 2×): 240 px wide, its rows 40 px as the trend line tools'; its shortcut and star where
  * those rows have theirs, from its right edge (provisional, docs/SPEC.md §11).

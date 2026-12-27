@@ -359,6 +359,102 @@ export function GannFanIcon() {
   );
 }
 
+// The chart patterns' six (D8a), traced from the user's screenshot of TradingView's Patterns menu
+// (27 December 2026, 2×) and fitted to it pixel by pixel (docs/SPEC.md §7.8).
+
+/** An XABCD pattern's points and the lines between them: its icon, and the Cypher's under its C. */
+const FivePoints = () => (
+  <>
+    <path d="M5.8 20.5 8.2 7.5M9.5 7.2l2 3.6M14.1 11.3l4.8-3.6M20.9 8.4l2.2 9.2M6.6 20.9l4.8-6.8M14.2 13.6l7.6 4.8" />
+    <Point x={5.5} y={22.5} />
+    <Point x={8.5} y={5.5} />
+    <Point x={12.5} y={12.5} />
+    <Point x={20.5} y={6.5} />
+    <Point x={23.5} y={19.5} />
+  </>
+);
+
+export function XabcdPatternIcon() {
+  return (
+    <Icon>
+      <FivePoints />
+    </Icon>
+  );
+}
+
+export function CypherPatternIcon() {
+  return (
+    <Icon>
+      <FivePoints />
+      <path
+        d="M16 20.2v-.5a1 1 0 0 0-1-1h-1a2 2 0 0 0-2 2v1a2 2 0 0 0 2 2h1a1 1 0 0 0 1-1v-.5"
+        strokeLinecap="butt"
+      />
+    </Icon>
+  );
+}
+
+export function HeadAndShouldersIcon() {
+  return (
+    <Icon>
+      <path d="M3.9 21.6l2.2-9.2M7.4 12.3l2.2 4.4M11 16.6l3-10.2M15 6.4l3 10.2M19.4 16.7l2.2-4.4M22.9 12.4l2.2 9.2" />
+      <path d="M1 18.5h7.5M12.5 18.5h4M20.5 18.5H27" strokeLinecap="butt" />
+      <Point x={3.5} y={23.5} />
+      <Point x={6.5} y={10.5} />
+      <Point x={10.5} y={18.5} />
+      <Point x={14.5} y={4.5} />
+      <Point x={18.5} y={18.5} />
+      <Point x={22.5} y={10.5} />
+      <Point x={25.5} y={23.5} />
+    </Icon>
+  );
+}
+
+export function AbcdPatternIcon() {
+  return (
+    <Icon>
+      <path d="M4.9 20.5l2.2-11M8.9 8.9l10.2 10.2M20.9 18.5l2.2-11M9.5 7.3l12-1.6M6.5 22.3l12-1.6" />
+      <Point x={4.5} y={22.5} />
+      <Point x={7.5} y={7.5} />
+      <Point x={20.5} y={20.5} />
+      <Point x={23.5} y={5.5} />
+    </Icon>
+  );
+}
+
+export function TrianglePatternIcon() {
+  return (
+    <Icon>
+      <path d="M3.2 20.6 8.8 6.4M9.8 6.5l1.4 10M12.6 16.9l4.8-6.8M11.3 5.3l5.4 2.4M4.3 21.7l5.4-2.4" />
+      <path
+        d="M2.5 20.5V1.4l5.2 2.3M20.3 9.3l6 2.6-13 5.8"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <Point x={2.5} y={22.5} />
+      <Point x={9.5} y={4.5} />
+      <Point x={11.5} y={18.5} />
+      <Point x={18.5} y={8.5} />
+    </Icon>
+  );
+}
+
+export function ThreeDrivesPatternIcon() {
+  return (
+    <Icon>
+      <path d="M3.5 7.5v9M4.6 16.9l4.8-6.8M10.5 10.5v9M11.6 19.9l4.8-6.8M17.5 13.5v9M18.2 22.6l6.6-17.2" />
+      <path d="M5.3 6.3l3.4 1.4M12.3 9.3l3.4 1.4M19.3 12.3l5.7 2.4M1 17.4l.7.3M5.3 19.3l3.4 1.4M12.3 22.3l3.4 1.4M19.3 25.3l1.5.6" />
+      <Point x={3.5} y={5.5} />
+      <Point x={3.5} y={18.5} />
+      <Point x={10.5} y={8.5} />
+      <Point x={10.5} y={21.5} />
+      <Point x={17.5} y={11.5} />
+      <Point x={17.5} y={24.5} />
+      <Point x={25.5} y={3.5} />
+    </Icon>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -1053,6 +1149,12 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'gann-square-fixed': GannSquareFixedIcon,
   'gann-square': GannSquareIcon,
   'gann-fan': GannFanIcon,
+  'xabcd-pattern': XabcdPatternIcon,
+  'cypher-pattern': CypherPatternIcon,
+  'head-and-shoulders': HeadAndShouldersIcon,
+  'abcd-pattern': AbcdPatternIcon,
+  'triangle-pattern': TrianglePatternIcon,
+  'three-drives-pattern': ThreeDrivesPatternIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,
   'flat-top-bottom': FlatTopBottomIcon,

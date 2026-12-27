@@ -36,6 +36,7 @@ import {
   isIcon,
   isIconTool,
   isMeasurerTool,
+  isPatternTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
@@ -47,6 +48,7 @@ import {
   newDrawingId,
   newGroupId,
   nextGroupName,
+  type PatternTool,
   placeNewDrawings,
   type Resolution,
   removedFrom,
@@ -147,6 +149,8 @@ export interface ToolbarPrefs {
   lineTool: DrawingTool;
   /** The Gann and Fibonacci tools group's button: its last choice (D7a). */
   fibTool: FibTool | GannTool;
+  /** The patterns group's button: its last choice among the chart patterns (D8a). */
+  patternTool: PatternTool;
   /**
    * The Forecasting and measurement tools group's button: its last choice among the measurers
    * (D6a: its Measurers section; its Forecasting and Volume-based sections aren't ours).
@@ -205,6 +209,7 @@ export const DEFAULT_TOOLBAR: Readonly<ToolbarPrefs> = Object.freeze({
   hideOn: false,
   lineTool: 'trend-line',
   fibTool: 'fib-retracement',
+  patternTool: 'xabcd-pattern',
   measurerTool: 'price-range',
   shapeTool: 'rectangle',
   annotationTool: 'text',
@@ -242,6 +247,7 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
         ? raw.lineTool
         : DEFAULT_TOOLBAR.lineTool,
     fibTool: isFibOrGannTool(raw.fibTool) ? raw.fibTool : DEFAULT_TOOLBAR.fibTool,
+    patternTool: isPatternTool(raw.patternTool) ? raw.patternTool : DEFAULT_TOOLBAR.patternTool,
     measurerTool: isMeasurerTool(raw.measurerTool)
       ? raw.measurerTool
       : DEFAULT_TOOLBAR.measurerTool,
@@ -1289,23 +1295,25 @@ export class DrawingStore implements LastSaver {
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
     // A trend line tool becomes its group's button, a Fib tool the Gann and Fibonacci tools'
-    // (D7a), a measurer the Forecasting and measurement tools' (D6a), a shape or brush the
-    // geometric shapes' (D4a, D4b), the Text the Annotation group's (D5a), an emoji or icon the
-    // Icons group's (D5d1).
+    // (D7a), a chart pattern the patterns' (D8a), a measurer the Forecasting and measurement tools'
+    // (D6a), a shape or brush the geometric shapes' (D4a, D4b), the Text the Annotation group's
+    // (D5a), an emoji or icon the Icons group's (D5d1).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
         : isFibOrGannTool(tool) && tool !== current.fibTool
           ? { ...current, fibTool: tool }
-          : isMeasurerTool(tool) && tool !== current.measurerTool
-            ? { ...current, measurerTool: tool }
-            : isGeometricTool(tool) && tool !== current.shapeTool
-              ? { ...current, shapeTool: tool }
-              : isAnnotationTool(tool) && tool !== current.annotationTool
-                ? { ...current, annotationTool: tool }
-                : isIconTool(tool) && tool !== current.iconTool
-                  ? { ...current, iconTool: tool }
-                  : current;
+          : isPatternTool(tool) && tool !== current.patternTool
+            ? { ...current, patternTool: tool }
+            : isMeasurerTool(tool) && tool !== current.measurerTool
+              ? { ...current, measurerTool: tool }
+              : isGeometricTool(tool) && tool !== current.shapeTool
+                ? { ...current, shapeTool: tool }
+                : isAnnotationTool(tool) && tool !== current.annotationTool
+                  ? { ...current, annotationTool: tool }
+                  : isIconTool(tool) && tool !== current.iconTool
+                    ? { ...current, iconTool: tool }
+                    : current;
     if (prefs !== current) writeJson(DRAWING_TOOLBAR_KEY, prefs);
     // The Image is chosen, never held: its dialog opens, and the tool held is put down (D5d2).
     // A tool, or the cursor, puts the ruler or magnifier down (D6a).
