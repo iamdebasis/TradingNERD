@@ -1,4 +1,5 @@
 import type { DrawingStats } from '@tradingnerd/core';
+import { formatPrice, groupThousands } from '../format';
 import { angleOf, formatAngle, formatDuration, type Pt } from './geometry';
 
 /**
@@ -33,13 +34,8 @@ export interface StatsInput {
   tickSize: number;
 }
 
-const MINUS = '−';
-
-/** A whole number, a true minus before a fall. */
-const signedInteger = (value: number): string => {
-  const rounded = Math.round(value);
-  return rounded < 0 ? `${MINUS}${Math.abs(rounded)}` : String(rounded);
-};
+/** A count of bars or pixels, to the whole one: "1,240". */
+const count = (value: number): string => groupThousands(String(Math.round(value)));
 
 export function statsRows(input: StatsInput): StatsRow[] {
   const { from, to, a, b, stats } = input;
@@ -51,34 +47,28 @@ export function statsRows(input: StatsInput): StatsRow[] {
   if (stats.priceRange) price = input.formatPrice(change);
   if (stats.percentChange && from.price !== 0) {
     const percent = (change / Math.abs(from.price)) * 100;
-    const text = `${formatPercent(percent)}%`;
+    const text = `${formatPrice(percent, 2)}%`;
     price = price ? `${price} (${text})` : text;
   }
   if (stats.pips && input.tickSize > 0) {
-    const pips = signedInteger(change / input.tickSize);
+    const pips = formatPrice(Math.round(change / input.tickSize), 0);
     price = price ? `${price}, ${pips}` : pips;
   }
   if (price) rows.push({ icon: 'price', text: price });
 
   // Bars and time: "40 bars (1d 21h 30m)", then the distance on screen.
   let span = '';
-  if (stats.barsRange) span = `${Math.round(input.bars)} bars`;
+  if (stats.barsRange) span = `${count(input.bars)} bars`;
   if (stats.dateTimeRange) {
     const time = formatDuration(to.time - from.time);
     span = span ? `${span} (${time})` : time;
   }
   if (stats.distance) {
-    const distance = `distance: ${Math.round(Math.hypot(b.x - a.x, b.y - a.y))} px`;
+    const distance = `distance: ${count(Math.hypot(b.x - a.x, b.y - a.y))} px`;
     span = span ? `${span}, ${distance}` : distance;
   }
   if (span) rows.push({ icon: 'bars', text: span });
 
   if (stats.angle) rows.push({ icon: 'angle', text: formatAngle(angleOf(a, b)) });
   return rows;
-}
-
-/** A percentage with two decimals and a true minus: "1.02", "−0.48". */
-function formatPercent(value: number): string {
-  const text = Math.abs(value).toFixed(2);
-  return value < 0 && Number(text) !== 0 ? `${MINUS}${text}` : text;
 }

@@ -106,6 +106,9 @@ describe('formatDuration', () => {
     expect(formatDuration(45)).toBe('45s');
     expect(formatDuration(0)).toBe('0s');
     expect(formatDuration(-7_200)).toBe('-2h');
+    // “39 bars, 1,187d” (a TradingView chart of December 2026, §4.53).
+    expect(formatDuration(1_187 * 86_400)).toBe('1,187d');
+    expect(formatDuration(-1_034 * 86_400 - 3_600)).toBe('-1,034d 1h');
   });
 });
 

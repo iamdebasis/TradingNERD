@@ -1,5 +1,5 @@
 import type { Bar, DrawingStats, DrawingStyle } from '@tradingnerd/core';
-import { formatVolume } from '../format';
+import { formatPrice, formatVolume } from '../format';
 import { formatDuration, type Pt, type Rect, type Size } from './geometry';
 import type { LookLine, ShapeParts } from './parts';
 
@@ -221,24 +221,20 @@ export function rangeRows(input: RangeInput): string[] {
   if (measures !== 'time') {
     const change = to.price - from.price;
     const parts: string[] = [];
-    if (stats.priceRange) parts.push(withThousands(input.formatPrice(change)));
+    if (stats.priceRange) parts.push(input.formatPrice(change));
     if (stats.percentChange && from.price !== 0) {
       const percent = (change / Math.abs(from.price)) * 100;
-      const text = `${signed(withThousands(Math.abs(percent).toFixed(2)), percent)}%`;
+      const text = `${formatPrice(percent, 2)}%`;
       parts.push(parts.length > 0 ? `(${text})` : text);
     }
     if (stats.pips && input.tickSize > 0) {
-      const pips = Math.round(change / input.tickSize);
-      parts.push(signed(withThousands(String(Math.abs(pips))), pips));
+      parts.push(formatPrice(Math.round(change / input.tickSize), 0));
     }
     if (parts.length > 0) rows.push(parts.join(' '));
   }
   if (measures !== 'price') {
     const parts: string[] = [];
-    if (stats.barsRange) {
-      const bars = Math.round(input.bars);
-      parts.push(`${signed(withThousands(String(Math.abs(bars))), bars)} bars`);
-    }
+    if (stats.barsRange) parts.push(`${formatPrice(Math.round(input.bars), 0)} bars`);
     if (stats.dateTimeRange) {
       // None at all for no time: "0 bars, " (TradingView's Measure GIF, January 2025).
       const seconds = to.time - from.time;
@@ -253,16 +249,6 @@ export function rangeRows(input: RangeInput): string[] {
 /** A number's text with a true minus before it when the value is below zero and it isn't 0. */
 function signed(text: string, value: number): string {
   return value < 0 && /[1-9]/.test(text) ? `${MINUS}${text}` : text;
-}
-
-/** The places in a whole number's digits where a comma goes, every three from the right. */
-const THOUSANDS = /\B(?=(\d{3})+(?!\d))/g;
-
-/** "−3040.00" → "−3,040.00", "1234567" → "1,234,567"; "2.65T" and "0.0042" as they are. */
-export function withThousands(text: string): string {
-  return text.replace(/^(\D*)(\d+)/, (_, sign: string, digits: string) => {
-    return `${sign}${digits.replace(THOUSANDS, ',')}`;
-  });
 }
 
 /** A volume as the label writes it: "3.58 T", "9.79 B", "532.47" (ours: §11). */

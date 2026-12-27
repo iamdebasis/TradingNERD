@@ -181,8 +181,8 @@ describe('price alerts in the store and the manager', () => {
   it('are named by their condition, listed without a timeframe, and kept across a reload', () => {
     const store = new AlertStore();
     const made = store.create(priceAlert({ session: 'extended' }));
-    expect(alertTitle(made)).toBe('BTCUSDT Crossing Up 100000.00');
-    expect(conditionLabel(made.condition)).toBe('Crossing Up 100000.00');
+    expect(alertTitle(made)).toBe('BTCUSDT Crossing Up 100,000.00');
+    expect(conditionLabel(made.condition)).toBe('Crossing Up 100,000.00');
     expect(new AlertStore().get().alerts).toEqual([made]);
     // A damaged one is left out.
     stored.set(
@@ -193,8 +193,21 @@ describe('price alerts in the store and the manager', () => {
       ]),
     );
     expect(new AlertStore().get().alerts).toEqual([]);
-    const entry = store.fire(made, 'BTCUSDT Crossing Up 100000.00', 5);
+    const entry = store.fire(made, 'BTCUSDT Crossing Up 100,000.00', 5);
     expect(alertPlace(entry.symbol, entry.interval)).toBe('BTCUSDT');
+  });
+
+  it('saved before prices had commas, take theirs in their own text and leave a typed one', () => {
+    const store = new AlertStore();
+    const own = store.create(priceAlert({ message: 'BTCUSDT Crossing Up 100000.00' }));
+    const typed = store.create(priceAlert({ message: 'Sell at 100000.00' }));
+    const low = { ...condition('less_than', 0.25), precision: 4 };
+    const small = store.create(priceAlert({ condition: low, message: 'BTCUSDT Less Than 0.2500' }));
+    expect(new AlertStore().get().alerts).toEqual([
+      { ...own, message: 'BTCUSDT Crossing Up 100,000.00' },
+      typed,
+      small,
+    ]);
   });
 
   it('stop after triggering when Once only, and stay active when Every time', () => {

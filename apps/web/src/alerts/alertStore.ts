@@ -20,6 +20,7 @@ import {
   isPriceOperator,
   isZoneOperator,
   type PriceCondition,
+  priceAlertText,
 } from './alertModel';
 
 /** Where the alerts and their log are kept: this browser's storage, as the app's own settings. */
@@ -145,8 +146,12 @@ function readAlert(raw: unknown): AlertDef | null {
   if (condition?.kind === 'price') {
     const price = readPriceCondition(condition as Partial<PriceCondition>);
     if (!price) return null;
+    const own = priceAlertText(a.symbol, price);
     return {
       ...common,
+      // Its own text, kept before prices had commas ("BTCUSDT Crossing 100000.00": to 27 December
+      // 2026), still follows the condition.
+      message: common.message === own.replaceAll(',', '') ? own : common.message,
       script: null,
       condition: price,
       trigger: a.trigger === 'every' ? 'every' : 'once',

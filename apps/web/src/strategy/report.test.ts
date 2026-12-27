@@ -94,5 +94,7 @@ describe('the tester’s numbers', () => {
     expect(money(-101422.814)).toBe('−101,422.81');
     expect(money(Number.NaN)).toBe('—');
     expect(percent(12.071)).toBe('12.07%');
+    expect(percent(-2082.194)).toBe('−2,082.19%');
+    expect(percent(-0.001)).toBe('0.00%');
   });
 });

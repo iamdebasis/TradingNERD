@@ -15,7 +15,6 @@ import {
 } from 'react';
 import { EyeCrossedIcon, MoreIcon } from '../indicators/icons';
 import { CoinLogo } from '../logos/CoinLogo';
-import { groupThousands } from '../watchlist/numbers';
 import type { LegendView } from './ChartSession';
 import styles from './Legend.module.css';
 import { MoonIcon, SunriseIcon } from './marketIcons';
@@ -136,13 +135,9 @@ export function Legend({
       },
       setBook(bidPrice, askPrice) {
         const digits = precision.current;
-        // A market cap's Sell and Buy show every digit, grouped: "1,041,724,313,303".
-        const book = (price: number) =>
-          format.current === 'volume'
-            ? groupThousands(formatPrice(price, digits))
-            : formatPrice(price, digits);
-        setText(bid.current, book(bidPrice));
-        setText(ask.current, book(askPrice));
+        // Every digit, a market cap's too: "1,041,724,313,303".
+        setText(bid.current, formatPrice(bidPrice, digits));
+        setText(ask.current, formatPrice(askPrice, digits));
         setText(spread.current, formatPrice(askPrice - bidPrice, digits));
         if (root.current) root.current.dataset.book = 'true';
       },

@@ -1,4 +1,4 @@
-import { coeffText, formatValue } from '@tradingnerd/chart';
+import { coeffText, formatPrice, formatValue } from '@tradingnerd/chart';
 import {
   type Drawing,
   drawingsKey,
@@ -51,6 +51,7 @@ import {
 } from './alertModel';
 import { type AlertSource, conditionKey, conditionOptions, conditionsOf } from './alertSources';
 import { alertStore, type NewAlert } from './alertStore';
+import { readValue } from './valueText';
 
 /** The Source drop-down's first choice: the symbol's own price (chart indicator ids are "rsi-2"). */
 const PRICE_SOURCE = 'price';
@@ -272,13 +273,20 @@ export function CreateAlertDialog({
   }, [gateway, symbol, editing]);
   const precision =
     editedPrice?.precision ?? own?.pricePrecision ?? (price === null ? 2 : decimalsOf(price));
-  /** What was typed in Value; null while it shows the current price. */
+  /**
+   * What was typed in Value; null while it shows the current price. It's left as typed until the
+   * field is left, or Enter, which write it as every price: "77000" as "77,000.00" (TradingView's
+   * shows "4,219.715": its blog, 54525; when it groups isn't shown: provisional, §11).
+   */
   const [valueText, setValueText] = useState<string | null>(
-    editedPrice ? editedPrice.value.toFixed(editedPrice.precision) : null,
+    editedPrice ? formatPrice(editedPrice.value, editedPrice.precision) : null,
   );
-  const shownValue = valueText ?? (price === null ? '' : price.toFixed(precision));
-  const value = Number(shownValue.trim().replace(',', '.'));
-  const valueOk = shownValue.trim() !== '' && Number.isFinite(value);
+  const shownValue = valueText ?? (price === null ? '' : formatPrice(price, precision));
+  const value = readValue(shownValue, precision);
+  const valueOk = Number.isFinite(value);
+  const writeValue = () => {
+    if (valueText !== null && valueOk) setValueText(formatPrice(value, precision));
+  };
   const priceCondition: PriceCondition | null = valueOk
     ? {
         kind: 'price',
@@ -565,14 +573,16 @@ export function CreateAlertDialog({
                 value={shownValue}
                 aria-invalid={!valueOk || undefined}
                 onChange={(event) => setValueText(event.target.value)}
+                onBlur={writeValue}
                 onKeyDown={(event) => {
+                  if (event.key === 'Enter') writeValue();
                   // The arrow keys step it by the symbol's tick, as a number field does.
                   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                   if (!valueOk) return;
                   event.preventDefault();
                   const tick = own?.tickSize ?? 10 ** -precision;
                   const next = value + (event.key === 'ArrowUp' ? tick : -tick);
-                  setValueText(next.toFixed(precision));
+                  setValueText(formatPrice(next, precision));
                 }}
               />
             </div>

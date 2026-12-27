@@ -177,8 +177,10 @@ export class TradesPrimitive implements ISeriesPrimitive<Time> {
 }
 
 /**
- * A fill's size as the markers write it: whole units plainly; fractions to 2 decimals from a
- * thousand units, 4 from one, 8 below (provisional: TradingView's rounding isn't documented).
+ * A fill's size as the markers write it: whole units plainly, without commas (TradingView's
+ * "+171596", its Help Center's image of September 2026: docs/SPEC.md §4.53); fractions to 2
+ * decimals from a thousand units, 4 from one, 8 below (provisional: TradingView's rounding isn't
+ * documented).
  */
 export function formatQty(qty: number): string {
   if (Number.isInteger(qty)) return String(qty);

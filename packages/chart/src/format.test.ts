@@ -10,6 +10,7 @@ import {
   formatTickMark,
   formatValue,
   formatVolume,
+  groupThousands,
 } from './format';
 
 const MINUS = '−';
@@ -24,7 +25,7 @@ describe('price formatting', () => {
   it('uses the symbol precision', () => {
     expect(formatPrice(1.2955, 4)).toBe('1.2955');
     expect(formatPrice(1.3, 4)).toBe('1.3000');
-    expect(formatPrice(108123.456, 2)).toBe('108123.46');
+    expect(formatPrice(108123.456, 2)).toBe('108,123.46');
   });
 
   it('prints negatives with a true minus sign and never as −0', () => {
@@ -37,12 +38,40 @@ describe('price formatting', () => {
     expect(formatSignedPrice(-0.0163, 4)).toBe(`${MINUS}0.0163`);
     expect(formatSignedPrice(0, 4)).toBe('0.0000');
     expect(formatSignedPrice(-0.00001, 4)).toBe('0.0000');
+    expect(formatSignedPrice(0.00001, 4)).toBe('0.0000');
   });
 
   it('signs percentages with two decimals', () => {
     expect(formatSignedPercent(2.7612)).toBe('+2.76%');
     expect(formatSignedPercent(-1.2345)).toBe(`${MINUS}1.23%`);
     expect(formatSignedPercent(0)).toBe('0.00%');
+  });
+
+  it('groups thousands with commas from 1,000 as rounded, signed or not (§4.53)', () => {
+    expect(formatPrice(999.994, 2)).toBe('999.99');
+    expect(formatPrice(999.995, 2)).toBe('1,000.00');
+    expect(formatPrice(79658, 0)).toBe('79,658');
+    expect(formatPrice(-20000, 2)).toBe(`${MINUS}20,000.00`);
+    expect(formatPrice(1041724313303, 0)).toBe('1,041,724,313,303');
+    expect(formatSignedPrice(1234.5, 1)).toBe('+1,234.5');
+    expect(formatSignedPrice(-1021.6, 1)).toBe(`${MINUS}1,021.6`);
+    expect(formatSignedPercent(2082.194)).toBe('+2,082.19%');
+    expect(formatValue(76319.67, 2)).toBe('76,319.67');
+    // Pine's manual: "If a number is extremely large", it's written "in E notation (e.g., 1e+21 )".
+    expect(formatPrice(1e21, 2)).toBe('1e+21');
+  });
+
+  it('groups only the digits before the point, leaving units and grouped texts as they are', () => {
+    expect(groupThousands(`${MINUS}3040.00`)).toBe(`${MINUS}3,040.00`);
+    expect(groupThousands('-3040')).toBe('-3,040');
+    expect(groupThousands('1234567')).toBe('1,234,567');
+    // A published chart's Fib label with many decimals: "389,708.705132938".
+    expect(groupThousands('389708.705132938')).toBe('389,708.705132938');
+    expect(groupThousands('999.99')).toBe('999.99');
+    expect(groupThousands('2.65T')).toBe('2.65T');
+    expect(groupThousands('0.000123')).toBe('0.000123');
+    expect(groupThousands('1,234,567.8')).toBe('1,234,567.8');
+    expect(groupThousands('')).toBe('');
   });
 });
 
@@ -65,6 +94,13 @@ describe('market caps in thousands to trillions', () => {
     expect(formatVolume(999.999e6)).toBe('1B');
     expect(formatVolume(999.996e9)).toBe('1T');
     expect(formatVolume(999.999)).toBe('1K');
+  });
+
+  it('groups what is past 999 trillion, as a month of a small coin trades', () => {
+    expect(formatVolume(999.99e12)).toBe('999.99T');
+    expect(formatVolume(1.3335e15)).toBe('1,333.5T');
+    expect(formatVolume(-2e15)).toBe(`${MINUS}2,000T`);
+    expect(formatSignedValue(1.3335e15, 0, 'volume')).toBe('+1,333.5T');
   });
 
   it('signs a change with a true minus, and a plus in the legend', () => {
