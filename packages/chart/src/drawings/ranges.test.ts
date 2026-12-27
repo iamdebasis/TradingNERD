@@ -13,7 +13,6 @@ import {
   rangeParts,
   rangeRows,
   volumeBetween,
-  withThousands,
 } from './ranges';
 
 const size = { width: 800, height: 500 };
@@ -218,6 +217,21 @@ describe('rangeRows', () => {
     expect(rangeRows(input({ ...none, measures: 'time', stats, volume: null }))).toEqual([]);
   });
 
+  it('groups a percent, bars and days past 999, signed too', () => {
+    const long = {
+      from: { price: 4_000, time: 0 },
+      to: { price: 92_000, time: 1_187 * 86_400 },
+      bars: 1_187,
+      volume: null,
+    };
+    expect(rangeRows(input(long))).toEqual([
+      '88,000.00 (2,200.00%) 8,800,000',
+      '1,187 bars, 1,187d',
+    ]);
+    const back = input({ ...long, from: long.to, to: long.from, bars: -1_187, measures: 'time' });
+    expect(rangeRows(back)).toEqual(['−1,187 bars, −1,187d']);
+  });
+
   it('writes one bar as “1 bars”, as TradingView does', () => {
     const one = input({ measures: 'time', bars: 1, to: { price: 1, time: 1_700_086_400 } });
     expect(rangeRows(one)[0]).toBe('1 bars, 1d');
@@ -316,18 +330,11 @@ describe('cutAround', () => {
 });
 
 describe('the label’s numbers', () => {
-  it('separates thousands, leaving decimals, units and small numbers as they are', () => {
-    expect(withThousands('−3040.00')).toBe('−3,040.00');
-    expect(withThousands('1234567')).toBe('1,234,567');
-    expect(withThousands('999.99')).toBe('999.99');
-    expect(withThousands('2.65T')).toBe('2.65T');
-    expect(withThousands('0.000123')).toBe('0.000123');
-  });
-
   it('writes a volume with a narrow space before its unit', () => {
     expect(formatRangeVolume(3_580_000_000_000)).toBe('3.58\u202FT');
     expect(formatRangeVolume(12_340)).toBe('12.34\u202FK');
     expect(formatRangeVolume(532.471)).toBe('532.47');
+    expect(formatRangeVolume(1.25e15)).toBe('1,250\u202FT');
   });
 });
 

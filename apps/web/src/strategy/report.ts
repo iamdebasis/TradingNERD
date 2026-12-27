@@ -1,3 +1,4 @@
+import { formatPrice } from '@tradingnerd/chart';
 import type { StrategyState, Trade } from '@tradingnerd/pine';
 
 /**
@@ -182,10 +183,13 @@ export function money(value: number): string {
   return value < 0 ? `−${text}` : text;
 }
 
+/**
+ * A percent to two decimals, its thousands separated as the money beside it: "2,082.19%" (no
+ * source shows TradingView's tester past 999%: provisional, docs/SPEC.md §4.53, §11).
+ */
 export function percent(value: number): string {
   if (!Number.isFinite(value)) return '—';
-  const text = Math.abs(value).toFixed(2);
-  return `${value < 0 ? '−' : ''}${text}%`;
+  return `${formatPrice(value, 2)}%`;
 }
 
 /** A plain number (a count, a ratio) to `digits` decimals. */

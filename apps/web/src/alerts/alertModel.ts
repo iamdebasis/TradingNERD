@@ -540,7 +540,7 @@ export type AlertCondition =
   /** The price against a drawing (D6b). */
   | DrawingCondition;
 
-/** A price alert's value as its label writes it: with the symbol's decimals. */
+/** A price alert's value as its label writes it: with the symbol's decimals, "100,000.00". */
 export const priceText = (condition: Pick<PriceCondition, 'value' | 'precision'>): string =>
   formatPrice(condition.value, condition.precision);
 
@@ -668,8 +668,8 @@ export function alertPlace(symbol: string, interval: string): string {
 }
 
 /**
- * A price alert's own name and message, as TradingView's alert list writes one: "XRPUSDT Crossing
- * 1.3115" (provisional: TradingView's default message isn't documented, §11).
+ * A price alert's own name and message, as TradingView's alert list writes one: "ETHUSD Crossing
+ * 1,626.00" (its blog, 59369, July 2026; that its message starts with the same is provisional, §11).
  */
 export const priceAlertText = (symbol: string, condition: PriceCondition): string =>
   `${symbolName(symbol)} ${conditionLabel(condition)}`;

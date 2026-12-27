@@ -3,6 +3,21 @@ import type { PriceFormat, Resolution } from '@tradingnerd/core';
 /** TradingView prints negative numbers with a true minus sign, not a hyphen. */
 const MINUS = '−';
 
+/** The places in a whole number's digits where a comma goes, every three from the right. */
+const THOUSANDS = /\B(?=(\d{3})+(?!\d))/g;
+
+/**
+ * A number's text with a comma between its thousands, as TradingView writes every price since
+ * early 2024 in English ("O79,658", "0.5 (76,319.67)"; docs/SPEC.md §4.53): "−3040.00" →
+ * "−3,040.00". The digits after the point, a unit and an exponent stay as they are ("2.65T",
+ * "389708.705132938" → "389,708.705132938", "1e+21"), and so does a text grouped already.
+ */
+export function groupThousands(text: string): string {
+  return text.replace(/^(\D*)(\d+)/, (_, sign: string, digits: string) => {
+    return `${sign}${digits.replace(THOUSANDS, ',')}`;
+  });
+}
+
 /** Thousands, millions, billions and trillions. */
 const UNITS = [
   { size: 1e3, suffix: 'K' },
@@ -14,23 +29,24 @@ const UNITS = [
 /** "1.80" → "1.8", "142.00" → "142". */
 const trimZeros = (text: string) => (text.includes('.') ? text.replace(/\.?0+$/, '') : text);
 
-/** The digits of a formatted value, without its sign and unit. */
-const digitsOf = (text: string) => Number(text.replace(/^−/, '').replace(/[KMBT]$/, ''));
+/** Whether a formatted value shows nothing but zeros: such a one has no sign. */
+const showsZero = (text: string) => !/[1-9]/.test(text);
 
 /**
  * A value in thousands, millions, billions or trillions with at most two decimals, trailing
  * zeros dropped: "2.65T", "758.92B", "213.6B", "142M" (TradingView's market caps, measured from
  * the user's screenshots). The unit is the largest the value shows at least 1 of once rounded,
- * so 999.999M reads "1B". An indicator's Precision may ask for other than two decimals.
+ * so 999.999M reads "1B"; past 999T it has commas, "1,333T" (provisional, §11). An indicator's
+ * Precision may ask for other than two decimals.
  */
 export function formatVolume(value: number, decimals = 2): string {
   const size = Math.abs(value);
   let text = trimZeros(size.toFixed(decimals));
   for (const unit of UNITS) {
     const scaled = (size / unit.size).toFixed(decimals);
-    if (Number(scaled) >= 1) text = `${trimZeros(scaled)}${unit.suffix}`;
+    if (Number(scaled) >= 1) text = `${groupThousands(trimZeros(scaled))}${unit.suffix}`;
   }
-  return value < 0 && digitsOf(text) !== 0 ? `${MINUS}${text}` : text;
+  return value < 0 && !showsZero(text) ? `${MINUS}${text}` : text;
 }
 
 /** A price in the symbol's format: its decimals, or thousands to trillions for market caps. */
@@ -42,7 +58,7 @@ export function formatValue(value: number, precision: number, format?: PriceForm
 export function formatSignedValue(value: number, precision: number, format?: PriceFormat): string {
   if (format !== 'volume') return formatSignedPrice(value, precision);
   const text = formatVolume(Math.abs(value));
-  if (digitsOf(text) === 0) return text;
+  if (showsZero(text)) return text;
   return `${value < 0 ? MINUS : '+'}${text}`;
 }
 
@@ -51,20 +67,19 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** A price with the symbol's fixed number of decimals, e.g. 1.2955. */
+/** A price with the symbol's fixed number of decimals, its thousands grouped: 1.2955, 79,658.10. */
 export function formatPrice(value: number, precision: number): string {
-  const text = Math.abs(value).toFixed(precision);
-  return value < 0 && Number(text) !== 0 ? `${MINUS}${text}` : text;
+  const text = groupThousands(Math.abs(value).toFixed(precision));
+  return value < 0 && !showsZero(text) ? `${MINUS}${text}` : text;
 }
 
-/** A signed change: "+0.0106", "−0.0163", "0.0000". */
+/** A signed change: "+0.0106", "−1,021.60", "0.0000". */
 export function formatSignedPrice(value: number, precision: number): string {
-  const text = Math.abs(value).toFixed(precision);
-  if (Number(text) === 0) return text;
-  return `${value < 0 ? MINUS : '+'}${text}`;
+  const text = formatPrice(value, precision);
+  return value > 0 && !showsZero(text) ? `+${text}` : text;
 }
 
-/** A signed percentage with two decimals: "+2.76%", "−1.24%", "0.00%". */
+/** A signed percentage with two decimals: "+2.76%", "−1.24%", "0.00%", "+2,082.19%". */
 export function formatSignedPercent(value: number): string {
   return `${formatSignedPrice(value, 2)}%`;
 }

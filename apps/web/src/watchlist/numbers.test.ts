@@ -6,7 +6,6 @@ import {
   formatChangePercent,
   formatLast,
   formatSpreadChange,
-  groupThousands,
 } from './numbers';
 
 describe('watchlist numbers', () => {
@@ -59,8 +58,7 @@ describe('watchlist numbers', () => {
     expect(formatChange(18.434081, 6)).toBe('18.43408');
     expect(formatChange(-1_234.5, 1)).toBe('−1,234.5');
     expect(formatChangePercent(1_234.567)).toBe('1,234.57%');
-    expect(groupThousands('−1234')).toBe('−1,234');
-    expect(groupThousands('123')).toBe('123');
+    expect(formatLast(-1_234, 0)).toBe('−1,234');
   });
 
   it('colors by direction, treating what rounds to zero as flat', () => {

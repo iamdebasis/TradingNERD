@@ -26,6 +26,16 @@ describe("an indicator's values as TradingView writes them", () => {
     expect(formatIndicatorValue(-3.5, { kind: 'decimals', decimals: 2 })).toBe('−3.50');
   });
 
+  it('from 1,000 with commas, a percent too, as the Pine manual says (§4.53)', () => {
+    // “it formats a value of 14489245 as 14,489,245.00”.
+    expect(formatIndicatorValue(14_489_245, { kind: 'decimals', decimals: 2 })).toBe(
+      '14,489,245.00',
+    );
+    expect(formatIndicatorValue(-23_756.941, { kind: 'decimals', decimals: 2 })).toBe('−23,756.94');
+    expect(formatIndicatorValue(1_234.5, { kind: 'percent', decimals: 1 })).toBe('1,234.5%');
+    expect(formatIndicatorValue(1.5e15, { kind: 'volume' })).toBe('1,500T');
+  });
+
   it('volumes in thousands to trillions', () => {
     expect(formatIndicatorValue(123_456_789, { kind: 'volume' })).toBe('123.46M');
     expect(formatIndicatorValue(950, { kind: 'volume' })).toBe('950');

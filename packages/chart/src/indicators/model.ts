@@ -8,7 +8,7 @@ import type {
   ValueFormat,
 } from '@tradingnerd/indicators';
 import { LineStyle, type Time, type UTCTimestamp } from 'lightweight-charts';
-import { formatVolume } from '../format';
+import { formatPrice, formatVolume } from '../format';
 import type { ChartScript } from './script';
 
 /** An indicator on the chart, as the app keeps it (docs/SPEC.md §6.16, §6.17). */
@@ -48,23 +48,23 @@ export const PRICE_PANE_STRETCH = 1;
  */
 export const VOLUME_MARGINS = { top: 0.75, bottom: 0 } as const;
 
-/** TradingView's minus sign, as format.ts writes it. */
-const MINUS = '−';
-
 /**
  * What TradingView's legend writes for a value a bar doesn't have (Pine's na): ∅ (as we recall
  * its status line; not found in its docs, provisional until measured from a screenshot, §11).
  */
 export const NO_VALUE = '∅';
 
-/** An indicator's value as its legend and price axis write it: "45.23", "1.32M". */
+/**
+ * An indicator's value as its legend and price axis write it: "45.23", "23,756.94", "1.32M". "If
+ * a rounded value is greater than or equal to 1000, the script uses a comma as the thousands
+ * separator" (Pine manual, Declaration statements, on `format`; its percents too).
+ */
 export function formatIndicatorValue(value: number, format: ValueFormat): string {
   if (!Number.isFinite(value)) return NO_VALUE;
   if (format.kind === 'volume') return formatVolume(value, format.decimals);
-  const text = Math.abs(value).toFixed(format.decimals);
-  const signed = value < 0 && Number(text) !== 0 ? `${MINUS}${text}` : text;
+  const text = formatPrice(value, format.decimals);
   // A script's format.percent writes its values with a percent sign.
-  return format.kind === 'percent' ? `${signed}%` : signed;
+  return format.kind === 'percent' ? `${text}%` : text;
 }
 
 /** "#RRGGBB" at an opacity, as a CSS color. */

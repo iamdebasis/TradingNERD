@@ -41,6 +41,7 @@ export {
   formatSignedValue,
   formatValue,
   formatVolume,
+  groupThousands,
 } from './format';
 export type {
   IndicatorDebugState,

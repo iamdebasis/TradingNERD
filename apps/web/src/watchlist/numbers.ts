@@ -1,4 +1,4 @@
-import { formatPrice, formatVolume } from '@tradingnerd/chart';
+import { formatValue, formatVolume, groupThousands } from '@tradingnerd/chart';
 import type { PriceFormat } from '@tradingnerd/core';
 
 /** TradingView prints negative numbers with a true minus sign, not a hyphen. */
@@ -38,23 +38,12 @@ export function formatSpreadChange(value: number, precision: number): string {
 }
 
 /**
- * The last price as the watchlist shows it: the symbol's decimals, thousands grouped; a market
- * cap in thousands to trillions ("2.65T").
+ * The last price as the watchlist shows it: the symbol's decimals, thousands grouped (ZEC at
+ * "1,147.903" in docs/reference/05-watchlist-hover.png); a market cap in thousands to trillions
+ * ("2.65T").
  */
 export function formatLast(value: number, precision: number, format?: PriceFormat): string {
-  if (format === 'volume') return formatVolume(value);
-  return groupThousands(formatPrice(value, precision));
-}
-
-/**
- * Whole digits in groups of three, as TradingView's watchlist prints them: ZEC at "1,147.903"
- * in docs/reference/05-watchlist-hover.png. A leading sign stays in front.
- */
-export function groupThousands(text: string): string {
-  const dot = text.indexOf('.');
-  const whole = dot === -1 ? text : text.slice(0, dot);
-  const rest = dot === -1 ? '' : text.slice(dot);
-  return whole.replace(/\B(?=(\d{3})+$)/g, ',') + rest;
+  return formatValue(value, precision, format);
 }
 
 export function formatChangePercent(value: number): string {

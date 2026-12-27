@@ -1,4 +1,5 @@
 import type { DrawingLineStyle } from '@tradingnerd/core';
+import { groupThousands } from '../format';
 
 /**
  * The drawing tools' geometry on a pane, in CSS px from its top-left (docs/SPEC.md §6.24): lines
@@ -257,7 +258,8 @@ export function dashOf(
 
 /**
  * A span of time as the stats write it: days, hours, minutes and seconds, the zero ones left
- * out ("1d 21h 30m", "45s"); the third-party capture's (provisional, §11).
+ * out ("1d 21h 30m", "45s"); the third-party capture's (provisional, §11). A thousand days have a
+ * comma: "39 bars, 1,187d" on a TradingView chart of December 2026 (§4.53).
  */
 export function formatDuration(seconds: number): string {
   const sign = seconds < 0 ? '-' : '';
@@ -271,7 +273,7 @@ export function formatDuration(seconds: number): string {
   const parts: string[] = [];
   for (const [name, size] of units) {
     const count = Math.floor(left / size);
-    if (count > 0) parts.push(`${count}${name}`);
+    if (count > 0) parts.push(`${groupThousands(String(count))}${name}`);
     left -= count * size;
   }
   return parts.length === 0 ? '0s' : sign + parts.join(' ');
