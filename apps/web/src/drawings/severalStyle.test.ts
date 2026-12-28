@@ -2,6 +2,7 @@ import {
   type Drawing,
   type DrawingLevel,
   type DrawingTool,
+  ELLIOTT_TOOLS,
   FIB_ROUND_TOOLS,
   GEOMETRIC_TOOLS,
   newDrawing,
@@ -12,6 +13,7 @@ import {
   anchoredAs,
   displaceDrawings,
   fillsOf,
+  hasFill,
   hasLine,
   hasLineStyle,
   hasText,
@@ -311,6 +313,40 @@ describe('a chart pattern’s border, background and labels (D8a)', () => {
     const [red] = withLineColor([xabcd], '#F23645');
     expect([red?.style.color, red?.style.fill]).toEqual(['#F23645', xabcd.style.fill]);
     expect(sizedText(xabcd, 16).style.text.size).toBe(16);
+  });
+});
+
+describe('an Elliott wave’s line (D8b)', () => {
+  const impulse = make('i', 'elliott-impulse-wave', '#3D85C6');
+  const triangle = make('t', 'elliott-triangle-wave', '#FF9800');
+
+  it('has a color and a thickness; no line style, background or text', () => {
+    for (const tool of ELLIOTT_TOOLS) {
+      expect([hasLine(tool), hasWidth(tool), hasLineStyle(tool)], tool).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      expect([hasFill(tool), hasText(tool), hasTextColor(tool)], tool).toEqual([
+        false,
+        false,
+        false,
+      ]);
+    }
+    const style = severalStyle([impulse, triangle]);
+    expect(style.line?.color).toEqual({ value: '#3D85C6', mixed: true });
+    expect(style.line?.width).toEqual({ value: 2, mixed: false });
+    expect([style.line?.lineStyle, style.fill, style.text]).toEqual([null, null, null]);
+  });
+
+  it('takes a color and a thickness with several, its degree and its Wave kept', () => {
+    const minor = { ...impulse.style, degree: 'minor' as const, lineVisible: false };
+    const both = [{ ...impulse, style: minor }, triangle];
+    const [red, other] = withLineColor(both, '#F23645');
+    expect([red?.style, other?.style.color]).toEqual([{ ...minor, color: '#F23645' }, '#F23645']);
+    expect(withLine(both, { width: 4 }).map(({ style }) => style.width)).toEqual([4, 4]);
+    expect(withLine(both, { lineStyle: 'dashed' })).toEqual(both);
+    expect(withTextColor(both, '#131722')).toEqual(both);
   });
 });
 

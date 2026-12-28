@@ -13,6 +13,9 @@ import {
   defaultDrawingStyle,
   displayName,
   drawingName,
+  ELLIOTT_DEGREE_NAMES,
+  ELLIOTT_DEGREES,
+  type ElliottDegree,
   type FibSettings,
   GANN_ARCS,
   GANN_FANS,
@@ -22,6 +25,7 @@ import {
   groupPath,
   H_ALIGNS,
   type HAlign,
+  isElliottTool,
   isFibPriceTool,
   isFibRoundTool,
   isFibTimeTool,
@@ -72,7 +76,13 @@ import { drawingStore, useDrawings } from './drawingStore';
 import { EmojiField } from './IconsPanel';
 import { ImageStyle } from './ImageDialog';
 import { RenameIcon } from './icons';
-import { LevelsLineField, LineEndField, MEASURER_STATS, StatsField } from './LineFields';
+import {
+  LevelsLineField,
+  LineEndField,
+  MEASURER_STATS,
+  StatsField,
+  ThicknessField,
+} from './LineFields';
 import { groupLabel } from './objectTreeModel';
 import {
   displaceDrawings,
@@ -831,6 +841,7 @@ function StyleTab({
   if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
   if (isMeasurerTool(drawing.tool)) return <MeasurerStyle drawing={drawing} onStyle={onStyle} />;
   if (isPatternTool(drawing.tool)) return <PatternStyle drawing={drawing} onStyle={onStyle} />;
+  if (isElliottTool(drawing.tool)) return <WaveStyle style={style} onStyle={onStyle} />;
   // An Image's picture, which a click replaces, and its Transparency (D5d2).
   if (drawing.tool === 'image') {
     return <ImageStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
@@ -2871,6 +2882,50 @@ function PatternStyle({
       {options.fill !== 'none' && (
         <BackgroundRow fill={style.fill} opacityOnly={false} onFill={(fill) => onStyle({ fill })} />
       )}
+    </>
+  );
+}
+
+/**
+ * An Elliott wave's Style tab (D8b), as the one picture found of TradingView's has it (a Japanese
+ * guide of 31 July 2020, SPEC §4.55; the English words are ours, provisional §11): Color, its lines'
+ * and labels'; Wave, a tick that shows its lines or leaves its labels alone, with their thickness
+ * beside it; and Degree.
+ */
+function WaveStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  return (
+    <>
+      <SwatchRow label="Color">
+        <ColorField label="Color" color={style.color} onChange={(color) => onStyle({ color })} />
+      </SwatchRow>
+      <CheckRow
+        label="Wave"
+        checked={style.lineVisible}
+        onChecked={(lineVisible) => onStyle({ lineVisible })}
+      >
+        <ThicknessField
+          name="Wave thickness"
+          width={style.width}
+          onChange={(width) => onStyle({ width })}
+        />
+      </CheckRow>
+      <Row label="Degree">
+        <Dropdown
+          label="Degree"
+          value={style.degree}
+          options={ELLIOTT_DEGREES.map((degree) => ({
+            value: degree,
+            label: ELLIOTT_DEGREE_NAMES[degree],
+          }))}
+          onChange={(degree) => onStyle({ degree: degree as ElliottDegree })}
+        />
+      </Row>
     </>
   );
 }

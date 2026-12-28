@@ -24,6 +24,9 @@ import {
   drawingName,
   drawingsFileOf,
   drawingsKey,
+  ELLIOTT_DEGREE_NAMES,
+  ELLIOTT_DEGREES,
+  ELLIOTT_TOOLS,
   FIB_FAN_LEVELS,
   FIB_LEVELS,
   FIB_PRICE_TOOLS,
@@ -53,6 +56,7 @@ import {
   isBrushTool,
   isClickTool,
   isContentTool,
+  isElliottTool,
   isFibOrGannTool,
   isFibPriceTool,
   isFibRoundTool,
@@ -66,6 +70,7 @@ import {
   isLineTool,
   isMeasurerTool,
   isNoteTool,
+  isPatternGroupTool,
   isPatternTool,
   isShapeTool,
   layoutDrawingOf,
@@ -843,6 +848,7 @@ describe('the geometric shapes (D4a)', () => {
       ...FIB_TOOLS,
       ...GANN_TOOLS,
       ...PATTERN_TOOLS,
+      ...ELLIOTT_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1360,11 +1366,13 @@ describe('the Text (D5a)', () => {
     // which have no line; nor D6a's measurers (a color and a thickness: TradingView's Help
     // Center, Date and price range drawing tools, and its images of August 2026); nor D7e's Gann
     // squares (the Charting Library's properties: a color and a width for each of their lines),
-    // and D8a's chart patterns (the same properties, their dialogs' images and videos' stills).
+    // and D8a's chart patterns (the same properties, their dialogs' images and videos' stills),
+    // nor D8b's Elliott waves (the same).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'gann-square-fixed',
       'gann-square',
       ...PATTERN_TOOLS,
+      ...ELLIOTT_TOOLS,
       ...MEASURER_TOOLS,
       'brush',
       'circle',
@@ -1616,9 +1624,11 @@ describe('the notes (D5b)', () => {
     ]);
     // And D5c's Table's lines (its pencil, TradingView's images of September 2025), D5d1's
     // icon's color (provisional §11), D6a's measurers' lines (its images of August 2026) and
-    // D8a's chart patterns' borders (videos' stills of 2024 to 2026).
+    // D8a's chart patterns' borders (videos' stills of 2024 to 2026), and D8b's Elliott waves
+    // (a video's stills).
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
       ...PATTERN_TOOLS,
+      ...ELLIOTT_TOOLS,
       ...MEASURER_TOOLS,
       'note',
       'price-note',
@@ -2235,9 +2245,9 @@ describe('the measurers: the Price range, the Date range and the Date and price 
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the chart patterns, in the toolbar’s order, with TradingView’s names', () => {
+  it('come after the patterns, in the toolbar’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('three-drives-pattern');
+    const from = DRAWING_TOOLS.indexOf('elliott-triple-combo-wave');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -3239,8 +3249,10 @@ describe('the chart patterns: XABCD, Cypher, Head and shoulders, ABCD, Triangle,
       'Three drives pattern',
     ]);
     expect(DRAWING_TOOLS.filter(isPatternTool)).toEqual([...PATTERN_TOOLS]);
-    // The shape named Triangle isn't one, nor is a tool of a later version.
-    expect(['triangle', 'elliott-impulse', 'gann-fan', null, 5].some(isPatternTool)).toBe(false);
+    // The shape named Triangle isn't one, nor is an Elliott wave of the same menu.
+    expect(['triangle', 'elliott-impulse-wave', 'gann-fan', null, 5].some(isPatternTool)).toBe(
+      false,
+    );
   });
 
   it('take a click for each of their points: 5, 5, 7, 4, 4 and 7', () => {
@@ -3316,8 +3328,136 @@ describe('the chart patterns: XABCD, Cypher, Head and shoulders, ABCD, Triangle,
       expect(style).toEqual({ ...drawing.style, color: '#FF0000' });
     }
   });
+});
 
-  it('came with protocol 37', () => {
-    expect(PROTOCOL_VERSION).toBe(37);
+describe('the Elliott waves: impulse, correction, triangle, double and triple combo (D8b)', () => {
+  const at = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ time: 1000 + i * 60, price: 10 + (i % 2) * 5 + i }));
+
+  it('come after the chart patterns in TradingView’s menu order, with its names', () => {
+    expect([...ELLIOTT_TOOLS]).toEqual([
+      'elliott-impulse-wave',
+      'elliott-correction-wave',
+      'elliott-triangle-wave',
+      'elliott-double-combo-wave',
+      'elliott-triple-combo-wave',
+    ]);
+    const from = DRAWING_TOOLS.indexOf('three-drives-pattern');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 6)).toEqual([...ELLIOTT_TOOLS]);
+    expect(ELLIOTT_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Elliott impulse wave (1·2·3·4·5)',
+      'Elliott correction wave (A·B·C)',
+      'Elliott triangle wave (A·B·C·D·E)',
+      'Elliott double combo wave (W·X·Y)',
+      'Elliott triple combo wave (W·X·Y·X·Z)',
+    ]);
+    expect(DRAWING_TOOLS.filter(isElliottTool)).toEqual([...ELLIOTT_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isPatternGroupTool)).toEqual([...PATTERN_TOOLS, ...ELLIOTT_TOOLS]);
+    expect(['xabcd-pattern', 'triangle', 'cyclic-lines', null, 5].some(isElliottTool)).toBe(false);
+    expect(['gann-fan', 'price-range', 'triangle', null].some(isPatternGroupTool)).toBe(false);
+  });
+
+  it('take a click for their start and one for each wave: 6, 4, 6, 4 and 6', () => {
+    expect(ELLIOTT_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([6, 4, 6, 4, 6]);
+    expect(ELLIOTT_TOOLS.map(toolClicks)).toEqual([6, 4, 6, 4, 6]);
+  });
+
+  it('start with TradingView’s colors, 2 px lines that show, and Intermediate', () => {
+    const looks = ELLIOTT_TOOLS.map((tool) => {
+      const { color, width, lineStyle, lineVisible, degree } = defaultDrawingStyle(tool);
+      expect([width, lineStyle, lineVisible]).toEqual([2, 'solid', true]);
+      return `${color} ${degree}`;
+    });
+    expect(looks).toEqual([
+      '#3D85C6 intermediate',
+      '#3D85C6 intermediate',
+      '#FF9800 intermediate',
+      '#6AA84F intermediate',
+      '#6AA84F intermediate',
+    ]);
+  });
+
+  it('have 15 degrees, the largest first, Intermediate the eighth', () => {
+    expect(ELLIOTT_DEGREES.map((degree) => ELLIOTT_DEGREE_NAMES[degree])).toEqual([
+      'Supermillennium',
+      'Millennium',
+      'Submillennium',
+      'Grand supercycle',
+      'Supercycle',
+      'Cycle',
+      'Primary',
+      'Intermediate',
+      'Minor',
+      'Minute',
+      'Minuette',
+      'Subminuette',
+      'Micro',
+      'Submicro',
+      'Miniscule',
+    ]);
+    // The Charting Library docs' `degree: 7`, counted from 0.
+    expect(ELLIOTT_DEGREES[7]).toBe('intermediate');
+  });
+
+  it('offer Color, Wave with its thickness and Degree: no line style, Background or text', () => {
+    for (const tool of ELLIOTT_TOOLS) {
+      expect(TOOL_OPTIONS[tool]).toMatchObject({
+        hideLine: true,
+        fill: 'none',
+        text: false,
+        typing: false,
+        coordinates: true,
+        styleTab: true,
+        styledLine: false,
+        colorOnly: false,
+        levels: false,
+        anchor: false,
+        toolbarLine: true,
+        toolbarFill: false,
+        toolbarText: 'none',
+        toolbarSize: false,
+        toolbarWidth: true,
+      });
+    }
+  });
+
+  it('read back as written, only with every one of their points', () => {
+    for (const tool of ELLIOTT_TOOLS) {
+      const count = TOOL_POINTS[tool];
+      const drawing = newDrawing('a', tool, at(count), null);
+      Object.assign(drawing.style, {
+        color: '#ABCDEF',
+        width: 4,
+        lineVisible: false,
+        degree: 'minute',
+      });
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: at(count - 1) })).toBeNull();
+      expect(parseDrawing({ ...drawing, points: at(count + 1) })).toBeNull();
+      // They have no line style: one a file gives them reads as solid.
+      expect(parseDrawingStyle({ lineStyle: 'dashed' }, tool).lineStyle).toBe('solid');
+    }
+  });
+
+  it('read a degree there isn’t, or none, as Intermediate', () => {
+    for (const degree of ['Minor', 'grand supercycle', 8, null, undefined]) {
+      expect(parseDrawingStyle({ degree }, 'elliott-impulse-wave').degree).toBe('intermediate');
+    }
+    for (const degree of ELLIOTT_DEGREES) {
+      expect(parseDrawingStyle({ degree }, 'elliott-impulse-wave').degree).toBe(degree);
+    }
+  });
+
+  it('take Line color on their lines and labels, one color, and Line thickness', () => {
+    for (const tool of ELLIOTT_TOOLS) {
+      const drawing = newDrawing('a', tool, at(TOOL_POINTS[tool]), null);
+      const { style } = drawing;
+      expect(recolorDrawing(drawing, '#FF0000').style).toEqual({ ...style, color: '#FF0000' });
+      expect(withLineWidth(style, tool, 3)).toEqual({ ...style, width: 3 });
+    }
+  });
+
+  it('came with protocol 38', () => {
+    expect(PROTOCOL_VERSION).toBe(38);
   });
 });

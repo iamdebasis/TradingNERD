@@ -6,6 +6,7 @@ import {
   CHANNEL_TOOLS,
   CONTENT_TOOLS,
   type DrawingTool,
+  ELLIOTT_TOOLS,
   FIB_TOOLS,
   GANN_TOOLS,
   isAnnotationTool,
@@ -13,7 +14,7 @@ import {
   isGeometricTool,
   isIconTool,
   isMeasurerTool,
-  isPatternTool,
+  isPatternGroupTool,
   LINE_TOOLS,
   MEASURER_TOOLS,
   PATTERN_TOOLS,
@@ -160,10 +161,13 @@ const FIB_SECTIONS: readonly ToolSection[] = [
 ];
 
 /**
- * The Patterns' menu: its Chart patterns section, in TradingView's order (the user's screenshot of
- * 27 December 2026; D8a). Its Elliott waves and Cycles sections are D8's next steps.
+ * The Patterns' menu: its Chart patterns (D8a) and Elliott waves (D8b) sections, in TradingView's
+ * order (the user's screenshot of 27 December 2026). Its Cycles section is D8's last step.
  */
-const PATTERN_SECTIONS: readonly ToolSection[] = [{ name: 'Chart patterns', tools: PATTERN_TOOLS }];
+const PATTERN_SECTIONS: readonly ToolSection[] = [
+  { name: 'Chart patterns', tools: PATTERN_TOOLS },
+  { name: 'Elliott waves', tools: ELLIOTT_TOOLS },
+];
 
 /**
  * The Forecasting and measurement tools' menu: its Measurers section ("With measurers, you can
@@ -198,11 +202,12 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
 /**
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
  * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (its Fibonacci section's
- * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the patterns (the chart patterns, D8a),
- * the forecasting and measurement tools (the Measurers, D6a), the geometric shapes (Brushes, Arrows
- * and Shapes, D4a to D4c) and the annotation tools (the Text, D5a; the notes, D5b; the Table and
- * Signpost, D5c), each group's button holding its last choice and a tab opening its menu; the Icons
- * group (D5d1), its button placing the emoji or icon last picked and its tab opening its panel;
+ * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the patterns (the chart patterns, D8a;
+ * the Elliott waves, D8b), the forecasting and measurement tools (the Measurers, D6a), the
+ * geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the Text,
+ * D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last choice
+ * and a tab opening its menu; the Icons group (D5d1), its button placing the emoji or icon last
+ * picked and its tab opening its panel;
  * Measure, Zoom in, and Zoom out while there's a view to go back to (D6a); then the magnet (weak or
  * strong), Keep drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide
  * indicators, Hide all: D3c3) and Remove objects.
@@ -235,7 +240,7 @@ export function DrawingToolbar() {
   const drawingFib = isFibOrGannTool(tool);
   const FibIcon = TOOL_ICONS[fibTool];
   const patternTool = prefs.patternTool;
-  const drawingPattern = isPatternTool(tool);
+  const drawingPattern = isPatternGroupTool(tool);
   const PatternIcon = TOOL_ICONS[patternTool];
   const measurerTool = prefs.measurerTool;
   const drawingMeasurer = isMeasurerTool(tool);

@@ -1546,7 +1546,9 @@ export class ChartController {
        * A fan's or a Pitchfan's bands, lines and texts in the order they're painted (D7c): a
        * line's own width and style, a text's place; the round Fib tools' curves, by the ends of
        * each part that shows, and the bands between them (D7d); a chart pattern's dotted lines,
-       * zigzag and labels, each label's box and what it says (D8a); null for any other drawing.
+       * zigzag and labels, each label's box and what it says (D8a); an Elliott wave's line and
+       * labels, each label's circle, if it has one, and its middle (D8b); null for any other
+       * drawing.
        */
       steps:
         | (
@@ -1562,6 +1564,14 @@ export class ChartController {
                 value: string;
                 color: string;
                 textColor: string;
+                font: string;
+              }
+            | {
+                mark: string;
+                middle: Pt;
+                circle: { left: number; top: number; right: number; bottom: number } | null;
+                shown: boolean;
+                color: string;
                 font: string;
               }
           )[]
@@ -1712,6 +1722,18 @@ export class ChartController {
                   value: field.lines[0] ?? '',
                   color,
                   textColor: field.color,
+                  font: field.font,
+                };
+              }
+              if ('mark' in step) {
+                const { field, start } = step.mark;
+                const { left, top, width, height } = field;
+                return {
+                  mark: field.lines[0] ?? '',
+                  middle: move({ x: left + width / 2, y: top + height / 2 }),
+                  circle: field.box && frame(field.box),
+                  shown: !start || this.drawings.showsHandles(shape.drawing),
+                  color: field.color,
                   font: field.font,
                 };
               }

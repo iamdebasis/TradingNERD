@@ -29,7 +29,8 @@ import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
  * (§11, item 296). An XABCD's, a Cypher's, a Triangle's and a Head and shoulders pattern's,
  * Templates, Line color, Background, Text color (its labels'), the thickness, no Line style (its
  * Help Center images, 2025 and 2026; D8a); an ABCD's and a Three drives', which have no background,
- * the same without it (their toolbars aren't seen: provisional §11).
+ * the same without it (their toolbars aren't seen: provisional §11). An Elliott wave's, Templates,
+ * Line color and the thickness (a video's still, SPEC §4.55; D8b).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */

@@ -16,6 +16,7 @@ import {
   hasAnyPoints,
   isBrushTool,
   isClickTool,
+  isElliottTool,
   isEmoji,
   isFibOrGannTool,
   isFibPriceTool,
@@ -29,7 +30,7 @@ import {
   isLineTool,
   isMeasurerTool,
   isNoteTool,
-  isPatternTool,
+  isPatternGroupTool,
   isPitchforkTool,
   MAX_DRAWING_POINTS,
   MAX_WRAP_WIDTH,
@@ -40,7 +41,7 @@ import {
   newDrawingId,
   newGlyph,
   newTable,
-  type PatternTool,
+  type PatternGroupTool,
   type Resolution,
   SIGNPOST_POSITION,
   sameCell,
@@ -150,6 +151,7 @@ import {
 } from './table';
 import {
   ADD_TEXT,
+  fieldRect,
   H_TEXT_INSET,
   isBlank,
   lineTextField,
@@ -165,6 +167,7 @@ import {
   verticalLineTextField,
 } from './textBox';
 import { TimeMap } from './timeMap';
+import { waveParts } from './waves';
 
 /**
  * The user's drawings on the chart (docs/SPEC.md §6.24, milestones D1 to D7a): which are drawn on
@@ -476,8 +479,13 @@ export interface PlacedShape {
    * drawings painted fills first, then lines.
    */
   steps: PaintStep[] | null;
-  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's to D8a's. */
+  /** The texts among its steps, which a click takes it by: a fan's labels (D7c), D7d's to D8b's. */
   labels: TextField[];
+  /**
+   * An Elliott wave's "0", at its start: shown, and taking a click, only while its handles show
+   * (D8b); null for any other drawing.
+   */
+  startLabel: TextField | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -1830,7 +1838,9 @@ export class DrawingEngine {
     // tools' (D7d), their bands never (TradingView's GIF: a click on one goes through to the
     // chart), and the Gann tools' (D7e), a box's and a square's bands taking a click as a
     // rectangle's background does and a fan's none (ours, provisional §11). A chart pattern's
-    // labels too, and its background as a shape's (D8a; ours, provisional §11).
+    // labels too, and its background as a shape's (D8a; ours, provisional §11). An Elliott wave's
+    // labels, which are all there is to take of one with its lines off, and its "0" while it shows
+    // (D8b; ours, provisional §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1842,7 +1852,10 @@ export class DrawingEngine {
         (shape.glyph !== null && onGlyph(shape.glyph, at)) ||
         (shape.levels?.some(({ texts }) => texts.label !== null && onField(texts.label, at)) ??
           false) ||
-        shape.labels.some((label) => onField(label, at))
+        shape.labels.some((label) => onField(label, at)) ||
+        (shape.startLabel !== null &&
+          this.showsHandles(shape.drawing) &&
+          onField(shape.startLabel, at))
       ) {
         return { id: shape.drawing.id, handle: null };
       }
@@ -2011,6 +2024,9 @@ export class DrawingEngine {
       // An emoji's or an icon's box (D5d1), an Image's (D5d2).
       (shape.glyph ? glyphTouches(shape.glyph, rect) : false) ||
       (shape.image ? rectsMeet(shape.image.box, rect) : false) ||
+      // An Elliott wave's labels, all that shows of one with its lines off (D8b; ours, §11).
+      (isElliottTool(shape.drawing.tool) &&
+        shape.labels.some((label) => rectsMeet(fieldRect(label), rect))) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -2322,7 +2338,7 @@ export class DrawingEngine {
   /**
    * The drawing being placed, as it would be: a three-point tool shows only its first line, in
    * its look, until its second point is down (the third would only echo the second; ours); a chart
-   * pattern shows what its points so far make (D8a).
+   * pattern and an Elliott wave show what their points so far make (D8a, D8b).
    */
   private preview(placing: Placing): Drawing {
     const { tool, points, key, index } = placing;
@@ -2344,8 +2360,11 @@ export class DrawingEngine {
     // (a video's stills of a square being placed, April 2026; D7e).
     if (isFibTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, 2), key);
     // A chart pattern shows all its points so far make, the pointer's among them (TradingView's
-    // videos of an XABCD pattern, a Triangle pattern and a Head and shoulders being placed; D8a).
-    if (isPatternTool(tool)) return this.newOf(PREVIEW_ID, tool, points.slice(0, index + 1), key);
+    // videos of an XABCD pattern, a Triangle pattern and a Head and shoulders being placed; D8a),
+    // and so does an Elliott wave (D8b).
+    if (isPatternGroupTool(tool)) {
+      return this.newOf(PREVIEW_ID, tool, points.slice(0, index + 1), key);
+    }
     const first = newDrawing(PREVIEW_ID, 'trend-line', points.slice(0, 2), key);
     const look = this.events.styleOf?.(tool) ?? defaultDrawingStyle(tool);
     first.style.color = look.color;
@@ -2386,6 +2405,7 @@ export class DrawingEngine {
       levels: null,
       steps: null,
       labels: [],
+      startLabel: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2408,7 +2428,7 @@ export class DrawingEngine {
     if (isMeasurerTool(tool)) return own ? this.rangeShape(shape) : null;
     if (isFibTool(tool)) return own ? this.fibShape(shape, tool) : null;
     if (isGannTool(tool)) return own ? this.gannShape(shape, tool) : null;
-    if (isPatternTool(tool)) return own ? this.patternShape(shape, tool) : null;
+    if (isPatternGroupTool(tool)) return own ? this.patternShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
     }
@@ -2628,10 +2648,11 @@ export class DrawingEngine {
   }
 
   /**
-   * A chart pattern on its own pane (D8a, patterns.ts): it marks each of its points on the axes
-   * while selected. With them all still in one place as it's placed, only its handles.
+   * A chart pattern (D8a, patterns.ts) or an Elliott wave (D8b, waves.ts) on its own pane: it marks
+   * each of its points on the axes while selected. With them all still in one place as it's placed,
+   * only its handles.
    */
-  private patternShape(shape: PlacedShape, tool: PatternTool): PlacedShape | null {
+  private patternShape(shape: PlacedShape, tool: PatternGroupTool): PlacedShape | null {
     if (shape.points.some((point) => point === null)) return null;
     const points = shape.points as Pt[];
     const { drawing, size } = shape;
@@ -2639,14 +2660,15 @@ export class DrawingEngine {
       shape.handles = points.map((at, point) => ({ ...at, point, square: false }));
       return shape;
     }
-    const parts = patternParts(tool, {
+    const place = {
       points,
       prices: drawing.points.map((point) => point.price),
       style: drawing.style,
       size,
       family: this.family(),
       measure: this.measure,
-    });
+    };
+    const parts = isElliottTool(tool) ? waveParts(tool, place) : patternParts(tool, place);
     if (!parts) return null;
     this.takeParts(shape, parts);
     return shape;
@@ -2767,6 +2789,7 @@ export class DrawingEngine {
     shape.bodies = parts.bodies ?? [];
     shape.steps = parts.steps ?? null;
     shape.labels = parts.labels ?? [];
+    shape.startLabel = parts.startLabel ?? null;
     if (parts.arrows) shape.arrows = parts.arrows;
   }
 
@@ -4186,14 +4209,14 @@ function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
  * Points that make nothing to see or take, so nothing is drawn: a line's two, or a channel's
  * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
  * fewer than two of a drawing of any number of points, or all of them in one place (D4b), as a
- * chart pattern's (D8a). Never a note's.
+ * chart pattern's (D8a) and an Elliott wave's (D8b). Never a note's.
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
   // A note shows its box, label or balloon wherever its points are, in one place too (D5b).
   if (isNoteTool(tool)) return false;
   if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
-  if (isPatternTool(tool)) return points.every((point) => samePoint(point, a));
+  if (isPatternGroupTool(tool)) return points.every((point) => samePoint(point, a));
   if (points.length < 2) return false;
   if (tool === 'regression-trend') return a?.time === b?.time;
   if (isPitchforkTool(tool) || tool === 'pitchfan' || tool === 'triangle') {
@@ -4229,12 +4252,12 @@ function shift45(tool: DrawingTool): boolean {
   // list has the fan, but not the time tools or the Pitchfan; D7d: it has the Fib circles, whose
   // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge), nor the Gann
   // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
-  // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns (D8a: that
-  // list has none either).
+  // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns and the
+  // Elliott waves (D8a, D8b: that list has none either).
   if (
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
-    isPatternTool(tool) ||
+    isPatternGroupTool(tool) ||
     (isFibOrGannTool(tool) && tool !== 'fib-speed-resistance-fan') ||
     tool === 'table' ||
     tool === 'signpost'

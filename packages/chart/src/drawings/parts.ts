@@ -121,7 +121,10 @@ export interface DotsStep {
   start: number;
 }
 
-/** A solid line of many points, its corners round, in one look (a chart pattern's zigzag, D8a). */
+/**
+ * A solid line of many points, its corners round, in one look: a chart pattern's zigzag (D8a), an
+ * Elliott wave's line (D8b).
+ */
 export interface PathStep extends ShapePath {
   color: string;
   width: number;
@@ -135,11 +138,21 @@ export interface LabelStep {
 }
 
 /**
+ * An Elliott wave's number or letter (D8b): one line of text round its middle, with a circle round
+ * it where its degree has one (the field's `box`, the square the circle fills), in one color.
+ */
+export interface MarkStep {
+  field: TextField;
+  /** Its start's "0": painted, and taken by a click, only while its handles show. */
+  start: boolean;
+}
+
+/**
  * One step of a drawing painted in an order of its own: a line, a filled area or a text (D7c), a
  * curve or the band between two (D7d). In TradingView's fans a band lies over the line before it
  * and under its own, so no one order of all the bands and all the lines gives their look; its
  * circles' and arcs' bands and rings lie as those do. A chart pattern's dotted lines, zigzag and
- * labels are steps too (D8a).
+ * labels are steps too (D8a), and an Elliott wave's line and labels (D8b).
  */
 export type PaintStep =
   | { line: LookLine }
@@ -149,7 +162,8 @@ export type PaintStep =
   | { band: BandStep }
   | { dots: DotsStep }
   | { path: PathStep }
-  | { label: LabelStep };
+  | { label: LabelStep }
+  | { mark: MarkStep };
 
 export interface ShapeParts {
   lines: [Pt, Pt][];
@@ -170,8 +184,10 @@ export interface ShapeParts {
   arcs?: LookArc[];
   /** What to paint, in its order, in place of the lines and fills above (D7c's fans, D7d, D7e). */
   steps?: PaintStep[];
-  /** The texts among its steps, where a click takes the drawing (D7c's fan's, D7d's, D8a's). */
+  /** The texts among its steps, where a click takes the drawing (D7c's fan's to D8b's waves'). */
   labels?: TextField[];
+  /** An Elliott wave's "0", where a click takes it only while its handles show (D8b). */
+  startLabel?: TextField | null;
 }
 
 /** The upper and lower of two lines on screen, by where they are halfway across the first. */

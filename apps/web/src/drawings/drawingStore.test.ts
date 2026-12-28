@@ -7,6 +7,7 @@ import {
   type DrawingsRemoved,
   type DrawingTool,
   defaultDrawingStyle,
+  ELLIOTT_TOOLS,
   FIB_TOOLS,
   GANN_TOOLS,
   type GroupItem,
@@ -1858,6 +1859,20 @@ describe('the left toolbar’s state', () => {
     // Another group's tool isn't taken as a pattern, nor a pattern as another group's.
     expect(sanitizeToolbar({ patternTool: 'triangle' }).patternTool).toBe('xabcd-pattern');
     expect(sanitizeToolbar({ shapeTool: 'triangle-pattern' }).shapeTool).toBe('rectangle');
+  });
+
+  it('remembers an Elliott wave as the patterns’ choice too (D8b)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    for (const tool of ELLIOTT_TOOLS) {
+      store.setTool(tool);
+      expect(store.get().prefs.patternTool).toBe(tool);
+      expect(sanitizeToolbar({ patternTool: tool }).patternTool).toBe(tool);
+    }
+    expect(new DrawingStore(new FakeGateway()).get().prefs.patternTool).toBe(
+      'elliott-triple-combo-wave',
+    );
+    // A wave isn't another group's.
+    expect(sanitizeToolbar({ lineTool: 'elliott-impulse-wave' }).lineTool).toBe('trend-line');
   });
 
   it('keeps a brush or a path as the geometric shapes’ choice too (D4b)', () => {

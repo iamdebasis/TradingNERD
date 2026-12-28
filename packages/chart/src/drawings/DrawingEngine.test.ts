@@ -6,6 +6,7 @@ import {
   type DrawingText,
   type DrawingTool,
   defaultDrawingStyle,
+  ELLIOTT_TOOLS,
   GANN_ARCS,
   GANN_FANS,
   GANN_TOOLS,
@@ -5518,6 +5519,216 @@ describe('the chart patterns (D8a)', () => {
         drag(from, [from[0] + 30, from[1] + 20]);
         const points = lastEdit()[0]?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
         expect(points).toEqual(ZIGZAG.slice(0, 5).map(([bar, price]) => [bar + 3, price - 20]));
+      }
+    });
+  });
+});
+
+describe('the Elliott waves (D8b)', () => {
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const hit = (x: number, y: number) => engine.hitTest(0, x, y);
+  const written = (id: string, pane = 0) => shapeOn(id, pane).labels.map((label) => label.lines[0]);
+  /** Bars 10, 20 … 60 and their prices, a zigzag up: at (105, 400), (205, 200), (305, 300) … */
+  const ZIGZAG: [number, number][] = [
+    [10, 100],
+    [20, 300],
+    [30, 200],
+    [40, 400],
+    [50, 300],
+    [60, 450],
+  ];
+  const pixels = ZIGZAG.map(([bar, price]): [number, number] => [bar * 10 + 5, 500 - price]);
+  const count = (tool: (typeof ELLIOTT_TOOLS)[number]) =>
+    tool === 'elliott-correction-wave' || tool === 'elliott-double-combo-wave' ? 4 : 6;
+  const wave = (tool: (typeof ELLIOTT_TOOLS)[number] = 'elliott-impulse-wave') =>
+    given('w', tool, ZIGZAG.slice(0, count(tool)));
+  const bare = () => {
+    const drawing = wave();
+    drawing.style.lineVisible = false;
+    return drawing;
+  };
+
+  describe('placing', () => {
+    it('places each with a click for its start and one for each wave', () => {
+      for (const tool of ELLIOTT_TOOLS) {
+        engine.setSettings({ tool });
+        const before = edits.length;
+        for (const [x, y] of pixels.slice(0, count(tool) - 1)) click(x, y);
+        expect(edits).toHaveLength(before);
+        click(...(pixels[count(tool) - 1] as [number, number]));
+        expect(lastEdit().at(-1)).toMatchObject({
+          tool,
+          points: ZIGZAG.slice(0, count(tool)).map(([bar, price]) => ({ time: at(bar), price })),
+        });
+        expect(engine.debug().placing).toBeNull();
+      }
+      expect(toolDone).toBe(5);
+    });
+
+    it('shows what its points so far and the pointer’s make, its 0 with them', () => {
+      engine.setSettings({ tool: 'elliott-impulse-wave' });
+      click(105, 400);
+      // Its two points in one place: its handles alone.
+      expect(shapeOn('preview')).toMatchObject({ steps: null, labels: [], startLabel: null });
+      expect(shapeOn('preview').handles).toHaveLength(2);
+      engine.pointerMove(input(205, 200), false);
+      expect(written('preview')).toEqual(['(1)']);
+      expect(shapeOn('preview').startLabel?.lines).toEqual(['(0)']);
+      expect(engine.showsHandles(shapeOn('preview').drawing)).toBe(true);
+      click(205, 200);
+      engine.pointerMove(input(305, 300), false);
+      expect(written('preview')).toEqual(['(1)', '(2)']);
+      expect(shapeOn('preview').paths[0]?.points).toHaveLength(3);
+      expect(shapeOn('preview').handles).toHaveLength(3);
+    });
+
+    it('is in its tool’s last look as it’s placed: its degree, its lines off', () => {
+      const last = defaultDrawingStyle('elliott-correction-wave');
+      last.degree = 'minuette';
+      last.lineVisible = false;
+      engine = new DrawingEngine(host, { styleOf: () => last });
+      engine.setSettings({ tool: 'elliott-correction-wave' });
+      click(105, 400);
+      engine.pointerMove(input(205, 200), false);
+      expect(written('preview')).toEqual(['(a)']);
+      expect(shapeOn('preview').paths).toEqual([]);
+    });
+
+    it('keeps none whose points are all in one place', () => {
+      engine.setSettings({ tool: 'elliott-double-combo-wave' });
+      for (let i = 0; i < 4; i++) click(105, 400);
+      expect(edits).toEqual([]);
+      expect(engine.debug().placing).toBeNull();
+    });
+
+    it('holds none with Shift, and takes the magnet’s prices', () => {
+      engine.setSettings({ tool: 'elliott-impulse-wave' });
+      click(105, 400);
+      engine.pointerMove(input(305, 390, { shift: true }), false);
+      expect(engine.debug().placing?.points[1]).toEqual({ time: at(30), price: 110 });
+      engine.cancel();
+      engine.setSettings({ tool: 'elliott-impulse-wave', magnetOn: true, magnet: 'strong' });
+      // Bar 10's high is 120 and bar 20's low 110.
+      click(105, 375);
+      click(205, 392);
+      expect(engine.debug().placing?.points.slice(0, 2)).toEqual([
+        { time: at(10), price: 120 },
+        { time: at(20), price: 110 },
+      ]);
+    });
+  });
+
+  it('marks each of its points on the axes, with a handle on each', () => {
+    for (const tool of ELLIOTT_TOOLS) {
+      engine.setDrawings([wave(tool)]);
+      const { axis, axisLabels, handles } = shapeOn('w');
+      const own = pixels.slice(0, count(tool));
+      expect(axisLabels).toBe(true);
+      expect(axis.map(({ x, y }) => [x, y])).toEqual(own);
+      expect(handles.map(({ x, y, square }) => [x, y, square])).toEqual(
+        own.map(([x, y]) => [x, y, false]),
+      );
+    }
+  });
+
+  it('stands on the pane it was drawn in, its labels by its own prices there', () => {
+    const points = [20, 80, 50, 70].map((price, i) => ({ time: at(10 + 10 * i), price }));
+    engine.setDrawings([{ ...wave('elliott-correction-wave'), points, pane: 'rsi' }]);
+    expect(engine.shapes(0)).toEqual([]);
+    expect(written('w', 1)).toEqual(['(A)', '(B)', '(C)']);
+  });
+
+  describe('clicks', () => {
+    it('take one by its lines and its labels, not between them', () => {
+      engine.setDrawings([wave()]);
+      // On its first line; on (1), over its point; on (2), under its.
+      expect([hit(155, 300), hit(205, 179), hit(305, 321)]).toEqual(
+        Array(3).fill({ id: 'w', handle: null }),
+      );
+      // Past (1), and in the bend between two lines.
+      expect([hit(205, 165), hit(205, 240)]).toEqual([null, null]);
+    });
+
+    it('take one with its lines off by its labels, and by its points once it’s hovered', () => {
+      engine.setDrawings([bare()]);
+      expect([hit(155, 300), hit(105, 400)]).toEqual([null, null]);
+      expect(hit(205, 179)).toEqual({ id: 'w', handle: null });
+      engine.pointerMove(input(205, 179), false);
+      expect(hit(105, 400)).toEqual({ id: 'w', handle: 0 });
+      click(205, 179);
+      expect(engine.debug().selection).toEqual(['w']);
+    });
+
+    it('take it by its 0 only while that shows: hovered or selected, and not locked', () => {
+      engine.setDrawings([wave()]);
+      expect(hit(105, 421)).toBeNull();
+      engine.pointerMove(input(155, 300), false);
+      expect(hit(105, 421)).toEqual({ id: 'w', handle: null });
+      engine.pointerMove(input(600, 420), false);
+      expect(hit(105, 421)).toBeNull();
+      engine.select(['w']);
+      expect(hit(105, 421)).toEqual({ id: 'w', handle: null });
+      engine.setDrawings([{ ...wave(), locked: true }]);
+      engine.select([]);
+      engine.pointerMove(input(155, 300), false);
+      expect(hit(105, 421)).toBeNull();
+    });
+
+    it('take it by the whole of its label’s circle', () => {
+      const circled = wave();
+      circled.style.degree = 'supermillennium';
+      engine.setDrawings([circled]);
+      // (1)'s circle: 36 px across, its middle 28 px over the point.
+      expect(hit(205 + 15, 172 - 15)).toEqual({ id: 'w', handle: null });
+      expect(hit(205 + 20, 172)).toBeNull();
+    });
+
+    it('take it in a ⌘ box round one of its labels alone, its lines off', () => {
+      engine.setDrawings([bare()]);
+      drag([190, 165], [220, 190], { mod: true });
+      expect(engine.debug().selection).toEqual(['w']);
+      engine.select([]);
+      drag([230, 165], [260, 190], { mod: true });
+      expect(engine.debug().selection).toEqual([]);
+    });
+  });
+
+  describe('drags', () => {
+    const moved = () => lastEdit()[0]?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+
+    it('move the point whose handle is dragged alone, Shift or not', () => {
+      for (const shift of [false, true]) {
+        engine.setDrawings([wave()]);
+        engine.select(['w']);
+        drag([505, 200], [525, 180], { shift });
+        expect(moved()).toEqual(ZIGZAG.map((point, i) => (i === 4 ? [52, 320] : point)));
+      }
+    });
+
+    it('put a label on its point’s other side once it’s dragged past the one before it', () => {
+      engine.setDrawings([wave()]);
+      engine.select(['w']);
+      drag([205, 200], [205, 450]);
+      engine.setDrawings(lastEdit());
+      const [one, two] = shapeOn('w').labels;
+      expect([one?.top, two?.top]).toEqual([450 + 21 - 9, 300 - 21 - 9]);
+      expect(shapeOn('w').startLabel?.top).toBe(400 - 21 - 9);
+    });
+
+    it('move it whole by a line or a label, its 0 too', () => {
+      for (const from of [
+        [155, 300],
+        [205, 179],
+        [105, 421],
+      ] as [number, number][]) {
+        engine.setDrawings([wave()]);
+        engine.select(['w']);
+        drag(from, [from[0] + 30, from[1] + 20]);
+        expect(moved()).toEqual(ZIGZAG.map(([bar, price]) => [bar + 3, price - 20]));
       }
     });
   });

@@ -3,6 +3,7 @@ import {
   cutSegment,
   drawField,
   drawLabelBox,
+  drawMark,
   drawRangeLabel,
   fillArea,
   fillBand,
@@ -541,5 +542,52 @@ describe('a chart pattern’s dotted line and label (D8a)', () => {
     const none = recorder(2);
     drawLabelBox(none.ctx, { field: { ...field, box: null }, color: '#2962FF' });
     expect(none.calls).toEqual([]);
+  });
+});
+
+describe('an Elliott wave’s number or letter (D8b)', () => {
+  /** A context at a scale that writes down what it's told. */
+  function recorder(scale: number) {
+    const calls: string[] = [];
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      lineWidth: 0,
+      getTransform: () => ({ a: scale, d: scale }),
+      save() {},
+      restore() {},
+      beginPath() {},
+      setLineDash() {},
+      arc: (...to: number[]) => calls.push(`arc ${to.slice(0, 3).join(' ')}`),
+      stroke: () => calls.push(`stroke ${ctx.strokeStyle} ${ctx.lineWidth}`),
+      fillText(text: string, x: number, y: number) {
+        const { font, fillStyle, textAlign, textBaseline } = ctx;
+        calls.push(`text ${text} ${x} ${y} ${font} ${fillStyle} ${textAlign} ${textBaseline}`);
+      },
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+  }
+  const field = plainField('(3)', { left: 90, top: 70.3, width: 21 }, '18px x', 18, '#3D85C6');
+
+  it('stands 0.36 of its size under its middle: 6.5 px at 18, as TradingView’s', () => {
+    const { ctx, calls } = recorder(2);
+    drawMark(ctx, { field, start: false });
+    // Its middle at 79.3: 6.48 px over its foot, 13 device px on a Mac's screen.
+    expect(calls).toEqual(['text (3) 100.5 85.78 18px x #3D85C6 center alphabetic']);
+  });
+
+  it('has its circle 1 px wide inside a square on whole device pixels, its text in its middle', () => {
+    // 22 px across, from 89.4 and 68.4: at 2 device px to one, from 89.5 and 68.5.
+    const box = { left: 89.4, top: 68.4, right: 111.4, bottom: 90.4 };
+    const { ctx, calls } = recorder(2);
+    drawMark(ctx, { field: { ...field, lines: ['3'], box }, start: false });
+    expect(calls).toEqual([
+      'arc 100.5 79.5 10.5',
+      'stroke #3D85C6 1',
+      'text 3 100.5 85.98 18px x #3D85C6 center alphabetic',
+    ]);
   });
 });
