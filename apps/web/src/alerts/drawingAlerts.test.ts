@@ -3,8 +3,11 @@ import {
   type Drawing,
   type DrawingLevel,
   type DrawingPoint,
+  MarketSchedule,
   newDrawing,
+  sessionClock,
 } from '@tradingnerd/core';
+import { NYSE_2026 } from '@tradingnerd/core/testing';
 import {
   type ContextData,
   compileScript,
@@ -64,11 +67,11 @@ const daily = (closes: readonly number[]): Bar[] =>
   }));
 
 /** A feed of one symbol's daily bars, moved by hand: the runner's loader stand-in. */
-function fakeFeed(bars: Bar[], key: RequestKey = BTC) {
+function fakeFeed(bars: Bar[], key: RequestKey = BTC, clock = DEFAULT_SYMBOL.clock) {
   const held = bars;
   const ticker = key.symbol.slice(key.symbol.indexOf(':') + 1);
   let data: ContextData | 'invalid' = {
-    symbol: { ...DEFAULT_SYMBOL, tickerid: key.symbol, ticker, timeframe: key.timeframe },
+    symbol: { ...DEFAULT_SYMBOL, tickerid: key.symbol, ticker, timeframe: key.timeframe, clock },
     bars,
     live: true,
     fromListing: true,
@@ -246,6 +249,23 @@ describe('the alert runner, on a drawing alert', () => {
     // Monday 12th opens at 103: above the line's 102 there, one bar on (not 104, three days on).
     feed.openAt(T0 + 7 * DAY, 103);
     expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing Up trendline' }]);
+  });
+
+  it('a stock’s line drawn over a weekend ahead is where its chart draws it', () => {
+    // From Thursday (day 3) at 100 to Monday (day 7) at 120: two bars, so Friday's is 110. Were
+    // Saturday and Sunday bars, it would be 105.
+    const open = 14.5 * 3_600;
+    const at = (day: number, price: number) => ({ time: T0 + day * DAY + open, price });
+    const bars = daily([90, 90, 90, 90, 103]).map((b) => ({ ...b, time: b.time + open }));
+    const key: RequestKey = { symbol: 'NASDAQ:AAPL', timeframe: '1D' };
+    const feed = fakeFeed(bars, key, sessionClock(new MarketSchedule(NYSE_2026)));
+    const { r, fired } = runner(feed);
+    const line = condition('trend-line', 'crossing', [at(3, 100), at(7, 120)]);
+    r.setAlerts([def(line, { symbol: 'NASDAQ:AAPL' })]);
+    feed.tick(109);
+    expect(fired).toEqual([]);
+    feed.tick(111);
+    expect(fired).toHaveLength(1);
   });
 
   it('asks its loader for its bars back to a sloped drawing’s first point, and lets go when done', () => {

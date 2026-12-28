@@ -328,6 +328,8 @@ export interface IndicatorLayerOptions {
   runner?: ScriptRunner;
   /** A script's results came from its worker and were drawn: the scripts' state may have changed. */
   onScripts?: () => void;
+  /** Where a time (UTC seconds) is among the chart's bars and the coming ones: scripts' drawings. */
+  logicalOf?: (time: number) => number;
 }
 
 /** One indicator's values on a bar, in its definition's plot order (NaN where none shows). */
@@ -417,6 +419,7 @@ export class IndicatorLayer {
   private feed: PagingFeed | undefined;
   private readonly runner: ScriptRunner | undefined;
   private readonly onScripts: (() => void) | undefined;
+  private readonly logicalOf: (time: number) => number;
 
   /**
    * `priceSeries`: the chart's own bars, on the price pane's scale. An overlay script's drawings
@@ -435,6 +438,7 @@ export class IndicatorLayer {
     this.font = font;
     this.runner = options.runner;
     this.onScripts = options.onScripts;
+    this.logicalOf = options.logicalOf ?? (() => Number.NaN);
   }
 
   /** The chart's symbol, and what scripts know of it; runs start over with it at the next setBars. */
@@ -1820,7 +1824,7 @@ export class IndicatorLayer {
     view.drawings?.update(
       stopped ? EMPTY_DRAWINGS : (view.script?.run.drawings ?? EMPTY_DRAWINGS),
       {
-        times: this.times,
+        logicalOf: this.logicalOf,
         bars: this.barExtent,
       },
     );

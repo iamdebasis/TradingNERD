@@ -5,6 +5,7 @@ import {
   type BarClock,
   type Drawing,
   type DrawingPoint,
+  FutureBars,
   formatResolution,
   imageFilesOf,
   isIntraday,
@@ -107,6 +108,8 @@ export const DEFAULT_BAR_SPACING = 6;
  */
 export const SCRIPT_PAGE_BARS = 5_000;
 export const DEFAULT_RIGHT_OFFSET = 10;
+/** The coming bars' dates are put on the chart this many bars at a time (docs/SPEC.md §6.35). */
+const FUTURE_BARS = 250;
 /** TradingView's default price margins: 10% above the highest bar, 8% below the lowest. */
 const SCALE_MARGINS = { top: 0.1, bottom: 0.08 };
 /** A pane separator under the mouse: the library's own highlight (provisional, §11). */
@@ -430,6 +433,8 @@ export class ChartController {
   private layoutFrame = 0;
   /** The chart's time for each bar: its UTC time shifted to the exchange's local clock. */
   private displayTimes: number[] = [];
+  /** The coming bars' times on the chart, after the last bar's: its dates ahead. */
+  private futureTimes: number[] = [];
   private instrument: ChartInstrument | null = null;
   /** Seconds to add to a UTC time for the exchange's local time, or null for UTC. */
   private shift: ((seconds: number) => number) | null = null;
@@ -482,6 +487,8 @@ export class ChartController {
         borderVisible: false,
         barSpacing: DEFAULT_BAR_SPACING,
         rightOffset: DEFAULT_RIGHT_OFFSET,
+        // A new bar takes the first of the dates ahead: the view still follows it.
+        allowShiftVisibleRangeOnWhitespaceReplacement: true,
         minBarSpacing: 0.5,
         // Tick bars are numbered, not timed: label them with their first trade's time. Other
         // intervals keep the library's own labels (null).
@@ -548,6 +555,7 @@ export class ChartController {
     this.indicators = new IndicatorLayer(this.chart, theme, this.font, this.series, {
       ...(options.scriptRunner ? { runner: options.scriptRunner } : {}),
       onScripts: () => this.scriptsChanged(),
+      logicalOf: (time) => this.drawings.logicalOf(time),
     });
     // Zoom in's area is the chart's to zoom into (D6a).
     const events = options.drawings ?? {};
@@ -589,7 +597,10 @@ export class ChartController {
 
     const onCrosshairMove = (param: MouseEventParams<Time>) => this.onCrosshairMove(param);
     this.chart.subscribeCrosshairMove(onCrosshairMove);
-    const onRangeChange = (range: LogicalRange | null) => this.checkHistory(range);
+    const onRangeChange = (range: LogicalRange | null) => {
+      this.checkHistory(range);
+      this.reachAhead(range);
+    };
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(onRangeChange);
     // The price scale grows and shrinks with its labels: what's laid beside it, and its gear and
     // buttons, follow (D7f).
@@ -913,9 +924,17 @@ export class ChartController {
     let index = this.bars.length - 1;
     if (!last || bar.time > last.time) {
       const time = this.displayTime(bar.time, this.displayTimes.at(-1));
+      const reached = this.futureTimes.length;
+      const next = this.futureTimes[0] === time;
+      // The next bar dated ahead takes its date's place. Any other (after minutes without a
+      // trade): the dates go first, or those before it would stay as empty bars.
+      if (next) this.futureTimes.shift();
+      else if (reached > 0) this.anchor.setData(this.anchorData([]));
       this.bars.push(bar);
       this.displayTimes.push(time);
       this.series.update(toCandle(bar, time));
+      // As many dates ahead as the view had reached.
+      if (!next && this.datesBars()) this.setDatesAhead(Math.max(FUTURE_BARS, reached));
       change = 'new';
       index = this.bars.length - 1;
       this.drawings.barsChanged();
@@ -1164,6 +1183,12 @@ export class ChartController {
   /** Pane x of the bar at a logical index (whole bars only). */
   barX(index: number): number | null {
     return this.chart.timeScale().logicalToCoordinate(index as Logical);
+  }
+
+  /** The time scale's own time at a bar, the coming ones too; null where it has none (tests). */
+  timeAtBar(index: number): number | null {
+    const x = this.barX(index);
+    return x === null ? null : (this.chart.timeScale().coordinateToTime(x) as number | null);
   }
 
   /** Pane y of a price, or null when it's off-screen. */
@@ -1963,6 +1988,7 @@ export class ChartController {
       },
       bars: () => this.bars,
       resolution: () => this.instrument?.resolution ?? null,
+      clock: () => this.instrument?.clock ?? UTC_CLOCK,
       // A regression trend's older bars: the same pages back as scrolling loads. Asked once the
       // code that gave the chart its bars has finished, as the engine asks from inside setBars
       // and prependBars, before the app's session counts its load as done (a request then would
@@ -2329,8 +2355,9 @@ export class ChartController {
       candles.push(toCandle(bar, time));
     }
     this.displayTimes = times;
-    const first = candles[0];
-    const anchor = first ? [{ time: first.time }] : [];
+    // As many dates ahead as the view had reached.
+    this.futureTimes = this.datesAhead(Math.max(FUTURE_BARS, this.futureTimes.length));
+    const anchor = this.anchorData(this.futureTimes);
     if (prepended > 0) {
       // A page of older history: the candles first, while the anchor still holds the old first
       // time (so they aren't alone either). The library sees the first time move back and keeps
@@ -2401,6 +2428,47 @@ export class ChartController {
   private displayTime(time: number, previous: number | undefined): number {
     const local = this.shift ? this.shift(time) : time;
     return previous !== undefined && local <= previous ? previous + 1 : local;
+  }
+
+  /** Whether the coming bars have dates: not a tick chart's, which open with the trades. */
+  private datesBars(): boolean {
+    const unit = this.instrument?.resolution.unit;
+    return this.bars.length > 0 && unit !== undefined && unit !== 'tick';
+  }
+
+  /** The next `count` bars' times on the chart, by the market's clock. */
+  private datesAhead(count: number): number[] {
+    const times: number[] = [];
+    const last = this.bars.at(-1);
+    if (!last || !this.instrument || !this.datesBars()) return times;
+    const { clock = UTC_CLOCK, resolution } = this.instrument;
+    const coming = new FutureBars(clock, resolution, last.time);
+    let previous = this.displayTimes.at(-1);
+    for (let n = 1; n <= count; n++) {
+      previous = this.displayTime(coming.timeOf(n), previous);
+      times.push(previous);
+    }
+    return times;
+  }
+
+  /** The anchor's points, none with a value: the first bar's time, then the dates ahead. */
+  private anchorData(ahead: readonly number[]): { time: Time }[] {
+    const first = this.displayTimes[0];
+    if (first === undefined) return [];
+    return [first, ...ahead].map((time) => ({ time: time as Time }));
+  }
+
+  private setDatesAhead(count: number): void {
+    this.futureTimes = this.datesAhead(count);
+    this.anchor.setData(this.anchorData(this.futureTimes));
+  }
+
+  /** More dates ahead as the view goes further past the last bar. */
+  private reachAhead(range: LogicalRange | null): void {
+    if (!range || !this.datesBars()) return;
+    const need = Math.ceil(range.to) - (this.bars.length - 1);
+    if (need <= this.futureTimes.length) return;
+    this.setDatesAhead(Math.ceil(need / FUTURE_BARS + 1) * FUTURE_BARS);
   }
 
   private refreshLastPrice(): void {

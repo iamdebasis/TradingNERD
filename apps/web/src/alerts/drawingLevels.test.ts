@@ -1,4 +1,5 @@
-import type { Bar, DrawingPoint } from '@tradingnerd/core';
+import { type Bar, type DrawingPoint, MarketSchedule, sessionClock } from '@tradingnerd/core';
+import { NYSE_2026 } from '@tradingnerd/core/testing';
 import { describe, expect, it } from 'vitest';
 import type { AlertTool, DrawingCondition, DrawingOperator, PriceMove } from './alertModel';
 import {
@@ -68,6 +69,22 @@ describe('a drawing’s place on its alert’s bars', () => {
     expect(levels.at(T0)?.lower).toBeCloseTo(90);
     // Into the future, at the interval's length past the last bar.
     expect(levels.at(T0 + 12 * DAY)?.upper).toBeCloseTo(150);
+  });
+
+  it('a line drawn into the future is the same before and after its bars arrive', () => {
+    const clock = sessionClock(new MarketSchedule(NYSE_2026));
+    // From Friday 9 January to Friday the 16th, 5 bars later: a weekend between them. Bars are
+    // at the open, 09:30 in New York.
+    const open = 14.5 * 3_600;
+    const opens = weekdays(20).map((b) => bar(b.time + open));
+    const line = on('trend-line', [pt(T0 + 4 * DAY + open, 100), pt(T0 + 11 * DAY + open, 150)]);
+    // 100 on its Friday, then 10 more on each bar: 110 on Monday the 12th.
+    for (const count of [5, 6, 8, 10, 20]) {
+      const levels = new DrawingLevels(line, opens.slice(0, count), '1D', clock);
+      expect(levels.at(T0 + 4 * DAY + open)?.lower).toBeCloseTo(100);
+      expect(levels.at(T0 + 7 * DAY + open)?.lower).toBeCloseTo(110);
+      expect(levels.at(T0 + 9 * DAY + open)?.lower).toBeCloseTo(130);
+    }
   });
 
   it('a ray and an extended line are their whole line too', () => {

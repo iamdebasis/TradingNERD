@@ -1,29 +1,38 @@
-import type { Bar, Resolution } from '@tradingnerd/core';
+import { type Bar, type BarClock, FutureBars, type Resolution } from '@tradingnerd/core';
 
 /**
  * Where a drawing's anchor time sits among the chart's bars, as a logical index (docs/SPEC.md
  * §6.24). A drawing's points are bar times, so on the interval it was drawn on each lands on its
  * bar; on another interval a time between two bars lands between them, and a line's slope can
  * change, which TradingView calls expected (Help Center, Lines become non-parallel when
- * switching interval). Past the last bar, and before the first, times run on at the interval's
- * length, so a drawing reaches into the future as TradingView's do.
+ * switching interval). Past the last bar it sits among the coming bars, by the market's clock:
+ * a stock's skip weekends, holidays and closed hours, so a point placed ahead stays on its day
+ * as they arrive (§6.35). Before the first bar, times run on at the interval's length.
  */
 export class TimeMap {
   /** Each bar's time, UTC seconds, oldest first. */
   readonly times: readonly number[];
-  /** The interval, seconds: how far apart bars past the ends sit. */
+  /** The interval, seconds: how far apart the bars before the first sit, and a tick chart's ahead. */
   readonly step: number;
+  /** The coming bars; none for tick bars, which open with the trades, or without a clock. */
+  private readonly future: FutureBars | null;
 
   /** `times`: each bar's time in UTC seconds, oldest first; `step`: the interval, seconds. */
-  constructor(times: readonly number[], step: number) {
+  constructor(times: readonly number[], step: number, future: FutureBars | null = null) {
     this.times = times;
     this.step = step > 0 ? step : 60;
+    this.future = future;
   }
 
   /** The bars' times as the drawings use them: a tick bar's is its first trade's. */
-  static fromBars(bars: readonly Bar[], resolution: Resolution | null): TimeMap {
+  static fromBars(bars: readonly Bar[], resolution: Resolution | null, clock?: BarClock): TimeMap {
     const times = bars.map((bar) => (bar.start !== undefined ? bar.start / 1000 : bar.time));
-    return new TimeMap(times, stepOf(resolution, times));
+    const last = times.at(-1);
+    const future =
+      clock && resolution && resolution.unit !== 'tick' && last !== undefined
+        ? new FutureBars(clock, resolution, last)
+        : null;
+    return new TimeMap(times, stepOf(resolution, times), future);
   }
 
   get length(): number {
@@ -38,7 +47,7 @@ export class TimeMap {
     const end = times[last];
     if (first === undefined || end === undefined) return Number.NaN;
     if (time <= first) return (time - first) / step;
-    if (time >= end) return last + (time - end) / step;
+    if (time >= end) return last + (this.future?.barsTo(time) ?? (time - end) / step);
     // The last bar at or before the time.
     let lo = 0;
     let hi = last;
@@ -60,7 +69,8 @@ export class TimeMap {
     const end = times[last];
     if (first === undefined || end === undefined) return Number.NaN;
     if (logical <= 0) return first + logical * step;
-    if (logical >= last) return end + (logical - last) * step;
+    if (logical >= last)
+      return this.future?.timeOf(logical - last) ?? end + (logical - last) * step;
     const index = Math.floor(logical);
     const at = times[index] as number;
     const next = times[index + 1] as number;

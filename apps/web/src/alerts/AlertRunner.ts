@@ -451,7 +451,7 @@ export class AlertRunner {
     // A bar opened on a live update; a reload's lengths say nothing (older pages came in).
     const opened = !fresh && !reloaded && bars.length === w.length + 1;
     if (fresh || reloaded || bars.length !== w.length) {
-      w.levels = new DrawingLevels(condition, bars, def.interval);
+      w.levels = new DrawingLevels(condition, bars, def.interval, data.symbol.clock);
     }
     w.history = data.history;
     w.version = data.version;
