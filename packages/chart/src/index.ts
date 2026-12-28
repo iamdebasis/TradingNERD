@@ -24,6 +24,7 @@ export { gannRatio, gannRatioText } from './drawings/gannSquare';
 export type { ImageUrl } from './drawings/imagePictures';
 export type { MagnetMode } from './drawings/magnet';
 export { fieldBaseline } from './drawings/paint';
+export { UNKNOWN as UNKNOWN_NUMBER } from './drawings/positions';
 export {
   ADD_TEXT,
   isBlank,

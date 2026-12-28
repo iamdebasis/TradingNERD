@@ -11,6 +11,7 @@ import {
   type DrawingsRemoval,
   type DrawingTemplates,
   drawingsKey,
+  type ExchangeRates,
   type ExchangeSummary,
   evaluateFormula,
   type FlagState,
@@ -668,6 +669,10 @@ export interface MockMarket {
   readonly savedKeys: string[];
   /** Query of every symbol search, in order. */
   readonly searchRequests: URLSearchParams[];
+  /** What GET /api/rates answers, or null while the gateway can't get them (D9a). */
+  rates: ExchangeRates | null;
+  /** How many times it was asked. */
+  ratesAsked: number;
   /** Exchanges the mock says have live data (all five, unless a test takes one away). */
   readonly liveExchanges: Set<string>;
   /** What GET /api/stocks/key answers; by default a free-plan key is set. */
@@ -823,6 +828,8 @@ class MockGateway implements MockMarket {
   readonly savedLcwKeys: string[] = [];
   stockNow = STOCK_NOW;
   readonly searchRequests: URLSearchParams[] = [];
+  rates: ExchangeRates | null = { time: NOW, perDollar: { USD: 1, USDT: 1, EUR: 0.8, JPY: 150 } };
+  ratesAsked = 0;
   readonly liveExchanges = new Set(MOCK_EXCHANGES.map((exchange) => exchange.id));
   readonly watchlistSaves: Watchlist[] = [];
   flags: FlagState = structuredClone(DEFAULT_FLAG_STATE);
@@ -994,6 +1001,12 @@ class MockGateway implements MockMarket {
         },
       }),
     );
+    await this.page.route(/\/api\/rates$/, (route) => {
+      this.ratesAsked++;
+      return this.rates
+        ? route.fulfill({ json: this.rates })
+        : route.fulfill({ status: 502, json: { error: 'upstream_error', message: 'x' } });
+    });
     await this.page.route(/\/api\/flags$/, (route) => {
       if (route.request().method() !== 'PUT') return route.fulfill({ json: this.flags });
       const saved = this.saveFlags(route.request().postDataJSON());
@@ -1493,6 +1506,8 @@ class MockGateway implements MockMarket {
   }
 
   private accept(socket: WebSocketRoute): void {
+    // A page loaded again starts with none, as on the gateway: its last socket's went with it.
+    this.subscriptions.clear();
     this.socket = socket;
     this.openCount++;
     socket.send(

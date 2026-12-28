@@ -1,5 +1,5 @@
-import { type ScriptRunner, scriptInputs } from '@tradingnerd/chart';
-import type { Bar } from '@tradingnerd/core';
+import { type ScriptRunner, scriptInputs, UNKNOWN_NUMBER } from '@tradingnerd/chart';
+import { type Bar, type ExchangeRates, positionPnl, positionPnlAt } from '@tradingnerd/core';
 import {
   type CompileResult,
   type ContextData,
@@ -26,6 +26,7 @@ import {
   type PriceMove,
   PriceTrigger,
   PriceWatch,
+  positionInput,
   priceAlertText,
   TriggerState,
   takesCalls,
@@ -38,6 +39,7 @@ import {
   isSloped,
   verticalCrossed,
 } from './drawingLevels';
+import { HIT_WORDS, type HitOnBar, PositionWatch } from './positionWatch';
 
 /** The data alerts run on: the app's request loader, or a test's. */
 export interface AlertFeed extends RequestFeed {
@@ -55,7 +57,11 @@ export interface AlertRunnerOptions {
   makeFeed(callbacks: { onHistory(): void; onLive(): void }): AlertFeed;
   /** Compiles an alert's copy of its script (with the libraries it imports). */
   compile(source: string): CompileResult;
-  onFire(alert: AlertDef, message: string, time: number): void;
+  /**
+   * An alert triggered. `goesOn`: a position's entry was reached, and the alert keeps watching its
+   * target and its stop (D9a).
+   */
+  onFire(alert: AlertDef, message: string, time: number, goesOn?: boolean): void;
   /**
    * Why an alert can't run (its script's compile or runtime error, its symbol's stream refused);
    * null once it runs.
@@ -68,6 +74,10 @@ export interface AlertRunnerOptions {
    * alert never holds the page; without one, or when it gives none, the script runs here.
    */
   runner?: ScriptRunner;
+  /**
+   * What currencies are worth now, for a position whose account is in another than its symbol's.
+   */
+  rates?(): ExchangeRates | null;
   now?(): number;
 }
 
@@ -103,6 +113,8 @@ interface DrawingWatching {
   history: number;
   length: number;
   levels: DrawingLevels | null;
+  /** A position's three levels, in place of `levels` and `watch` (D9a). */
+  position: PositionWatch | null;
   watch: PriceWatch;
   /** The time of the bar the update before was on (barTime): where its price was measured. */
   lastBar: number | null;
@@ -131,6 +143,7 @@ const drawingRunKey = (def: AlertDef): string => {
     c.operator,
     c.points,
     // A Fib tool's levels: their prices are what it runs on, their texts aren't (D7b).
+    // A position's three are its points; its account only counts in its messages (D9a).
     c.fib ? [c.fib.reverse, c.fib.log, c.fib.levels.map((level) => level.coeff)] : null,
     def.trigger,
   ]);
@@ -342,7 +355,13 @@ export class AlertRunner {
   }
 
   /** An alert's message on a bar, its placeholders filled in; when empty, its own text. */
-  private barMessage(def: AlertDef, own: string, bar: Bar, now: number): string {
+  private barMessage(
+    def: AlertDef,
+    own: string,
+    bar: Bar,
+    now: number,
+    position?: PlaceholderContext['position'],
+  ): string {
     const template = def.message.trim() ? def.message : own;
     const symbol = def.symbol.toUpperCase();
     const colon = symbol.indexOf(':');
@@ -360,6 +379,7 @@ export class AlertRunner {
       },
       now,
       plots: [],
+      ...(position ? { position } : {}),
     });
   }
 
@@ -383,6 +403,7 @@ export class AlertRunner {
       history: -1,
       length: 0,
       levels: null,
+      position: null,
       watch: new PriceWatch(),
       lastBar: null,
       lastNow: null,
@@ -445,6 +466,10 @@ export class AlertRunner {
       else if (now < time * 1000) this.lookAt(w, time * 1000 - now);
       return;
     }
+    if (condition.position) {
+      this.advancePosition(w, data, now);
+      return;
+    }
     const fresh = w.levels === null;
     const reloaded = !fresh && data.history !== w.history;
     if (!fresh && !reloaded && data.version === w.version) return;
@@ -496,6 +521,44 @@ export class AlertRunner {
     const met = drawingConditionMet(w.condition.operator, move, before, band);
     if (!w.state.conditionFires(w.def.trigger, met, final, time, now)) return;
     this.fireDrawing(w, bar, now);
+  }
+
+  /**
+   * A position's look at its bars (positionWatch.ts): the first places it on them, and each after
+   * takes the levels the price reached since, its history reloading or not.
+   */
+  private advancePosition(w: DrawingWatching, data: ContextData, now: number): void {
+    const { def, condition } = w;
+    if (!w.position) {
+      w.position = new PositionWatch(condition, data.bars, def.interval, data.symbol.clock);
+    } else if (data.version === w.version && data.history === w.history) return;
+    w.version = data.version;
+    w.history = data.history;
+    for (const hit of w.position.update(data.bars)) this.firePosition(w, hit, now);
+  }
+
+  /**
+   * A position's level reached. Its message says which, at what price and what the trade has won
+   * or lost: at its entry, the price that reached it and its PnL there (TradingView's example has
+   * "price hits En at 54 … PnL: 3.38": Help Center, How to use long and short position drawing
+   * tools), and at its target or stop, that level's own (provisional, docs/SPEC.md §11 item 605).
+   */
+  private firePosition(w: DrawingWatching, { hit, bar }: HitOnBar, now: number): void {
+    const { def, condition } = w;
+    const kept = condition.position as NonNullable<DrawingCondition['position']>;
+    const rates = this.options.rates?.() ?? null;
+    const input = positionInput(condition, kept.account, { symbol: kept.symbol, rates });
+    if (!input) return;
+    const price = hit === 'entry' ? bar.close : input.levels[hit];
+    const pnl = positionPnlAt(input, price);
+    const own = drawingMessage(def.symbol, def.interval, condition);
+    const message = this.barMessage(def, own, bar, now, {
+      level: HIT_WORDS[hit],
+      price,
+      pnl: pnl === null ? UNKNOWN_NUMBER : positionPnl(pnl),
+    });
+    if (hit !== 'entry') w.done = true;
+    this.options.onFire(def, message, now, hit === 'entry');
   }
 
   private fireDrawing(w: DrawingWatching, bar: Bar, now: number): void {
@@ -561,7 +624,7 @@ export class AlertRunner {
 
   /**
    * Its loader keeps each alert's symbol and the contexts its script requests, and each drawing
-   * alert's bars, back to its sloped drawing's first point.
+   * alert's bars, back to its sloped drawing's first point, or to a position's left edge.
    */
   private want(): void {
     const used: RequestKey[] = [];
@@ -577,7 +640,7 @@ export class AlertRunner {
     for (const w of this.drawings.values()) {
       if (w.done) continue;
       used.push(w.key);
-      if (!isSloped(w.condition.tool)) continue;
+      if (!isSloped(w.condition.tool) && !w.condition.position) continue;
       const text = requestKeyText(w.key);
       const first = Math.min(...w.condition.points.map((p) => p.time));
       reaches.set(text, Math.min(reaches.get(text) ?? first, first));

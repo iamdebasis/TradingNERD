@@ -9,6 +9,7 @@ tradingNerd runs on one person's Mac, for that person only.
 | Goes to | What it carries | Why |
 |---|---|---|
 | Binance, Bybit, OKX, Coinbase, Kraken, Bitstamp | The symbols and intervals asked for; no key, no account | Prices and candles |
+| Coinbase's exchange rates (`api.coinbase.com`), D9a | One request for every currency's worth in US dollars, every ten minutes (every 30 seconds while it doesn't answer) and only while a Long or Short position's account is in another currency than its symbol's; never the account, its size or its currency; no key | A position's sums |
 | Binance's futures APIs (`fapi.binance.com`, `dapi.binance.com`) and its archive (`data.binance.vision`); Bybit (`api.bybit.com`) and OKX (`www.okx.com`), as for prices | The perpetuals asked for, and the days or times wanted; no key, no account | Open interest (P4): the `_OI` symbols scripts and charts ask for |
 | CoinGecko (`api.coingecko.com`, `pro-api.coingecko.com`, and the images at `coin-images.coingecko.com` and `assets.coingecko.com`) | The user's CoinGecko key (a request header), coin ids | Logos, CRYPTOCAP's coins |
 | Alpaca (`data.alpaca.markets`, `api.alpaca.markets`, `paper-api.alpaca.markets`, `stream.data.alpaca.markets`) | The user's Alpaca key ID and secret (request headers, the stream's sign-in), stock symbols | US stocks |

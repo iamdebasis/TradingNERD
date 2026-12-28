@@ -255,6 +255,10 @@
   cursor: pointer;
 }
 
+.statsOption input {
+  flex: none;
+}
+
 .statsOption:hover {
   background: var(--color-gutter);
 }
@@ -542,6 +546,37 @@
   display: flex;
   gap: 6px;
   width: 220px;
+}
+
+/*
+ * A position's Inputs (D9a), measured from TradingView's image of a Long position's (its Help
+ * Center, February 2026, at 1.347 image px a CSS px): the names 110 px wide, then two columns of
+ * 100 px fields 8 px apart, the rows 50 px from one to the next, a section's name 46 px of its own.
+ */
+.inputRow {
+  display: grid;
+  grid-template-columns: 110px 100px 100px;
+  gap: 0 8px;
+  align-items: center;
+  height: 50px;
+}
+
+/* The gap's 8 px are in the names' 110. */
+.inputRow > :first-child {
+  margin-right: -8px;
+}
+
+.inputRow input[aria-invalid="true"] {
+  border-color: var(--color-down);
+}
+
+.inputSection {
+  margin: 22px 0 8px;
+}
+
+/* QTY precision stands 14 px apart from the rows over it. */
+.inputLast {
+  margin-top: 14px;
 }
 
 /* The settings dialog's level rows: a check, the coefficient, then its line. */

@@ -37,6 +37,7 @@ import {
   FIB_TIME_ZONE_LEVELS,
   FIB_TOOLS,
   FIB_WEDGE_LEVELS,
+  FORECASTING_TOOLS,
   GANN_ANGLES,
   GANN_ARCS,
   GANN_BOX_LEVELS,
@@ -64,6 +65,7 @@ import {
   isFibRoundTool,
   isFibTimeTool,
   isFibTool,
+  isForecastGroupTool,
   isGannSquareTool,
   isGannTool,
   isGeometricTool,
@@ -74,10 +76,10 @@ import {
   isNoteTool,
   isPatternGroupTool,
   isPatternTool,
+  isPositionTool,
   isShapeTool,
   layoutDrawingOf,
   levelName,
-  levelPoints,
   levelText,
   MAX_DRAWING_NAME,
   MAX_DRAWING_POINTS,
@@ -112,6 +114,7 @@ import {
   recolorDrawing,
   SHAPE_TOOLS,
   sameDrawing,
+  settledPoints,
   stampDrawings,
   TOOL_NAMES,
   TOOL_OPTIONS,
@@ -127,6 +130,7 @@ import {
 } from './drawings.ts';
 import { styleWithoutText } from './drawingTemplates.ts';
 import { BARS, OLDER } from './paintOrder.ts';
+import { DEFAULT_POSITION, MIN_POSITION_NUMBER } from './positions.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
 import { parseResolution } from './resolution.ts';
 
@@ -853,6 +857,7 @@ describe('the geometric shapes (D4a)', () => {
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
       ...CYCLE_TOOLS,
+      ...FORECASTING_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1340,11 +1345,11 @@ describe('the Text (D5a)', () => {
     // D5b's notes with text: always (a Note's and a Pin's toolbars in TradingView's images of 2025
     // and 2026; the others' provisional §11), a size on a Pin's ("14", its image of 2026).
     // D5c's Table's too (its images of September 2025), not a Signpost's, whose text has no color.
-    // D6a's measurers' too (TradingView's images of August 2026), and D8a's chart patterns'
-    // (videos' stills of 2024 to 2026).
+    // D6a's measurers' too (TradingView's images of August 2026), D8a's chart patterns'
+    // (videos' stills of 2024 to 2026) and D9a's positions' (TradingView's video of August 2026).
     const noted = ['note', 'price-note', 'pin', 'table', 'callout', 'comment', 'price-label'];
     const lines = LINES_TYPED_ON.filter((tool) => tool !== 'arrow');
-    const labeled = [...PATTERN_TOOLS, ...MEASURER_TOOLS];
+    const labeled = [...PATTERN_TOOLS, ...FORECASTING_TOOLS, ...MEASURER_TOOLS];
     expect(rule('always')).toEqual([...lines, ...labeled, 'arrow', 'text', ...noted]);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
     expect(rule('none')).toHaveLength(
@@ -1371,12 +1376,14 @@ describe('the Text (D5a)', () => {
     // Center, Date and price range drawing tools, and its images of August 2026); nor D7e's Gann
     // squares (the Charting Library's properties: a color and a width for each of their lines),
     // and D8a's chart patterns (the same properties, their dialogs' images and videos' stills),
-    // nor D8b's Elliott waves (the same).
+    // nor D8b's Elliott waves (the same), nor D9a's positions ("the color and thickness of the
+    // line": its Help Center, Long position).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'gann-square-fixed',
       'gann-square',
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
+      ...FORECASTING_TOOLS,
       ...MEASURER_TOOLS,
       'brush',
       'circle',
@@ -2246,13 +2253,159 @@ describe('the Image (D5d2)', () => {
   });
 });
 
+describe('the Long position and the Short position (D9a)', () => {
+  const box = (tool: DrawingTool) => {
+    const [target, stop] = tool === 'long-position' ? [110, 95] : [95, 110];
+    return [
+      { time: 1000, price: 100 },
+      { time: 4600, price: 100 },
+      { time: 1000, price: target as number },
+      { time: 1000, price: stop as number },
+    ];
+  };
+
+  it('start the Forecasting and measurement tools’ menu, with TradingView’s names', () => {
+    expect([...FORECASTING_TOOLS]).toEqual(['long-position', 'short-position']);
+    const from = DRAWING_TOOLS.indexOf('sine-line');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 3)).toEqual([...FORECASTING_TOOLS]);
+    expect(FORECASTING_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Long position',
+      'Short position',
+    ]);
+    expect(DRAWING_TOOLS.filter(isPositionTool)).toEqual([...FORECASTING_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isForecastGroupTool)).toEqual([
+      ...FORECASTING_TOOLS,
+      ...MEASURER_TOOLS,
+    ]);
+  });
+
+  it('keep four points and take one click', () => {
+    expect(FORECASTING_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([4, 4]);
+    expect(FORECASTING_TOOLS.map(toolClicks)).toEqual([1, 1]);
+  });
+
+  it('start as TradingView’s: grey 1 px lines, white 12 px text, prices on the axis', () => {
+    for (const tool of FORECASTING_TOOLS) {
+      const style = defaultDrawingStyle(tool);
+      expect(style).toMatchObject({
+        color: '#808080',
+        width: 1,
+        lineStyle: 'solid',
+        showPriceLabels: true,
+        alwaysShowStats: false,
+        position: DEFAULT_POSITION,
+      });
+      expect(style.text).toMatchObject({ color: '#FFFFFF', size: 12 });
+    }
+  });
+
+  it('have no Text tab, line style nor Coordinates, and no thickness on their toolbar', () => {
+    for (const tool of FORECASTING_TOOLS) {
+      expect(TOOL_OPTIONS[tool]).toMatchObject({
+        lineName: 'Lines',
+        text: false,
+        typing: false,
+        styledLine: false,
+        coordinates: false,
+        toolbarLine: false,
+        toolbarFill: false,
+        toolbarText: 'always',
+        toolbarWidth: false,
+        toolbarLineStyle: false,
+      });
+    }
+  });
+
+  it('read back as written, only with all four of their points', () => {
+    for (const tool of FORECASTING_TOOLS) {
+      const drawing = newDrawing('a', tool, box(tool));
+      drawing.style.alwaysShowStats = true;
+      Object.assign(drawing.style.position, {
+        accountSize: 25_000,
+        currency: 'EUR',
+        lotSize: 0.1,
+        risk: 150,
+        riskMode: 'amount',
+        leverage: 20,
+        qtyPrecision: 4,
+        profitColor: '#00FF0080',
+        stopColor: '#FF0000',
+        compact: true,
+      });
+      drawing.style.position.stats.tpPnl = true;
+      drawing.style.position.stats.ratio = false;
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: box(tool).slice(0, 3) })).toBeNull();
+      expect(parseDrawing({ ...drawing, points: [...box(tool), box(tool)[0]] })).toBeNull();
+    }
+  });
+
+  it('read points that don’t make a box as the box at their entry', () => {
+    const drawing = newDrawing('a', 'long-position', box('long-position'));
+    const [entry, , , stop] = drawing.points;
+    const points = [entry, { time: 1, price: 7 }, { time: 9, price: 80 }, stop];
+    expect(parseDrawing({ ...drawing, points })?.points).toEqual([
+      { time: 1000, price: 100 },
+      { time: 1000, price: 100 },
+      { time: 1000, price: 100 },
+      { time: 1000, price: 95 },
+    ]);
+  });
+
+  it('read a setting there isn’t, or none, as its default', () => {
+    const odd = parseDrawingStyle(
+      {
+        position: {
+          accountSize: -5,
+          currency: 'XYZ',
+          lotSize: 'x',
+          risk: Number.NaN,
+          riskMode: 'lots',
+          leverage: 0,
+          qtyPrecision: 3.6,
+          profitColor: 'green',
+          stats: { qty: 'no', ratio: false },
+        },
+      },
+      'short-position',
+    ).position;
+    expect(odd).toEqual({
+      ...DEFAULT_POSITION,
+      accountSize: MIN_POSITION_NUMBER,
+      leverage: MIN_POSITION_NUMBER,
+      qtyPrecision: 4,
+      stats: { ...DEFAULT_POSITION.stats, ratio: false },
+    });
+    // Files from before protocol 40 have none.
+    expect(parseDrawingStyle({}, 'long-position').position).toEqual(DEFAULT_POSITION);
+    expect(PROTOCOL_VERSION).toBe(40);
+  });
+
+  it('give each drawing settings of its own', () => {
+    const style = defaultDrawingStyle('long-position');
+    const copy = copyStyle(style);
+    copy.position.accountSize = 5;
+    copy.position.stats.qty = false;
+    expect(style.position).toEqual(DEFAULT_POSITION);
+    expect(DEFAULT_POSITION.stats.qty).toBe(true);
+    expect(defaultDrawingStyle('long-position').position.stats).not.toBe(DEFAULT_POSITION.stats);
+    expect(parseDrawingStyle({}, 'long-position').position.stats).not.toBe(DEFAULT_POSITION.stats);
+  });
+
+  it('take a color for several on their lines alone, their zones and text left', () => {
+    const drawing = newDrawing('a', 'long-position', box('long-position'));
+    const { style } = drawing;
+    expect(recolorDrawing(drawing, '#FF0000').style).toEqual({ ...style, color: '#FF0000' });
+  });
+});
+
 describe('the measurers: the Price range, the Date range and the Date and price range (D6a)', () => {
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the patterns, in the toolbar’s order, with TradingView’s names', () => {
+  it('come after the positions, in the menu’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('sine-line');
+    const from = DRAWING_TOOLS.indexOf('short-position');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2494,9 +2647,10 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
       expect(TOOL_OPTIONS[tool]).toMatchObject({
         reverse: false,
         levelText: false,
-        toolbarWidth: true,
+        // A position's has neither, in TradingView's video of August 2026 (D9a).
+        toolbarWidth: !isPositionTool(tool),
         // Cyclic lines' has none, in a video's still of December 2025 (D8c).
-        toolbarLineStyle: tool !== 'cyclic-lines',
+        toolbarLineStyle: tool !== 'cyclic-lines' && !isPositionTool(tool),
       });
       expect(defaultDrawingStyle(tool).levels.every((level) => level.text === '')).toBe(true);
     }
@@ -3546,12 +3700,12 @@ describe('the cycles: Cyclic lines, Time cycles and the Sine line (D8c)', () => 
   });
 
   it('keep Time cycles’ two points at one price, the others’ each at its own', () => {
-    expect(levelPoints('time-cycles', two, 0).map((point) => point.price)).toEqual([10, 10]);
-    expect(levelPoints('time-cycles', two, 1).map((point) => point.price)).toEqual([14.5, 14.5]);
-    expect(levelPoints('time-cycles', two, 1).map((point) => point.time)).toEqual([1000, 4600]);
-    expect(levelPoints('time-cycles', two.slice(0, 1), 1)).toEqual(two.slice(0, 1));
+    expect(settledPoints('time-cycles', two, 0).map((point) => point.price)).toEqual([10, 10]);
+    expect(settledPoints('time-cycles', two, 1).map((point) => point.price)).toEqual([14.5, 14.5]);
+    expect(settledPoints('time-cycles', two, 1).map((point) => point.time)).toEqual([1000, 4600]);
+    expect(settledPoints('time-cycles', two.slice(0, 1), 1)).toEqual(two.slice(0, 1));
     for (const tool of ['cyclic-lines', 'sine-line', 'trend-line'] as const) {
-      expect(levelPoints(tool, two, 1)).toEqual(two);
+      expect(settledPoints(tool, two, 1)).toEqual(two);
     }
     // A file with two prices reads as at the first point's.
     const read = parseDrawing({
@@ -3571,6 +3725,6 @@ describe('the cycles: Cyclic lines, Time cycles and the Sine line (D8c)', () => 
   });
 
   it('came with protocol 39', () => {
-    expect(PROTOCOL_VERSION).toBe(39);
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(39);
   });
 });

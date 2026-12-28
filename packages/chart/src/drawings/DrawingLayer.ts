@@ -59,6 +59,7 @@ import {
   withAlpha,
 } from './paint';
 import type { PaintStep } from './parts';
+import { drawPosition, drawPositionLabels } from './positionPaint';
 import {
   MEASURE_LOOK,
   MEASURE_PLACE,
@@ -122,6 +123,8 @@ export interface DrawingLayerHost {
  */
 const SELECTION_BLUE = '#2962FF';
 const AXIS_BAND = 0.25;
+/** A selected position's mark beside each of its price labels, CSS px wide (D9a). */
+const AXIS_MARK = 3;
 /**
  * A line's middle point (its Middle point option): a ring in the line's color round the chart's
  * background, 11.5 px across with a 1.5 px ring, shown while the line is selected (TradingView's
@@ -544,6 +547,11 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
       drawCycle(ctx, shape.cycle);
       return;
     }
+    if (shape.position) {
+      drawPosition(ctx, shape.position);
+      if (this.host.engine.showsStats(shape.drawing)) drawPositionLabels(ctx, shape.position);
+      return;
+    }
     if (shape.steps) {
       this.drawSteps(ctx, shape.steps, this.host.engine.showsHandles(shape.drawing));
       return;
@@ -939,6 +947,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     const font = fontOf(this.host.fontSize, this.host.fontFamily);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const labels: { y: number; price: number; color: string }[] = [];
+      const marks: { y: number; color: string }[] = [];
       for (const shape of shapes) {
         const { drawing } = shape;
         const { style } = drawing;
@@ -961,7 +970,9 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
         // Its own price labels in its color; those its selection shows in the selection's blue.
         const color = always ? style.color : SELECTION_BLUE;
         for (const point of shape.axis) {
-          if (point.y !== null) labels.push({ y: point.y, price: point.price, color });
+          if (point.y === null) continue;
+          labels.push({ y: point.y, price: point.price, color: point.color ?? color });
+          if (selected && point.color) marks.push({ y: point.y, color: point.color });
         }
       }
       // A measurement's prices over every drawing's, the span between them in its color (D6a).
@@ -992,6 +1003,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
           mask,
         );
       }
+      for (const { y, color } of marks) drawAxisMark(ctx, y, color, mediaSize.width);
     });
   }
 
@@ -1050,6 +1062,23 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
       }
     });
   }
+}
+
+/**
+ * A selected position's mark at the price axis' far edge beside each of its labels, in its color
+ * and as tall (D9a; measured on TradingView's video of 28 August 2026, docs/SPEC.md §4.58): it
+ * shows where another label lies over the price's own.
+ */
+function drawAxisMark(ctx: CanvasRenderingContext2D, y: number, color: string, width: number) {
+  const { a: sx, d: sy } = ctx.getTransform();
+  const height = AXIS_LABEL.priceRowHeight;
+  const left = Math.round((width - AXIS_MARK) * sx) / sx;
+  const top = Math.round((y - height / 2) * sy) / sy;
+  const bottom = Math.round((y + height / 2) * sy) / sy;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(left, top, width - left, bottom - top, [1, 0, 0, 1]);
+  ctx.fill();
 }
 
 /**

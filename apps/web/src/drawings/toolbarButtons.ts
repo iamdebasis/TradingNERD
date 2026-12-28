@@ -1,7 +1,13 @@
 import { isBlank } from '@tradingnerd/chart';
-import { canAdd, type Drawing, type DrawingLineStyle, TOOL_OPTIONS } from '@tradingnerd/core';
+import {
+  canAdd,
+  type Drawing,
+  type DrawingLineStyle,
+  isPositionTool,
+  TOOL_OPTIONS,
+} from '@tradingnerd/core';
 import { takesAlert } from '../alerts/alertModel';
-import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
+import { type SeveralStyle, type Shared, severalStyle, shared } from './severalStyle';
 
 /**
  * The floating toolbar's buttons for the drawings selected (docs/SPEC.md §5.27, §7.8), in
@@ -32,7 +38,9 @@ import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
  * the same without it (their toolbars aren't seen: provisional §11). An Elliott wave's, Templates,
  * Line color and the thickness (a video's still, SPEC §4.55; D8b). Cyclic lines' the same; Time
  * cycles' and a Sine line's with the Line style too, and Time cycles' with Background (videos'
- * stills, SPEC §4.56; D8c).
+ * stills, SPEC §4.56; D8c). A Long or Short position's, Templates, Text color, then a bucket for
+ * its target's color and one for its stop's (its blog's GIF of 29 November 2024 and its video of 28
+ * August 2026, SPEC §4.58; D9a).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */
@@ -55,6 +63,8 @@ export interface ToolbarButtons {
    * text.
    */
   text: Shared<string> | null;
+  /** Positions' two zones' colors, while there's nothing else among them (D9a). */
+  position: { profit: Shared<string>; stop: Shared<string> } | null;
   /** A Text's size, the first's (D5a). */
   size: number | null;
   /** The thickness, of those whose line has one (not a highlighter's or an arrow mark's). */
@@ -88,6 +98,9 @@ export function toolbarButtons(
   const options = first ? TOOL_OPTIONS[first.tool] : null;
   const table = drawings.length === 1 && first?.table ? first.table : null;
   const editable = first ? !first.locked : false;
+  const positions = drawings.every((drawing) => isPositionTool(drawing.tool));
+  const profit = positions ? shared(drawings.map((d) => d.style.position.profitColor)) : null;
+  const stop = positions ? shared(drawings.map((d) => d.style.position.stopColor)) : null;
   return {
     templates: oneTool,
     table: table
@@ -99,6 +112,7 @@ export function toolbarButtons(
     lineColor: look.line?.color ?? null,
     fill: oneTool && !options?.toolbarFill ? null : look.fill,
     text: oneTool && !showsText(drawings, typing) ? null : look.text,
+    position: profit && stop ? { profit, stop } : null,
     size: oneTool && options?.toolbarSize && first ? first.style.text.size : null,
     width: look.line?.width ?? null,
     lineStyle: look.line?.lineStyle ?? null,

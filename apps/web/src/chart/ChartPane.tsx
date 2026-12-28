@@ -20,6 +20,7 @@ import { drawingAlertMarks, markAlert } from '../alerts/alertModel';
 import { alertStore } from '../alerts/alertStore';
 import { backgroundMarketApi, imageSrc, marketApi, searchApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
+import { needsRate, ratesStore } from '../data/ratesStore';
 import { type ChartProblem, installChartClipboard } from '../drawings/chartClipboard';
 import { DrawingMenu } from '../drawings/DrawingMenu';
 import { DrawingSettingsDialog, SelectedDrawingsDialog } from '../drawings/DrawingSettingsDialog';
@@ -137,6 +138,8 @@ export function ChartPane({
   const libraries = useLibraries();
   const [values] = useState(() => new LegendValues());
   const [panes, setPanes] = useState<readonly PaneBox[]>([]);
+  /** The currency its prices are in, once the symbol is resolved. */
+  const [quote, setQuote] = useState<string | null>(null);
   const [symbolContext, setSymbolContext] = useState<SymbolContext>(NO_SYMBOL);
   /** The indicator whose settings are open. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -468,6 +471,7 @@ export function ChartPane({
         values.hasVolume = hasRealVolume(info);
         values.priceDecimals = info.pricePrecision;
         setSymbolContext({ base: volumeUnit(info), hasVolume: hasRealVolume(info) });
+        setQuote(info.quote);
         logsStore.setZone(info.timezone);
         onInfoRef.current?.(info);
       },
@@ -504,6 +508,19 @@ export function ChartPane({
   useEffect(() => {
     chart?.setDrawings(drawings.drawings);
   }, [chart, drawings.drawings]);
+
+  // What currencies are worth, asked for only while a position's account is in another than the
+  // symbol's (D9a).
+  const rates = useSyncExternalStore(ratesStore.subscribe, ratesStore.get);
+  useEffect(() => {
+    chart?.setExchangeRates(rates);
+  }, [chart, rates]);
+  const ratesNeeded =
+    quote !== null && drawings.drawings.some((drawing) => needsRate(drawing, quote));
+  useEffect(() => {
+    ratesStore.want('chart', ratesNeeded);
+    return () => ratesStore.want('chart', false);
+  }, [ratesNeeded]);
 
   // The drawings, and a Fib tool's levels, with alerts on them show a clock mark (D6b, D7b): read
   // again when the alerts change, not on each of the store's other changes (a pop-up, the log).

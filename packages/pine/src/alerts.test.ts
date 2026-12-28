@@ -169,4 +169,19 @@ describe('placeholders (Pine docs, Alerts: Placeholders)', () => {
     );
     expect(filled).toBe('buy @ 2 filled on BTCUSDT. New strategy position is 2');
   });
+
+  it('fills in a position drawing’s level, price and PnL, only for its alert', () => {
+    const message = '{{ticker}}, price hits {{position.level}} at {{order.price}}. PnL: {{PnL}}.';
+    expect(
+      fillPlaceholders(message, { ...ctx, position: { level: 'En', price: 54, pnl: '3.38' } }),
+    ).toBe('BTCUSDT, price hits En at 54. PnL: 3.38.');
+    // A price as the other placeholders write theirs, with no commas.
+    expect(
+      fillPlaceholders('{{order.price}}', {
+        ...ctx,
+        position: { level: 'TP', price: 79948.5, pnl: '250.00' },
+      }),
+    ).toBe('79948.5');
+    expect(fillPlaceholders(message, ctx)).toBe(message.replace('{{ticker}}', 'BTCUSDT'));
+  });
 });

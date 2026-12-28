@@ -9,6 +9,7 @@ import {
   type DrawingTool,
   defaultDrawingStyle,
   ELLIOTT_TOOLS,
+  FORECASTING_TOOLS,
   GANN_ARCS,
   GANN_FANS,
   GANN_TOOLS,
@@ -18,6 +19,7 @@ import {
   newGlyph,
   newImageDrawing,
   PATTERN_TOOLS,
+  type PositionTool,
   type Resolution,
   removedFrom,
   withCellText,
@@ -116,6 +118,19 @@ class FakeHost implements DrawingHost {
   log = false;
   isLog(pane: number) {
     return pane === 0 && this.log;
+  }
+  /** The smallest price move, whole shares, and what account currencies are worth (D9a). */
+  tick = 0.01;
+  tickSize(pane: number) {
+    return pane === 0 ? this.tick : 0.01;
+  }
+  shares = false;
+  wholeShares() {
+    return this.shares;
+  }
+  rates: Record<string, number | null> = {};
+  accountRate(currency: string | null) {
+    return currency === null ? 1 : (this.rates[currency] ?? null);
   }
   tooltip: string | null = null;
   setTooltip(text: string | null) {
@@ -5996,5 +6011,448 @@ describe('the cycles (D8c)', () => {
         ]);
       }
     });
+  });
+});
+
+describe('the Long position and the Short position (D9a)', () => {
+  /** Minute bars, flat at 200 (199 to 201) but where a test says. */
+  const flat = (changes: Record<number, Partial<Bar>> = {}): Bar[] =>
+    BARS.map((bar, i) => ({
+      ...bar,
+      open: 200,
+      high: 201,
+      low: 199,
+      close: 200,
+      ...changes[i],
+    }));
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const partsOf = (id: string) => {
+    const { position } = shapeOn(id);
+    if (!position) throw new Error(`${id} isn't drawn as a position`);
+    return position;
+  };
+  const words = (id: string) => partsOf(id).labels.map(({ lines }) => lines.join(' | '));
+  const inBars = (drawing?: Drawing) =>
+    drawing?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+  /** From bar 20 to bar 40, its entry at 200, 30 to its target and 20 to its stop. */
+  const position = (tool: PositionTool = 'long-position', change?: (drawing: Drawing) => void) => {
+    const way = tool === 'long-position' ? 1 : -1;
+    const drawing = given('p', tool, [
+      [20, 200],
+      [40, 200],
+      [20, 200 + 30 * way],
+      [20, 200 - 20 * way],
+    ]);
+    change?.(drawing);
+    return drawing;
+  };
+  const hit = (x: number, y: number) => engine.hitTest(0, x, y);
+
+  beforeEach(() => {
+    host.series = flat();
+  });
+
+  describe('placing', () => {
+    it('takes one click: 15% of the bars in view wide, each level 20% of their prices away', () => {
+      // 80 bars in view, bars 0 to 79; one of them reaches from 150 to 250.
+      host.series = flat({ 50: { high: 250, low: 150 } });
+      for (const tool of FORECASTING_TOOLS) {
+        engine.setSettings({ tool });
+        click(105, 300);
+        const placed = lastEdit().at(-1);
+        const way = tool === 'long-position' ? 1 : -1;
+        expect(placed?.tool).toBe(tool);
+        expect(inBars(placed)).toEqual([
+          [10, 200],
+          [22, 200],
+          [10, 200 + 20 * way],
+          [10, 200 - 20 * way],
+        ]);
+        expect(engine.selection()).toEqual([placed?.id]);
+        expect(engine.debug().placing).toBeNull();
+      }
+      expect(toolDone).toBe(2);
+    });
+
+    it('shows whole from the press, with its labels, and follows the pointer until let go', () => {
+      host.series = flat({ 50: { high: 250, low: 150 } });
+      engine.setSettings({ tool: 'long-position' });
+      engine.pointerDown(input(105, 300));
+      expect(inBars(shapeOn('preview').drawing)?.[0]).toEqual([10, 200]);
+      expect(partsOf('preview').box).toEqual({ left: 105, right: 225, top: 280, bottom: 320 });
+      expect(engine.showsStats(shapeOn('preview').drawing)).toBe(true);
+      engine.pointerMove(input(205, 280), true);
+      expect(partsOf('preview').box).toEqual({ left: 205, right: 325, top: 260, bottom: 300 });
+      expect(edits).toHaveLength(0);
+      engine.pointerUp(input(205, 280));
+      expect(inBars(lastEdit().at(-1))?.[0]).toEqual([20, 220]);
+    });
+
+    it('goes past the last bar by the bars to come', () => {
+      engine.setSettings({ tool: 'long-position' });
+      host.shift = -500;
+      click(455, 300);
+      expect(inBars(lastEdit().at(-1))?.slice(0, 2)).toEqual([
+        [95, 200],
+        [107, 200],
+      ]);
+    });
+
+    it('puts every price on the symbol’s ticks, a tick at least between them', () => {
+      host.tick = 5;
+      engine.setSettings({ tool: 'long-position' });
+      // The bars in view are 2 high, so 20% of that is less than a tick.
+      click(105, 297.5);
+      expect(inBars(lastEdit().at(-1))?.map(([, price]) => price)).toEqual([205, 205, 210, 200]);
+    });
+
+    it('goes by the pane’s own prices where no bar shows', () => {
+      engine.setSettings({ tool: 'long-position' });
+      host.shift = -2000;
+      click(105, 300);
+      // The pane goes from 0 to 500.
+      expect(inBars(lastEdit().at(-1))?.map(([, price]) => price)).toEqual([200, 200, 300, 100]);
+    });
+
+    it('never puts a level at 0 or below where the bars aren’t', () => {
+      host.series = flat({ 50: { high: 450, low: 0 } });
+      engine.setSettings({ tool: 'short-position' });
+      click(105, 440);
+      expect(inBars(lastEdit().at(-1))?.map(([, price]) => price)).toEqual([60, 60, 30, 90]);
+      // Bars below 0, as a spread's: its levels go there too.
+      host.series = flat({ 50: { high: 450, low: -50 } });
+      engine.setSettings({ tool: 'short-position' });
+      click(105, 440);
+      expect(inBars(lastEdit().at(-1))?.map(([, price]) => price)).toEqual([60, 60, -40, 160]);
+    });
+
+    it('is on the price pane alone', () => {
+      engine.setSettings({ tool: 'long-position' });
+      click(105, 100, { pane: 1 });
+      expect(edits).toHaveLength(0);
+      expect(engine.debug().placing).toBeNull();
+      engine.setDrawings([{ ...position(), pane: 'rsi' }, position()]);
+      expect(engine.shapes(0)).toHaveLength(1);
+    });
+
+    it('takes the magnet, and no 45° from Shift', () => {
+      host.series = flat({ 10: { high: 207 } });
+      engine.setSettings({ tool: 'long-position', magnetOn: true, magnet: 'strong' });
+      click(105, 294, { shift: true });
+      expect(inBars(lastEdit().at(-1))?.[0]).toEqual([10, 207]);
+    });
+  });
+
+  describe('its trade', () => {
+    it('runs from the first bar that holds its entry to the bar that ends it', () => {
+      // The price stays over the entry until bar 23, and reaches the target on bar 30.
+      const above = { open: 210, high: 212, low: 205, close: 210 };
+      host.series = flat({ 20: above, 21: above, 22: above, 30: { high: 232 } });
+      engine.setDrawings([position()]);
+      expect(partsOf('p')).toMatchObject({
+        ran: { rect: { left: 235, right: 305, top: 270, bottom: 300 }, color: '#08998133' },
+        path: [
+          { x: 235, y: 300 },
+          { x: 305, y: 270 },
+        ],
+      });
+      expect(words('p')).toEqual([
+        'Target: 30 (15.000%) 3,000, Amount: 1375',
+        'Stop: 20 (10.000%) 2,000, Amount: 750',
+        'Closed PnL: 30, Qty: 12.5 | Risk/reward ratio: 1.5',
+      ]);
+    });
+
+    it('is open to its box’s end at its last bar’s close, a short one the other way', () => {
+      host.series = flat({ 40: { close: 190, low: 189 } });
+      engine.setDrawings([position()]);
+      expect(partsOf('p')).toMatchObject({
+        ran: { rect: { left: 205, right: 405, top: 300, bottom: 310 }, color: '#F2364533' },
+        path: [
+          { x: 205, y: 300 },
+          { x: 405, y: 310 },
+        ],
+      });
+      expect(words('p')[2]).toMatch(/^Open PnL: -10, /);
+      engine.setDrawings([position('short-position')]);
+      expect(partsOf('p').ran?.color).toBe('#08998133');
+      expect(words('p')[2]).toMatch(/^Open PnL: 10, /);
+    });
+
+    it('has nothing deeper and no line before its entry is reached', () => {
+      const above = { open: 210, high: 212, low: 205, close: 211 };
+      host.series = flat(Object.fromEntries(BARS.map((_, i) => [i, above])));
+      engine.setDrawings([position()]);
+      expect(partsOf('p')).toMatchObject({ ran: null, path: null });
+      expect(words('p')[2]).toMatch(/^Open PnL: 11, /);
+    });
+
+    it('ends its dashed line at the last bar while its box goes on ahead', () => {
+      host.series = flat({ 99: { close: 201 } });
+      const ahead = position('long-position', (drawing) => {
+        drawing.points = drawing.points.map((point, i) => ({
+          ...point,
+          time: at(i === 1 ? 110 : 90),
+        }));
+      });
+      engine.setDrawings([ahead]);
+      expect(partsOf('p')).toMatchObject({
+        ran: { rect: { left: 905, right: 1105, top: 299, bottom: 300 } },
+        path: [
+          { x: 905, y: 300 },
+          { x: 995, y: 299 },
+        ],
+      });
+    });
+
+    it('follows a live price', () => {
+      host.series = flat({ 99: { close: 201 } });
+      const live = position('long-position', (drawing) => {
+        drawing.points = drawing.points.map((point, i) => ({
+          ...point,
+          time: at(i === 1 ? 110 : 90),
+        }));
+      });
+      engine.setDrawings([live]);
+      expect(words('p')[2]).toMatch(/^Open PnL: 1, /);
+      host.series = flat({ 99: { close: 205, high: 206 } });
+      engine.barsChanged();
+      expect(words('p')[2]).toMatch(/^Open PnL: 5, /);
+    });
+
+    it('isn’t known while its older bars are on their way, and asks for them', () => {
+      const older = position('long-position', (drawing) => {
+        drawing.points = drawing.points.map((point, i) => ({
+          ...point,
+          time: at(i === 1 ? 10 : -5),
+        }));
+      });
+      engine.setDrawings([older]);
+      expect(host.asked).toEqual([5]);
+      expect(partsOf('p')).toMatchObject({ ran: null, path: null });
+      expect(partsOf('p').labels[2]?.color).toBe('#585858');
+      expect(words('p')[2]).toBe('Open PnL: —, Qty: 12.5 | Risk/reward ratio: 1.5');
+      // The exchange has none older: what's there is all there is, though no bar changes.
+      host.ended = true;
+      expect(words('p')[2]).toMatch(/^Open PnL: 0, /);
+      expect(partsOf('p').path?.[0]).toEqual({ x: 5, y: 300 });
+    });
+
+    it('counts the bar its entry is in on a longer interval, never left of its box', () => {
+      host.series = flat({ 20: { high: 232 } });
+      const inside = position('long-position', (drawing) => {
+        drawing.points = drawing.points.map((point, i) =>
+          i === 1 ? point : { ...point, time: at(20) + STEP / 2 },
+        );
+      });
+      engine.setDrawings([inside]);
+      expect(partsOf('p').box.left).toBe(210);
+      expect(partsOf('p').path).toEqual([
+        { x: 210, y: 300 },
+        { x: 210, y: 270 },
+      ]);
+      expect(words('p')[2]).toMatch(/^Closed PnL: 30, /);
+    });
+  });
+
+  describe('its account', () => {
+    it('counts a stock in whole shares', () => {
+      engine.setDrawings([position()]);
+      expect(words('p')[2]).toContain('Qty: 12.5');
+      host.shares = true;
+      engine.ratesChanged();
+      expect(words('p')[2]).toContain('Qty: 12 ');
+    });
+
+    it('in another currency waits for its rate, never written wrong meanwhile', () => {
+      const inEuros = position('long-position', ({ style }) => {
+        style.position.currency = 'EUR';
+      });
+      host.rates = { EUR: null };
+      engine.setDrawings([inEuros]);
+      expect(words('p')).toEqual([
+        'Target: 30 (15.000%) 3,000, Amount: —',
+        'Stop: 20 (10.000%) 2,000, Amount: —',
+        'Open PnL: 0, Qty: — | Risk/reward ratio: 1.5',
+      ]);
+      host.rates = { EUR: 1.25 };
+      engine.ratesChanged();
+      // 250 euros at risk are 312.50 in its currency.
+      expect(words('p')).toEqual([
+        'Target: 30 (15.000%) 3,000, Amount: 1375',
+        'Stop: 20 (10.000%) 2,000, Amount: 750',
+        'Open PnL: 0, Qty: 15.625 | Risk/reward ratio: 1.5',
+      ]);
+    });
+  });
+
+  describe('its handles', () => {
+    beforeEach(() => {
+      engine.setDrawings([position()]);
+      click(300, 300);
+      expect(engine.selection()).toEqual(['p']);
+    });
+
+    it('are its entry’s circle and three squares, on its corners and its right side', () => {
+      expect(engine.handlesOf(shapeOn('p'))).toEqual([
+        { x: 205, y: 300, point: 0, square: false },
+        { x: 405, y: 300, point: 1, square: true },
+        { x: 205, y: 270, point: 2, square: true },
+        { x: 205, y: 320, point: 3, square: true },
+      ]);
+    });
+
+    it('move the entry with the left side, the levels’ prices kept', () => {
+      drag([205, 300], [255, 290]);
+      expect(inBars(lastEdit()[0])).toEqual([
+        [25, 210],
+        [40, 210],
+        [25, 230],
+        [25, 180],
+      ]);
+      // Never past a level, nor within a bar of the right side.
+      drag([255, 290], [600, 100]);
+      expect(inBars(lastEdit()[0])).toEqual([
+        [39, 229.99],
+        [40, 229.99],
+        [39, 230],
+        [39, 180],
+      ]);
+    });
+
+    it('move the right side across alone, a bar from the entry at least', () => {
+      drag([405, 300], [505, 100]);
+      expect(inBars(lastEdit()[0])).toEqual([
+        [20, 200],
+        [50, 200],
+        [20, 230],
+        [20, 180],
+      ]);
+      drag([505, 300], [10, 300]);
+      expect(inBars(lastEdit()[0])?.[1]).toEqual([21, 200]);
+    });
+
+    it('move a level up and down alone, never past the entry', () => {
+      drag([205, 270], [505, 240]);
+      expect(inBars(lastEdit()[0])).toEqual([
+        [20, 200],
+        [40, 200],
+        [20, 260],
+        [20, 180],
+      ]);
+      drag([205, 320], [205, 100]);
+      expect(inBars(lastEdit()[0])?.[3]).toEqual([20, 199.99]);
+    });
+  });
+
+  describe('its place', () => {
+    it('takes a press on its lines first, then anywhere in its box, and a drag moves it all', () => {
+      const line = given('l', 'horizontal-line', [[0, 210]]);
+      engine.setDrawings([line, position()]);
+      expect(hit(300, 280)).toEqual({ id: 'p', handle: null });
+      expect(hit(300, 330)).toBeNull();
+      // A line under it is still taken where it runs.
+      expect(hit(300, 290)).toEqual({ id: 'l', handle: null });
+      drag([300, 280], [350, 260]);
+      expect(inBars(lastEdit()[1])).toEqual([
+        [25, 220],
+        [45, 220],
+        [25, 250],
+        [25, 200],
+      ]);
+    });
+
+    it('is selected by a Ctrl/⌘ box that touches its own, though it crosses none of its lines', () => {
+      engine.setDrawings([position()]);
+      // Its box: 205 to 405 across, 270 to 320 down.
+      const taken = (from: [number, number], to: [number, number]) => {
+        engine.select([]);
+        drag(from, to, { mod: true });
+        return engine.selection();
+      };
+      expect(taken([150, 280], [450, 290])).toEqual(['p']);
+      expect(taken([150, 200], [450, 260])).toEqual([]);
+    });
+
+    it('takes a press on its labels while they show', () => {
+      engine.setDrawings([position()]);
+      const target = partsOf('p').labels[0]?.box;
+      const at = { x: 305, y: (target?.top ?? 0) + 4 };
+      expect(at.y).toBeLessThan(270 - 6);
+      expect(hit(at.x, at.y)).toBeNull();
+      engine.setDrawings([
+        position('long-position', ({ style }) => {
+          style.alwaysShowStats = true;
+        }),
+      ]);
+      expect(hit(at.x, at.y)).toEqual({ id: 'p', handle: null });
+    });
+
+    it('is taken by a box drawn over any of it', () => {
+      engine.setDrawings([position()]);
+      engine.pointerDown(input(350, 200, { mod: true }));
+      engine.pointerMove(input(380, 285, { mod: true }), true);
+      engine.pointerUp(input(380, 285, { mod: true }));
+      expect(engine.selection()).toEqual(['p']);
+    });
+
+    it('stays on the ticks when dragged, and moves a tick at least by the arrow keys', () => {
+      host.tick = 5;
+      engine.setDrawings([position()]);
+      drag([300, 280], [300, 273]);
+      expect(inBars(lastEdit()[0])?.map(([, price]) => price)).toEqual([205, 205, 235, 185]);
+      engine.nudge(0, -1);
+      expect(inBars(lastEdit()[0])?.map(([, price]) => price)).toEqual([210, 210, 240, 190]);
+      engine.nudge(0, 1);
+      expect(inBars(lastEdit()[0])?.map(([, price]) => price)).toEqual([205, 205, 235, 185]);
+      engine.nudge(1, 0);
+      expect(inBars(lastEdit()[0])).toEqual([
+        [21, 205],
+        [41, 205],
+        [21, 235],
+        [21, 185],
+      ]);
+      // A px that's more than a tick moves it as any drawing.
+      host.tick = 0.25;
+      engine.nudge(0, -1);
+      expect(inBars(lastEdit()[0])?.map(([, price]) => price)).toEqual([206, 206, 236, 186]);
+    });
+  });
+
+  it('shows its labels on hover, a locked one’s too, or always with that ticked', () => {
+    const shows = () => engine.showsStats(shapeOn('p').drawing);
+    engine.setDrawings([{ ...position(), locked: true }]);
+    expect(shows()).toBe(false);
+    engine.pointerMove(input(300, 280), false);
+    expect(shows()).toBe(true);
+    expect(engine.showsHandles(shapeOn('p').drawing)).toBe(false);
+    engine.pointerMove(input(600, 100), false);
+    expect(shows()).toBe(false);
+    engine.setDrawings([
+      position('long-position', ({ style }) => {
+        style.alwaysShowStats = true;
+      }),
+    ]);
+    expect(shows()).toBe(true);
+  });
+
+  it('marks its three prices in their own colors, and both its sides in time', () => {
+    engine.setDrawings([position()]);
+    expect(shapeOn('p').axis).toEqual([
+      { x: 205, y: 300, price: 200, time: at(20), color: '#808080' },
+      { x: 405, y: null, price: 200, time: at(40) },
+      { x: null, y: 270, price: 230, time: at(20), color: '#089981' },
+      { x: null, y: 320, price: 180, time: at(20), color: '#F23645' },
+    ]);
+  });
+
+  it('has its alert’s mark left of its entry, in its stop’s color', () => {
+    engine.setDrawings([position()]);
+    engine.setAlertMarks([{ drawing: 'p', level: null, state: 'active', title: '' }]);
+    expect(engine.alertMarksOn(0)).toMatchObject([{ x: 188, y: 300, color: '#F23645' }]);
   });
 });

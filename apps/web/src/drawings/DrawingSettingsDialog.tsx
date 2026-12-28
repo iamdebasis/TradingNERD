@@ -38,15 +38,18 @@ import {
   isNoteTool,
   isPatternTool,
   isPitchforkTool,
+  isPositionTool,
   type LineEnd,
   levelName,
-  levelPoints,
   MAX_DEVIATION,
   MAX_DRAWING_NAME,
   MAX_DRAWING_TEXT,
   MAX_LEVEL_COEFF,
   PITCHFORK_KIND_NAMES,
   PITCHFORK_TOOLS,
+  POSITION_STAT_NAMES,
+  POSITION_STATS,
+  type PositionSettings,
   PRICE_SOURCES,
   type PriceSource,
   parseDisplacement,
@@ -54,10 +57,10 @@ import {
   recolorDrawing,
   renameGroup,
   SIGNPOST_POSITION,
+  settledPoints,
   TEXT_ORIENTATIONS,
   type TextOrientation,
   TOOL_OPTIONS,
-  type ToolOptions,
   V_ALIGNS,
   type VAlign,
   VISIBILITY_LIMITS,
@@ -82,10 +85,12 @@ import {
   LevelsLineField,
   LineEndField,
   MEASURER_STATS,
+  STATS,
   StatsField,
   ThicknessField,
 } from './LineFields';
 import { groupLabel } from './objectTreeModel';
+import { PositionInputs } from './PositionInputs';
 import {
   displaceDrawings,
   lineColors,
@@ -186,10 +191,11 @@ export function DrawingSettingsDialog({
   const drawing = drawings.find((item) => item.id === id);
   const [before] = useState(() => drawingStore.get().drawings);
   // It opens on its first tab: a regression trend on its Inputs, as TradingView's studies do
-  // (provisional, §11); a Text on its Text tab, having no Style (TradingView's image of it, 2025;
-  // D5a); an emoji on its Coordinates, having neither (D5d1).
+  // (provisional, §11), and a position on its own (its images of February 2026; D9a); a Text on
+  // its Text tab, having no Style (TradingView's image of it, 2025; D5a); an emoji on its
+  // Coordinates, having neither (D5d1).
   const [tab, setTab] = useState<Tab>(() =>
-    drawing ? (tabsOf(TOOL_OPTIONS[drawing.tool])[0]?.tab ?? 'visibility') : 'style',
+    drawing ? (tabsOf(drawing.tool)[0]?.tab ?? 'visibility') : 'style',
   );
   const dialog = useRef<HTMLDivElement>(null);
   const templates = useTemplates();
@@ -213,8 +219,11 @@ export function DrawingSettingsDialog({
 
   useEffect(() => {
     // Opened on its Text tab, the text is ready to type over, selected (TradingView's image of a
-    // Text's dialog, 2025, and its GIF of a circle's, November 2024; D5a); else the tab.
-    const area = dialog.current?.querySelector<HTMLTextAreaElement>('[role="tabpanel"] textarea');
+    // Text's dialog, 2025, and its GIF of a circle's, November 2024; D5a), as a position's
+    // Account size is (its image of February 2026; D9a); else the tab.
+    const area = dialog.current?.querySelector<HTMLTextAreaElement | HTMLInputElement>(
+      '[role="tabpanel"] textarea, [role="tabpanel"] input[data-first]',
+    );
     if (area) {
       area.focus();
       area.select();
@@ -241,7 +250,7 @@ export function DrawingSettingsDialog({
   const set = (next: Drawing) => drawingStore.preview(next);
   const setStyle = (change: Partial<DrawingStyle>) =>
     set({ ...drawing, style: { ...drawing.style, ...change } });
-  const tabs = tabsOf(options);
+  const tabs = tabsOf(drawing.tool);
 
   return createPortal(
     <div className={frame.backdrop}>
@@ -277,7 +286,10 @@ export function DrawingSettingsDialog({
           ))}
         </div>
         <div className={frame.content} role="tabpanel">
-          {tab === 'inputs' && (
+          {tab === 'inputs' && isPositionTool(drawing.tool) && (
+            <PositionInputs drawing={drawing} chart={chart} onDrawing={set} />
+          )}
+          {tab === 'inputs' && options.regression && (
             <InputsTab
               settings={drawing.style.regression}
               onSettings={(change) =>
@@ -360,9 +372,12 @@ export function DrawingSettingsDialog({
 }
 
 /** A tool's tabs in its dialog, in TradingView's order. */
-function tabsOf(options: ToolOptions): { tab: Tab; name: string }[] {
+function tabsOf(tool: DrawingTool): { tab: Tab; name: string }[] {
+  const options = TOOL_OPTIONS[tool];
   return [
-    ...(options.regression ? [{ tab: 'inputs' as const, name: 'Inputs' }] : []),
+    ...(options.regression || isPositionTool(tool)
+      ? [{ tab: 'inputs' as const, name: 'Inputs' }]
+      : []),
     // A Text's whole look is on its Text tab (TradingView's image of its dialog, 2025; D5a); an
     // emoji has none to set (D5d1).
     ...(options.styleTab ? [{ tab: 'style' as const, name: 'Style' }] : []),
@@ -842,6 +857,7 @@ function StyleTab({
   }
   if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
   if (isMeasurerTool(drawing.tool)) return <MeasurerStyle drawing={drawing} onStyle={onStyle} />;
+  if (isPositionTool(drawing.tool)) return <PositionStyle style={style} onStyle={onStyle} />;
   if (isPatternTool(drawing.tool)) return <PatternStyle drawing={drawing} onStyle={onStyle} />;
   if (isElliottTool(drawing.tool)) return <WaveStyle style={style} onStyle={onStyle} />;
   // The cycles' (D8c): Lines, or a Time cycles' Line and Background, as a shape's rows.
@@ -938,7 +954,11 @@ function StyleTab({
         <>
           <h3 className={frame.section}>Info</h3>
           <Row label="Stats">
-            <StatsField stats={style.stats} onChange={(stats) => onStyle({ stats })} />
+            <StatsField
+              stats={style.stats}
+              choices={STATS}
+              onChange={(stats) => onStyle({ stats })}
+            />
           </Row>
           <Row label="Stats position">
             <Dropdown
@@ -2891,6 +2911,76 @@ function PatternStyle({
   );
 }
 
+/** A position's Stats drop-down. */
+const POSITION_CHOICES = POSITION_STATS.map((key) => ({ key, name: POSITION_STAT_NAMES[key] }));
+
+/**
+ * A Long or Short position's Style tab (D9a), as TradingView's Help Center has it (Long position:
+ * its text, and its image of February 2026): Lines, a color and a thickness; Stop color, then
+ * Target color; Text, its labels' color and size; Price labels; then INFO: Stats, thirteen in one
+ * drop-down, Compact stats mode and Always show stats.
+ */
+function PositionStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { position, text } = style;
+  const set = (change: Partial<PositionSettings>) =>
+    onStyle({ position: { ...position, ...change } });
+  return (
+    <>
+      <LineRow name="Lines" style={style} onStyle={onStyle} ends={false} styled={false} />
+      <SwatchRow label="Stop color">
+        <ColorField
+          label="Stop color"
+          color={position.stopColor}
+          onChange={(stopColor) => set({ stopColor })}
+        />
+      </SwatchRow>
+      <SwatchRow label="Target color">
+        <ColorField
+          label="Target color"
+          color={position.profitColor}
+          onChange={(profitColor) => set({ profitColor })}
+        />
+      </SwatchRow>
+      <SwatchRow label="Text">
+        <TextLook
+          look={text}
+          emphasis={false}
+          onLook={(change) => onStyle({ text: { ...text, ...change } })}
+        />
+      </SwatchRow>
+      <Check
+        label="Price labels"
+        checked={style.showPriceLabels}
+        onChange={(showPriceLabels) => onStyle({ showPriceLabels })}
+      />
+      <h3 className={frame.section}>Info</h3>
+      <Row label="Stats">
+        <StatsField
+          stats={position.stats}
+          choices={POSITION_CHOICES}
+          onChange={(stats) => set({ stats })}
+        />
+      </Row>
+      <Check
+        label="Compact stats mode"
+        checked={position.compact}
+        onChange={(compact) => set({ compact })}
+      />
+      <Check
+        label="Always show stats"
+        checked={style.alwaysShowStats}
+        onChange={(alwaysShowStats) => onStyle({ alwaysShowStats })}
+      />
+    </>
+  );
+}
+
 /**
  * An Elliott wave's Style tab (D8b), as the one picture found of TradingView's has it (a Japanese
  * guide of 31 July 2020, SPEC §4.55; the English words are ours, provisional §11): Color, its lines'
@@ -2966,7 +3056,7 @@ function CoordinatesTab({
         time: change.bar !== undefined && chart ? chart.drawingTimeOf(change.bar) : point.time,
       };
     });
-    onSet({ ...drawing, points: keptThird(tool, points, levelPoints(tool, next, index)) });
+    onSet({ ...drawing, points: keptThird(tool, points, settledPoints(tool, next, index)) });
   };
   const [first, , third] = points;
   if (tool === 'signpost')

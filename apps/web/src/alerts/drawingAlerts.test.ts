@@ -1,10 +1,13 @@
 import {
   type Bar,
+  DEFAULT_POSITION,
   type Drawing,
   type DrawingLevel,
   type DrawingPoint,
+  type ExchangeRates,
   MarketSchedule,
   newDrawing,
+  type PositionSettings,
   sessionClock,
 } from '@tradingnerd/core';
 import { NYSE_2026 } from '@tradingnerd/core/testing';
@@ -22,6 +25,7 @@ import {
   type AlertDef,
   type AlertTool,
   alertDrawing,
+  alertNeedsRate,
   alertOn,
   alertTitle,
   conditionLabel,
@@ -42,6 +46,8 @@ import {
   markRow,
   NO_LEVELS,
   offeredLevels,
+  type PositionSymbol,
+  positionSymbol,
   takesAlert,
 } from './alertModel';
 import { ALERTS_KEY, AlertStore, type NewAlert } from './alertStore';
@@ -157,14 +163,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function runner(feed: ReturnType<typeof fakeFeed>, now = () => Date.UTC(2026, 0, 9, 12)) {
-  const fired: { alert: string; message: string }[] = [];
+function runner(
+  feed: ReturnType<typeof fakeFeed>,
+  now = () => Date.UTC(2026, 0, 9, 12),
+  rates: () => ExchangeRates | null = () => null,
+) {
+  const fired: { alert: string; message: string; goesOn?: true }[] = [];
   const errors: (string | null)[] = [];
   const r = new AlertRunner({
     makeFeed: (callbacks) => feed.make(callbacks),
     compile: (source) => compileScript(source),
-    onFire: (alert, message) => fired.push({ alert: alert.id, message }),
+    onFire: (alert, message, _time, goesOn) =>
+      fired.push({ alert: alert.id, message, ...(goesOn ? { goesOn } : {}) }),
     onError: (_alert, message) => errors.push(message),
+    rates,
     now,
   });
   runners.push(r);
@@ -478,7 +490,7 @@ it('keeps older bars that came in while it ran, the line still on the same bars'
 });
 
 describe('a drawing alert’s words', () => {
-  it('takes the ten tools TradingView takes, each with its operators', () => {
+  it('takes the twelve tools TradingView takes, each with its operators', () => {
     expect(ALERT_TOOLS).toEqual([
       'trend-line',
       'ray',
@@ -490,6 +502,8 @@ describe('a drawing alert’s words', () => {
       'rectangle',
       'fib-retracement',
       'trend-based-fib-extension',
+      'long-position',
+      'short-position',
     ]);
     expect(isAlertTool('fib-channel')).toBe(false);
     const labels = (tool: AlertTool) => drawingOperators(tool).map((op) => op.label);
@@ -501,6 +515,8 @@ describe('a drawing alert’s words', () => {
       'Less Than',
     ]);
     expect(labels('vertical-line')).toEqual(['Crossing']);
+    expect(labels('long-position')).toEqual(['Hits entry, stop, or target level']);
+    expect(labels('short-position')).toEqual(labels('long-position'));
     expect(labels('parallel-channel')).toEqual([
       'Entering channel',
       'Exiting channel',
@@ -540,7 +556,7 @@ describe('the drawings an alert can be on', () => {
   const line = newDrawing('line-1', 'trend-line', [pt(0, 100), pt(2, 102)]);
   const level = newDrawing('level-1', 'horizontal-line', [pt(1, 101)]);
 
-  it('are the ten tools on the price pane, their points whole', () => {
+  it('are the twelve tools on the price pane, their points whole', () => {
     expect(takesAlert(line)).toBe(true);
     expect(takesAlert(level)).toBe(true);
     expect(takesAlert({ ...line, pane: 'rsi-2' })).toBe(false);
@@ -574,6 +590,171 @@ describe('the drawings an alert can be on', () => {
     });
     expect(made?.points).not.toBe(line.points);
     expect(made?.points[0]).not.toBe(line.points[0]);
+  });
+});
+
+const BTCUSD: PositionSymbol = { tick: 1, currency: 'USD', shares: false };
+
+/** A drawing of a position from `day` on, 9 days wide. */
+function positionOn(
+  tool: 'long-position' | 'short-position',
+  [entry, target, stop]: [number, number, number],
+  settings: Partial<PositionSettings> = {},
+  day = 0,
+): Drawing {
+  const drawing = newDrawing('p1', tool, [
+    pt(day, entry),
+    pt(day + 9, entry),
+    pt(day, target),
+    pt(day, stop),
+  ]);
+  drawing.style.position = { ...DEFAULT_POSITION, ...settings };
+  return drawing;
+}
+
+const hits = (
+  drawing: Drawing,
+  symbol: PositionSymbol = BTCUSD,
+  rates: ExchangeRates | null = null,
+) => drawingConditionOf(drawing, 'hits', undefined, false, { symbol, rates }) as DrawingCondition;
+
+describe('an alert on a Long or Short position (D9a)', () => {
+  /** The drawing of TradingView's video of 28 August 2026: Qty 1.543. */
+  const video = positionOn('long-position', [79_786, 79_948, 79_624]);
+
+  it('keeps the drawing’s account, its symbol and its Qty, as the message has it', () => {
+    const made = hits(video);
+    expect(made).toEqual({
+      kind: 'drawing',
+      drawing: 'p1',
+      tool: 'long-position',
+      operator: 'hits',
+      points: video.points,
+      position: {
+        account: {
+          accountSize: 1000,
+          currency: null,
+          lotSize: 1,
+          risk: 25,
+          riskMode: 'percent',
+          leverage: DEFAULT_POSITION.leverage,
+          qtyPrecision: null,
+        },
+        symbol: BTCUSD,
+        qty: '1.543',
+      },
+    });
+    // Until its symbol is known, there's nothing to alert on.
+    expect(drawingConditionOf(video, 'hits')).toBeNull();
+    expect(positionSymbol({ tickSize: 0.05, quote: 'INR', type: 'stock' })).toEqual({
+      tick: 0.05,
+      currency: 'INR',
+      shares: true,
+    });
+  });
+
+  it('words its message as TradingView’s, its interval as every alert’s, with a full stop', () => {
+    const made = hits(video);
+    expect(drawingMessage('BITSTAMP:BTCUSD', '1', made)).toBe(
+      'BTCUSD, 1 long position, price hits {{position.level}} at {{order.price}}. Qty: 1.543. PnL: {{PnL}}.',
+    );
+    const short = hits(positionOn('short-position', [100, 90, 105]));
+    expect(conditionLabel(short)).toBe('short position, price hits entry, stop, or target level');
+    expect(alertTitle(def(short))).toBe(
+      'BTCUSDT, 1D short position, price hits entry, stop, or target level',
+    );
+    expect(drawingTitle(short)).toBe('Short position');
+  });
+
+  it('has no Qty while its account’s currency has no rate, and needs one only then', () => {
+    const euro = positionOn('long-position', [79_786, 79_948, 79_624], { currency: 'EUR' });
+    const waiting = hits(euro);
+    expect(waiting.position?.qty).toBe('—');
+    expect(alertNeedsRate({ condition: waiting })).toBe(true);
+    const rated = hits(euro, BTCUSD, { time: 0, perDollar: { USD: 1, EUR: 0.8 } });
+    // 25% of €1,000 is €250, worth $312.50: at $162 a coin.
+    expect(rated.position?.qty).toBe('1.929');
+    expect(alertNeedsRate({ condition: hits(video) })).toBe(false);
+    const dollar = hits(positionOn('long-position', [2, 3, 1], { currency: 'USD' }));
+    expect(alertNeedsRate({ condition: dollar })).toBe(false);
+    expect(alertNeedsRate({ condition: condition('ray', 'crossing', RISING) })).toBe(false);
+  });
+
+  it('tells its entry at the price then, and its target at that level, which ends it', () => {
+    // A long at 100, target 110, stop 95: 25% of 1,000 risked, so 50 coins.
+    const made = hits(positionOn('long-position', [100, 110, 95]));
+    const feed = fakeFeed(daily([103]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(made)]);
+    feed.tick(101);
+    expect(fired).toEqual([]);
+    feed.tick(99);
+    const place = 'BTCUSDT, 1D long position, price hits';
+    expect(fired).toEqual([
+      { alert: 'a1', message: `${place} En at 99. Qty: 50. PnL: −50.00.`, goesOn: true },
+    ]);
+    expect(r.isRunning('a1')).toBe(true);
+    feed.tick(104);
+    feed.open(100);
+    expect(fired).toHaveLength(1);
+    feed.tick(112);
+    expect(fired[1]).toEqual({ alert: 'a1', message: `${place} TP at 110. Qty: 50. PnL: 500.00.` });
+    expect(r.isRunning('a1')).toBe(false);
+    feed.tick(90);
+    expect(fired).toHaveLength(2);
+  });
+
+  it('tells a short’s stop, with a message of one’s own', () => {
+    const made = hits(positionOn('short-position', [100, 90, 105]));
+    const feed = fakeFeed(daily([100]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(made, { message: '{{position.level}} {{order.price}} {{PnL}} {{close}}' })]);
+    // The bar it's drawn on stands at its entry: a trade open already.
+    feed.tick(106.5);
+    expect(fired).toEqual([{ alert: 'a1', message: 'SL 105 −250.00 106.5' }]);
+  });
+
+  it('writes its PnL in its account’s currency, and — while that isn’t known', () => {
+    const drawing = positionOn('long-position', [100, 110, 95], { currency: 'EUR' });
+    const made = hits(drawing, BTCUSD, { time: 0, perDollar: { USD: 1, EUR: 0.8 } });
+    let rates: ExchangeRates | null = null;
+    const feed = fakeFeed(daily([103]));
+    const { r, fired } = runner(feed, undefined, () => rates);
+    r.setAlerts([def(made, { message: '{{position.level}} {{PnL}}' })]);
+    feed.tick(100);
+    rates = { time: 0, perDollar: { USD: 1, EUR: 0.8 } };
+    feed.tick(94);
+    expect(fired.map((f) => f.message)).toEqual(['En —', 'SL −250.00']);
+  });
+
+  it('goes on where it was when it’s saved as entered, and starts afresh when it’s moved', () => {
+    const drawing = positionOn('long-position', [100, 110, 95]);
+    const feed = fakeFeed(daily([103]));
+    const { r, fired } = runner(feed);
+    const alert = def(hits(drawing), { message: '{{position.level}}' });
+    r.setAlerts([alert]);
+    feed.tick(100);
+    const made = alert.condition as DrawingCondition;
+    const entered = {
+      ...made,
+      position: { ...(made.position as NonNullable<typeof made.position>), entered: true as const },
+    };
+    r.setAlerts([{ ...alert, condition: entered }]);
+    feed.tick(103);
+    feed.tick(99);
+    expect(fired.map((f) => f.message)).toEqual(['En']);
+    // Moved up: its bars were at the new entry already, and its stop is next.
+    const moved = positionOn('long-position', [101, 111, 98]);
+    r.setAlerts([def(hits(moved), { message: '{{position.level}}' })]);
+    feed.tick(97);
+    expect(fired.map((f) => f.message)).toEqual(['En', 'SL']);
+  });
+
+  it('reaches back to its left edge for its bars', () => {
+    const feed = fakeFeed(daily([103, 104]));
+    const { r } = runner(feed);
+    r.setAlerts([def(hits(positionOn('long-position', [100, 110, 95], {}, -40)))]);
+    expect([...(feed.wants.at(-1)?.reaches.values() ?? [])]).toEqual([T0 - 40 * DAY]);
   });
 });
 
@@ -994,6 +1175,58 @@ describe('drawing alerts in the store', () => {
       ...one.condition,
       fib: { levels: [level], reverse: false },
     });
+  });
+
+  it('keep a position’s account, symbol and Qty, and leave out one without its symbol', () => {
+    const store = new AlertStore();
+    const alert = store.create(
+      made({ condition: hits(positionOn('short-position', [100, 90, 105])), trigger: 'once' }),
+    );
+    expect(new AlertStore().get().alerts).toEqual([alert]);
+    const { position } = alert.condition as DrawingCondition;
+    const read = (changed: unknown, trigger = 'once') => {
+      const condition = { ...alert.condition, position: changed };
+      stored.set(ALERTS_KEY, JSON.stringify([{ ...alert, condition, trigger }]));
+      return new AlertStore().get().alerts;
+    };
+    expect(read(undefined)).toEqual([]);
+    expect(read({ ...position, symbol: { currency: 'USD' } })).toEqual([]);
+    expect(read({ ...position, symbol: { tick: 1 } })).toEqual([]);
+    // A damaged account reads as the settings read theirs: its defaults.
+    expect(read({ ...position, account: { accountSize: 'much' } })).toEqual([alert]);
+    // It has one trigger.
+    expect(read(position, 'bar')).toEqual([alert]);
+  });
+
+  it('a position’s stays active after its entry, which it keeps, and ends at its exit', () => {
+    const store = new AlertStore();
+    const condition = hits(positionOn('long-position', [100, 110, 95]));
+    const alert = store.create(made({ condition, trigger: 'once' }));
+    const entered = (list = store) => {
+      const { condition: kept } = list.get().alerts[0] as AlertDef;
+      return kept.kind === 'drawing' ? kept.position?.entered : null;
+    };
+    store.fire(alert, 'En', 1, true);
+    expect(store.get().alerts[0]?.status).toBe('active');
+    expect(entered()).toBe(true);
+    // Kept across a reload, so its entry isn't told twice.
+    expect(entered(new AlertStore())).toBe(true);
+    // Edited while it runs, it goes on.
+    const { id, created: _, status: __, ...rest } = store.get().alerts[0] as AlertDef;
+    store.update(id, { ...rest, name: 'Mine' });
+    expect(entered()).toBe(true);
+    store.fire(alert, 'TP', 2);
+    expect(store.get().alerts[0]?.status).toBe('triggered');
+    expect(store.get().log.map((entry) => entry.message)).toEqual(['TP', 'En']);
+    // Started again, it looks for its entry again; so does one edited after it ended.
+    store.restart(id);
+    expect(store.get().alerts[0]?.status).toBe('active');
+    expect(entered()).toBeUndefined();
+    store.fire(alert, 'En', 3, true);
+    store.fire(alert, 'SL', 4);
+    store.update(id, { ...rest });
+    expect(store.get().alerts[0]?.status).toBe('active');
+    expect(entered()).toBeUndefined();
   });
 
   it('drop the drawing’s own name an alert saved before D7b kept', () => {

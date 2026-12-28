@@ -76,8 +76,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 38: the Elliott waves (D8b): the impulse, correction, triangle, double combo and triple combo
  *     waves, with four or six points each, and their degree (`degree`) in every drawing's style.
  * 39: the cycles (D8c): Cyclic lines, Time cycles and the Sine line, with two points each.
+ * 40: the positions (D9a): the Long position and the Short position, with four points each, and
+ *     their settings (`position` in every drawing's style); currencies' rates for an account in
+ *     another currency than the symbol's (GET /api/rates).
  */
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 40;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

@@ -11,6 +11,7 @@ import {
   isGannTool,
   isGeometricTool,
   isNoteTool,
+  isPositionTool,
   recolorDrawing,
   TOOL_OPTIONS,
   withLineStyle,
@@ -263,6 +264,25 @@ export function withTextColor(drawings: readonly Drawing[], color: string): Draw
       ? { ...drawing, style: { ...drawing.style, text: { ...drawing.style.text, color } } }
       : drawing,
   );
+}
+
+/** A position's two zones' colors: the target's and the stop's (D9a). */
+export type PositionColor = 'profitColor' | 'stopColor';
+
+/** One of the two on each position. */
+export function withPositionColor(
+  drawings: readonly Drawing[],
+  which: PositionColor,
+  color: string,
+): Drawing[] {
+  return drawings.map((drawing) => {
+    if (!isPositionTool(drawing.tool)) return drawing;
+    const { style } = drawing;
+    return {
+      ...drawing,
+      style: { ...style, position: { ...style.position, [which]: color } },
+    };
+  });
 }
 
 /** A drawing with its text in this size, if it has text (a Text's floating toolbar, D5a). */

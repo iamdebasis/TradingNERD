@@ -5,6 +5,7 @@ import {
   type DrawingsRemoved,
   type DrawingTemplates,
   type ErrorCode,
+  type ExchangeRates,
   type ExchangeSummary,
   type FlagState,
   type LayoutDrawings,
@@ -18,6 +19,7 @@ import {
   parseBarsResponse,
   parseDrawingTemplates,
   parseExchangeList,
+  parseExchangeRates,
   parseFlagState,
   parseLayoutDrawings,
   parseLibrariesIndex,
@@ -186,6 +188,22 @@ export interface NewWatchlist {
   /** Open it at once (the default). */
   activate?: boolean;
 }
+
+/**
+ * What currencies are worth now (D9a), which the gateway asks Coinbase for: behind the chart's own
+ * requests, as it waits for someone else's answer too.
+ */
+export const ratesApi = {
+  load: async (signal?: AbortSignal): Promise<ExchangeRates> => {
+    const rates = parseExchangeRates(
+      await lanes.run('background', 'rates', signal, () => getJson(`${API_PREFIX}/rates`, signal)),
+    );
+    if (!rates) throw new ApiError('internal_error', 'The gateway sent malformed exchange rates');
+    return rates;
+  },
+};
+
+export type RatesApi = typeof ratesApi;
 
 const sendJson = (method: string, body?: unknown): RequestInit => ({
   method,

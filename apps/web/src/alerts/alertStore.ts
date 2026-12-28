@@ -1,4 +1,11 @@
-import { type DrawingPoint, isSessionHours, levelText } from '@tradingnerd/core';
+import {
+  type DrawingPoint,
+  isPositionTool,
+  isSessionHours,
+  levelText,
+  parsePosition,
+  positionAccount,
+} from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
 import { readJson, writeJson } from '../lib/storage';
 import {
@@ -19,6 +26,8 @@ import {
   isPriceAlert,
   isPriceOperator,
   isZoneOperator,
+  type PositionAlert,
+  type PositionSymbol,
   type PriceCondition,
   priceAlertText,
 } from './alertModel';
@@ -94,10 +103,33 @@ function readFib(raw: unknown, count: number): FibAlert | null {
   return { levels: read, reverse: reverse === true, ...(log === true ? { log } : {}) };
 }
 
+/** A position alert's account, symbol, Qty and state read back; null without the symbol's. */
+function readPosition(raw: unknown): PositionAlert | null {
+  const { account, symbol, qty, entered } = (raw ?? {}) as Partial<PositionAlert>;
+  const { tick, currency, shares } = (symbol ?? {}) as Partial<PositionSymbol>;
+  if (typeof tick !== 'number' || !Number.isFinite(tick) || typeof currency !== 'string') {
+    return null;
+  }
+  return {
+    account: positionAccount(parsePosition(account)),
+    symbol: { tick, currency, shares: shares === true },
+    qty: typeof qty === 'string' ? qty : '',
+    ...(entered === true ? { entered } : {}),
+  };
+}
+
+/** An alert that starts afresh: a position's looks for its entry again. */
+function startedAfresh(alert: AlertDef): AlertDef {
+  const { condition } = alert;
+  if (condition.kind !== 'drawing' || !condition.position?.entered) return alert;
+  const { entered: _, ...position } = condition.position;
+  return { ...alert, condition: { ...condition, position } };
+}
+
 /**
  * A drawing alert's condition read back: a known tool and one of its operators, as many finite
- * points as the tool has, and a Fib tool's levels. Alerts saved before D7b kept the drawing's own
- * name too, which their words no longer use.
+ * points as the tool has, a Fib tool's levels and a position's account. Alerts saved before D7b
+ * kept the drawing's own name too, which their words no longer use.
  */
 function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition | null {
   const { tool, operator } = raw;
@@ -116,6 +148,10 @@ function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition 
     operator,
     points,
   };
+  if (isPositionTool(tool)) {
+    const position = readPosition(raw.position);
+    return position && { ...condition, position };
+  }
   if (!isFibAlertTool(tool)) return condition;
   const fib = readFib(raw.fib, isZoneOperator(operator) ? 2 : 1);
   return fib && { ...condition, fib };
@@ -168,8 +204,9 @@ function readAlert(raw: unknown): AlertDef | null {
       ...common,
       script: null,
       condition: drawing,
-      // A vertical line's alert triggers once, when the line is crossed: its dialog has no Trigger.
-      trigger: drawing.tool === 'vertical-line' ? 'once' : trigger,
+      // A vertical line's alert triggers once, when the line is crossed, and a position's ends at
+      // its target or its stop: their dialogs have no Trigger.
+      trigger: drawing.tool === 'vertical-line' || drawing.position ? 'once' : trigger,
       ...(isSessionHours(a.session) ? { session: a.session } : {}),
     };
   }
@@ -268,7 +305,11 @@ export class AlertStore {
   /** An edited alert starts again, active, with its new settings. */
   update(id: string, alert: NewAlert): void {
     this.commitAlerts(
-      this.value.alerts.map((a) => (a.id === id ? { ...a, ...alert, status: 'active' } : a)),
+      this.value.alerts.map((a) => {
+        if (a.id !== id) return a;
+        const next: AlertDef = { ...a, ...alert, status: 'active' };
+        return a.status === 'active' ? next : startedAfresh(next);
+      }),
     );
   }
 
@@ -289,15 +330,20 @@ export class AlertStore {
   }
 
   restart(id: string): void {
-    this.setStatus(id, 'active');
+    this.commitAlerts(
+      this.value.alerts.map((a) =>
+        a.id === id ? startedAfresh({ ...a, status: 'active' as const }) : a,
+      ),
+    );
   }
 
   /**
    * An alert triggered: a log entry, a pop-up when it asks for one, and "Once only" stops it
    * ("Stopped — Triggered"). Returns the log entry; a price alert's has no timeframe, as it
-   * triggers regardless of the interval.
+   * triggers regardless of the interval. `goesOn`: a position's entry, after which its alert stays
+   * active for its target and its stop (D9a); that's kept, so a reload doesn't tell it twice.
    */
-  fire(alert: AlertDef, message: string, time: number): AlertLogEntry {
+  fire(alert: AlertDef, message: string, time: number, goesOn = false): AlertLogEntry {
     const title = alertTitle(alert);
     const price = isPriceAlert(alert);
     const entry: AlertLogEntry = {
@@ -319,11 +365,15 @@ export class AlertStore {
     // alert() calls and order fills set no trigger of their own here.
     const kind = alert.condition.kind;
     const once = (kind === 'condition' || kind === 'drawing' || price) && alert.trigger === 'once';
-    const alerts = once
-      ? this.value.alerts.map((a) =>
-          a.id === alert.id ? { ...a, status: 'triggered' as const } : a,
-        )
-      : this.value.alerts;
+    const after = (a: AlertDef): AlertDef => {
+      if (a.id !== alert.id) return a;
+      if (!goesOn) return { ...a, status: 'triggered' };
+      const { condition } = a;
+      if (condition.kind !== 'drawing' || !condition.position) return a;
+      const position: PositionAlert = { ...condition.position, entered: true };
+      return { ...a, condition: { ...condition, position } };
+    };
+    const alerts = once ? this.value.alerts.map(after) : this.value.alerts;
     if (this.persist) {
       writeJson(ALERTS_LOG_KEY, log);
       if (once) writeJson(ALERTS_KEY, alerts);
