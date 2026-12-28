@@ -10,6 +10,7 @@ export * from './drawingTables.ts';
 export * from './drawingTemplates.ts';
 export * from './flags.ts';
 export * from './formula.ts';
+export * from './futureBars.ts';
 export * from './intervals.ts';
 export * from './libraries.ts';
 export * from './logos.ts';

@@ -6,7 +6,7 @@ import {
   TableObject,
 } from '@tradingnerd/pine';
 import { describe, expect, it, vi } from 'vitest';
-import { type DrawingFrame, DrawingsPrimitive, logicalOf, textPx } from './DrawingsPrimitive';
+import { barOf, type DrawingFrame, DrawingsPrimitive, textPx } from './DrawingsPrimitive';
 
 /**
  * A script's drawings on the chart (Pine docs: Text and shapes, Lines and boxes, Tables). The
@@ -17,7 +17,7 @@ import { type DrawingFrame, DrawingsPrimitive, logicalOf, textPx } from './Drawi
 const DAY = 86_400;
 const T0 = 1_767_225_600;
 const frame: DrawingFrame = {
-  times: Array.from({ length: 10 }, (_, i) => T0 + i * DAY),
+  logicalOf: (time) => (time - T0) / DAY,
   bars: { high: (i) => 110 + i, low: (i) => 90 + i },
 };
 
@@ -87,13 +87,20 @@ describe('a script’s drawings among the chart’s layers', () => {
 });
 
 describe('where drawings go', () => {
-  it('takes a bar index as it is, and places a time between and past the bars', () => {
-    expect(logicalOf(3, 'bar_index', frame.times)).toBe(3);
-    expect(logicalOf((T0 + 2 * DAY) * 1000, 'bar_time', frame.times)).toBe(2);
-    expect(logicalOf((T0 + 2.5 * DAY) * 1000, 'bar_time', frame.times)).toBe(2.5);
-    // Past the last bar, at the bars' spacing (500 bars forward are allowed: Limitations).
-    expect(logicalOf((T0 + 12 * DAY) * 1000, 'bar_time', frame.times)).toBe(12);
-    expect(logicalOf(Number.NaN, 'bar_index', frame.times)).toBeNull();
+  it('takes a bar index as it is, and puts a time on the bar that holds it', () => {
+    const at = (day: number) => barOf((T0 + day * DAY) * 1000, 'bar_time', frame);
+    expect(barOf(3, 'bar_index', frame)).toBe(3);
+    expect(at(2)).toBe(2);
+    // Between two bars' times it's on the bar before, never between them.
+    expect(at(2.5)).toBe(2);
+    expect(at(2.999)).toBe(2);
+    // Past the last bar, on the coming bar.
+    expect(at(12)).toBe(12);
+    expect(at(12.4)).toBe(12);
+    expect(barOf(Number.NaN, 'bar_index', frame)).toBeNull();
+    expect(barOf(Number.NaN, 'bar_time', frame)).toBeNull();
+    // No bars yet.
+    expect(barOf(T0 * 1000, 'bar_time', { ...frame, logicalOf: () => Number.NaN })).toBeNull();
   });
 
   it('sizes text by size.* name or by points (v6), provisional', () => {

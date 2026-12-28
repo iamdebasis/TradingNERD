@@ -1,5 +1,5 @@
 import { TimeMap } from '@tradingnerd/chart';
-import { type Bar, type DrawingPoint, parseResolution } from '@tradingnerd/core';
+import { type Bar, type BarClock, type DrawingPoint, parseResolution } from '@tradingnerd/core';
 import {
   crossedDown,
   crossedUp,
@@ -48,8 +48,13 @@ export class DrawingLevels {
   private readonly map: TimeMap;
   private readonly band: (logical: number) => Band | null;
 
-  constructor(condition: DrawingCondition, bars: readonly Bar[], timeframe: string) {
-    this.map = TimeMap.fromBars(bars, parseResolution(timeframe));
+  constructor(
+    condition: DrawingCondition,
+    bars: readonly Bar[],
+    timeframe: string,
+    clock?: BarClock,
+  ) {
+    this.map = TimeMap.fromBars(bars, parseResolution(timeframe), clock);
     this.band =
       bars.length === 0 ? () => null : bandOf(condition, (time) => this.map.logicalOf(time));
   }

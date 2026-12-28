@@ -1,5 +1,6 @@
 import {
   type Bar,
+  type BarClock,
   type CycleTool,
   DEFAULT_EMOJI,
   DEFAULT_ICON,
@@ -283,6 +284,8 @@ export interface DrawingHost {
   paneSize(pane: number): Size | null;
   bars(): readonly Bar[];
   resolution(): Resolution | null;
+  /** The market's bar clock: when the coming bars open. */
+  clock?(): BarClock;
   /** Load about this many bars of history older than the chart's first (a regression's). */
   needHistory?(bars: number): void;
   /** The chart has every bar there is: its first is the start of the exchange's history. */
@@ -1781,7 +1784,7 @@ export class DrawingEngine {
     return this.timeMap().logicalOf(time);
   }
 
-  /** The time at a logical index, past the bars at the interval's length. */
+  /** The time at a logical index: past the last bar, by the coming bars. */
   timeOfLogical(logical: number): number {
     return this.timeMap().timeOf(logical);
   }
@@ -1948,7 +1951,7 @@ export class DrawingEngine {
   }
 
   private timeMap(): TimeMap {
-    this.map ??= TimeMap.fromBars(this.host.bars(), this.host.resolution());
+    this.map ??= TimeMap.fromBars(this.host.bars(), this.host.resolution(), this.host.clock?.());
     return this.map;
   }
 

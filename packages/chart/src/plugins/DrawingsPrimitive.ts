@@ -32,9 +32,11 @@ import type { BarExtent } from './MarksPrimitive';
  * screenshots.
  */
 
-/** What the chart knows that drawings need: its bars' times (seconds), highs and lows. */
+/** What the chart knows that drawings need. */
 export interface DrawingFrame {
-  times: readonly number[];
+  /** Where a time (UTC seconds) is among the bars, the coming ones too; NaN without bars. */
+  logicalOf: (time: number) => number;
+  /** The bars' highs and lows. */
   bars: BarExtent;
 }
 
@@ -81,29 +83,16 @@ const CELL_PAD_Y = 3;
 
 const css = (color: number): string | null => (Number.isNaN(color) ? null : colorCss(color));
 
-/** Where bar `x` (by xloc) is on the time scale: a logical index, fractional between bars. */
-export function logicalOf(x: number, xloc: string, times: readonly number[]): number | null {
+/**
+ * The bar `x` (by xloc) is on. A time goes on the whole bar that holds it, past the last one on
+ * the coming bar that will, as TradingView's do (docs/SPEC.md §4.57); in closed hours, on the bar
+ * before (provisional, §11, item 590).
+ */
+export function barOf(x: number, xloc: string, frame: DrawingFrame): number | null {
   if (!Number.isFinite(x)) return null;
   if (xloc !== 'bar_time') return x;
-  const n = times.length;
-  if (n === 0) return null;
-  const t = x / 1000;
-  if (n === 1) return t >= (times[0] as number) ? 0 : null;
-  const first = times[0] as number;
-  const last = times[n - 1] as number;
-  const step = last - (times[n - 2] as number) || 1;
-  if (t >= last) return n - 1 + (t - last) / step;
-  if (t <= first) return (t - first) / ((times[1] as number) - first || 1);
-  let lo = 0;
-  let hi = n - 1;
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if ((times[mid] as number) <= t) lo = mid;
-    else hi = mid;
-  }
-  const a = times[lo] as number;
-  const b = times[hi] as number;
-  return lo + (b > a ? (t - a) / (b - a) : 0);
+  const logical = frame.logicalOf(x / 1000);
+  return Number.isFinite(logical) ? Math.floor(logical + 1e-6) : null;
 }
 
 const dashes = (style: string, width: number): number[] =>
@@ -177,7 +166,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   private xOf(x: number, xloc: string): number | null {
     const { chart, frame } = this;
     if (!chart || !frame) return null;
-    const logical = logicalOf(x, xloc, frame.times);
+    const logical = barOf(x, xloc, frame);
     if (logical === null) return null;
     return chart.timeScale().logicalToCoordinate(logical as Logical);
   }
@@ -438,11 +427,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     const x = this.xOf(label.x, label.xloc);
     if (x === null) return;
     const frame = this.frame;
-    const bar = Math.round(
-      label.xloc === 'bar_time'
-        ? (logicalOf(label.x, label.xloc, frame?.times ?? []) ?? -1)
-        : label.x,
-    );
+    const bar = Math.round(frame ? (barOf(label.x, label.xloc, frame) ?? -1) : -1);
     let y: number | null;
     let style = label.style;
     if (label.yloc === 'abovebar') {

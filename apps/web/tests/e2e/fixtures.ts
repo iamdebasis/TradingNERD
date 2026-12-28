@@ -1687,6 +1687,7 @@ interface DebugChart {
   debugState(): ChartState;
   debugBars(): Bar[];
   barX(index: number): number | null;
+  timeAtBar(index: number): number | null;
   priceToY(price: number): number | null;
   yToPrice(y: number): number | null;
   scrollBars(bars: number): void;
@@ -1767,7 +1768,7 @@ export async function openChart(page: Page, url = '/'): Promise<ChartState> {
 
 export async function chartCall<T>(
   page: Page,
-  method: 'barX' | 'priceToY' | 'yToPrice' | 'scrollBars',
+  method: 'barX' | 'timeAtBar' | 'priceToY' | 'yToPrice' | 'scrollBars',
   arg: number,
 ): Promise<T> {
   return page.evaluate(
