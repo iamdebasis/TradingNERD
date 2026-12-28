@@ -358,9 +358,10 @@ test('lists the five under the chart patterns, where TradingView’s menu has th
   await openChart(page);
   const menu = await openPatterns(page);
   await page.mouse.move(900, 800);
-  await expect(menu.getByRole('heading')).toHaveText(['Chart patterns', 'Elliott waves']);
+  await expect(menu.getByRole('heading')).toHaveText(['Chart patterns', 'Elliott waves', 'Cycles']);
   const rows = menu.getByRole('menuitemradio');
-  expect((await rows.allTextContents()).slice(6)).toEqual([
+  // The Cycles, under them, are cycles.spec.ts's (D8c).
+  expect((await rows.allTextContents()).slice(6, 11)).toEqual([
     'Elliott impulse wave (1·2·3·4·5)',
     'Elliott correction wave (A·B·C)',
     'Elliott triangle wave (A·B·C·D·E)',
@@ -374,7 +375,7 @@ test('lists the five under the chart patterns, where TradingView’s menu has th
   };
   // The user's screenshot of TradingView's menu (27 December 2026, 2×): 40 px a row, 77 to 78 px
   // from one section's last row to the next's first, the heading 45 px under the one; its three
-  // sections are 669 px tall, which 77 px make and 78 don't.
+  // sections are 670 px tall, which 77 px make and 78 don't.
   const last = await middle(rows.nth(5));
   expect((await middle(rows.nth(6))) - last).toBe(77);
   expect(Math.abs((await middle(menu.getByRole('heading').nth(1))) - last - 45)).toBeLessThan(1.1);

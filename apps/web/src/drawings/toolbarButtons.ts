@@ -30,7 +30,9 @@ import { type SeveralStyle, type Shared, severalStyle } from './severalStyle';
  * Templates, Line color, Background, Text color (its labels'), the thickness, no Line style (its
  * Help Center images, 2025 and 2026; D8a); an ABCD's and a Three drives', which have no background,
  * the same without it (their toolbars aren't seen: provisional §11). An Elliott wave's, Templates,
- * Line color and the thickness (a video's still, SPEC §4.55; D8b).
+ * Line color and the thickness (a video's still, SPEC §4.55; D8b). Cyclic lines' the same; Time
+ * cycles' and a Sine line's with the Line style too, and Time cycles' with Background (videos'
+ * stills, SPEC §4.56; D8c).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */

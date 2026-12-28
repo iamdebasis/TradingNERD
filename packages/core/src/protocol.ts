@@ -75,8 +75,9 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     drives patterns, with four, five or seven points each.
  * 38: the Elliott waves (D8b): the impulse, correction, triangle, double combo and triple combo
  *     waves, with four or six points each, and their degree (`degree`) in every drawing's style.
+ * 39: the cycles (D8c): Cyclic lines, Time cycles and the Sine line, with two points each.
  */
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 39;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

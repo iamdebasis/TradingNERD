@@ -1,5 +1,7 @@
 import {
   type Bar,
+  CYCLE_TOOLS,
+  type CycleTool,
   type Drawing,
   type DrawingPoint,
   type DrawingStyle,
@@ -22,6 +24,7 @@ import {
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type AlertMark, STOPPED_MARK_COLOR } from './alertMark';
+import type { CycleParts } from './cycles';
 import {
   DrawingEngine,
   type DrawingHost,
@@ -5729,6 +5732,268 @@ describe('the Elliott waves (D8b)', () => {
         engine.select(['w']);
         drag(from, [from[0] + 30, from[1] + 20]);
         expect(moved()).toEqual(ZIGZAG.map(([bar, price]) => [bar + 3, price - 20]));
+      }
+    });
+  });
+});
+
+describe('the cycles (D8c)', () => {
+  type Cycle<T extends CycleParts['tool']> = Extract<CycleParts, { tool: T }>;
+  const shapeOn = (id: string, pane = 0) => {
+    const shape = engine.shapes(pane).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn't on pane ${pane}`);
+    return shape;
+  };
+  const cycleOf = <T extends CycleParts['tool']>(id: string, tool: T): Cycle<T> => {
+    const { cycle } = shapeOn(id);
+    if (cycle?.tool !== tool) throw new Error(`${id} isn't drawn as ${tool}`);
+    return cycle as Cycle<T>;
+  };
+  const hit = (x: number, y: number) => engine.hitTest(0, x, y);
+  const inBars = (drawing?: Drawing) =>
+    drawing?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+  /** Bars 10 and 20, at (105, 300) and (205, 100); Time cycles' both at 300. */
+  const cycle = (tool: CycleTool) =>
+    given('c', tool, [
+      [10, 200],
+      [20, tool === 'time-cycles' ? 200 : 400],
+    ]);
+
+  describe('placing', () => {
+    it('places each with two clicks, Time cycles’ second at the first one’s price', () => {
+      for (const tool of CYCLE_TOOLS) {
+        engine.setSettings({ tool });
+        const before = edits.length;
+        click(105, 300);
+        expect(edits).toHaveLength(before);
+        click(205, 100);
+        expect(lastEdit().at(-1)).toEqual({ ...cycle(tool), id: `n${ids}`, z: expect.any(Number) });
+        expect(engine.debug().placing).toBeNull();
+      }
+      expect(toolDone).toBe(3);
+    });
+
+    it('shows a line at Cyclic lines’ first click, and the rest as the pointer goes', () => {
+      engine.setSettings({ tool: 'cyclic-lines' });
+      click(105, 300);
+      expect(cycleOf('preview', 'cyclic-lines').xs).toEqual([105]);
+      engine.pointerMove(input(305, 200), false);
+      expect(cycleOf('preview', 'cyclic-lines').xs).toEqual([105, 305, 505, 705]);
+      expect(shapeOn('preview').handles).toHaveLength(2);
+    });
+
+    it('shows only the other two’s handles at the first click, then the whole of it', () => {
+      for (const tool of ['time-cycles', 'sine-line'] as const) {
+        engine.setSettings({ tool });
+        click(105, 300);
+        expect(shapeOn('preview')).toMatchObject({
+          cycle: null,
+          handles: [{ x: 105 }, { x: 105 }],
+        });
+        engine.pointerMove(input(305, 200), false);
+        expect(shapeOn('preview').cycle).toMatchObject({ tool });
+        // Time cycles' second handle stays level with its first: the pointer sets their width.
+        expect(shapeOn('preview').handles[1]).toMatchObject({
+          x: 305,
+          y: tool === 'time-cycles' ? 300 : 200,
+        });
+        engine.cancel();
+      }
+    });
+
+    it('is in its tool’s last look as it’s placed', () => {
+      const last = defaultDrawingStyle('time-cycles');
+      Object.assign(last, { color: '#123456', width: 4 });
+      last.fill = { on: false, color: '#ABCDEF' };
+      engine = new DrawingEngine(host, { styleOf: () => last });
+      engine.setSettings({ tool: 'time-cycles' });
+      click(105, 300);
+      engine.pointerMove(input(205, 300), false);
+      const { look, fill } = cycleOf('preview', 'time-cycles');
+      expect(look).toEqual({ color: '#123456', width: 4, lineStyle: 'solid' });
+      expect(fill).toBeNull();
+    });
+
+    it('keeps no Time cycles or Sine line on one bar, nor Cyclic lines in one place', () => {
+      for (const tool of ['time-cycles', 'sine-line'] as const) {
+        engine.setSettings({ tool });
+        click(105, 300);
+        click(105, 100);
+      }
+      engine.setSettings({ tool: 'cyclic-lines' });
+      click(105, 300);
+      click(105, 300);
+      expect(edits).toEqual([]);
+      // Cyclic lines on one bar are a line there.
+      engine.setSettings({ tool: 'cyclic-lines' });
+      click(105, 300);
+      click(105, 100);
+      expect(cycleOf('n1', 'cyclic-lines').xs).toEqual([105]);
+    });
+
+    it('holds none with Shift, and takes the magnet’s prices', () => {
+      for (const tool of CYCLE_TOOLS) {
+        engine.setSettings({ tool });
+        click(105, 300);
+        engine.pointerMove(input(305, 290, { shift: true }), false);
+        const price = tool === 'time-cycles' ? 200 : 210;
+        expect(engine.debug().placing?.points[1]).toEqual({ time: at(30), price });
+        engine.cancel();
+      }
+      engine.setSettings({ tool: 'sine-line', magnetOn: true, magnet: 'strong' });
+      // Bar 10's high is 120 and bar 20's low 110.
+      click(105, 375);
+      click(205, 392);
+      expect(inBars(lastEdit()[0])).toEqual([
+        [10, 120],
+        [20, 110],
+      ]);
+    });
+  });
+
+  it('marks both its points on the axes, with a round handle on each', () => {
+    for (const tool of CYCLE_TOOLS) {
+      engine.setDrawings([cycle(tool)]);
+      const { axis, axisLabels, handles } = shapeOn('c');
+      const places = [
+        [105, 300],
+        [205, tool === 'time-cycles' ? 300 : 100],
+      ];
+      expect(axisLabels).toBe(true);
+      expect(axis.map(({ x, y }) => [x, y])).toEqual(places);
+      expect(handles.map(({ x, y, square }) => [x, y, square])).toEqual(
+        places.map(([x, y]) => [x, y, false]),
+      );
+    }
+  });
+
+  it('stands on the pane it was drawn in, and on no other', () => {
+    for (const tool of CYCLE_TOOLS) {
+      const points = [50, tool === 'time-cycles' ? 50 : 70].map((price, i) => ({
+        time: at(10 + 10 * i),
+        price,
+      }));
+      engine.setDrawings([{ ...cycle(tool), points, pane: 'rsi' }]);
+      expect(engine.shapes(0)).toEqual([]);
+      expect(shapeOn('c', 1).cycle).toMatchObject({ tool });
+      expect(shapeOn('c', 1).handles[0]).toMatchObject({ x: 105, y: 100 });
+    }
+  });
+
+  describe('on a longer interval', () => {
+    /** Seven-minute bars from the same start: bar 1 of them holds bars 7 to 13, bar 2 14 to 20. */
+    const longer = (bars: number) => {
+      host.interval = { unit: 'minute', count: bars };
+      host.series = BARS.filter((_, i) => i % bars === 0);
+      engine.setDrawings([]);
+    };
+
+    it('puts each point on the bar that holds it, so the steps are whole bars', () => {
+      longer(7);
+      engine.setDrawings([cycle('cyclic-lines')]);
+      expect(cycleOf('c', 'cyclic-lines').xs.slice(0, 4)).toEqual([15, 25, 35, 45]);
+      expect(shapeOn('c').handles.map(({ x }) => x)).toEqual([15, 25]);
+      expect(shapeOn('c').axis.map(({ x }) => x)).toEqual([15, 25]);
+      engine.setDrawings([cycle('time-cycles')]);
+      expect(cycleOf('c', 'time-cycles').width).toBe(10);
+      engine.setDrawings([cycle('sine-line')]);
+      expect(cycleOf('c', 'sine-line')).toMatchObject({ from: 15, half: 10 });
+    });
+
+    it('is a line, or nothing but its handles, where one bar holds both points', () => {
+      longer(30);
+      engine.setDrawings([cycle('cyclic-lines')]);
+      expect(cycleOf('c', 'cyclic-lines').xs).toEqual([5]);
+      for (const tool of ['time-cycles', 'sine-line'] as const) {
+        engine.setDrawings([cycle(tool)]);
+        expect(shapeOn('c').cycle).toBeNull();
+        expect(shapeOn('c').handles).toHaveLength(2);
+        expect(hit(5, 250)).toBeNull();
+      }
+    });
+  });
+
+  describe('clicks', () => {
+    it('take Cyclic lines by any line and by the one that joins their points', () => {
+      engine.setDrawings([cycle('cyclic-lines')]);
+      const own = { id: 'c', handle: null };
+      expect([hit(108, 480), hit(702, 20), hit(155, 200)]).toEqual([own, own, own]);
+      // Between two lines, and where a line before the first would be.
+      expect([hit(255, 200), hit(5, 200)]).toEqual([null, null]);
+    });
+
+    it('take Time cycles by a half circle’s line, their background going through', () => {
+      engine.setDrawings([cycle('time-cycles')]);
+      expect(hit(155, 247)).toEqual({ id: 'c', handle: null });
+      expect(hit(655, 253)).toEqual({ id: 'c', handle: null });
+      expect([hit(155, 280), hit(155, 299), hit(155, 235)]).toEqual([null, null, null]);
+    });
+
+    it('take a Sine line anywhere along it', () => {
+      engine.setDrawings([cycle('sine-line')]);
+      const own = { id: 'c', handle: null };
+      expect([hit(155, 200), hit(305, 303), hit(405, 97)]).toEqual([own, own, own]);
+      expect([hit(105, 200), hit(205, 200)]).toEqual([null, null]);
+    });
+
+    it('reach as far past a thick line’s edge as past a thin one’s', () => {
+      const thick = cycle('cyclic-lines');
+      thick.style.width = 4;
+      engine.setDrawings([thick]);
+      expect(hit(311.9, 20)).toEqual({ id: 'c', handle: null });
+      expect(hit(312.5, 20)).toBeNull();
+    });
+
+    it('take it in a ⌘ box a line passes through', () => {
+      for (const [tool, from, to, off] of [
+        ['cyclic-lines', [690, 20], [710, 40], [640, 20]],
+        ['time-cycles', [650, 240], [670, 260], [650, 270]],
+        ['sine-line', [645, 190], [665, 210], [600, 190]],
+      ] as [CycleTool, [number, number], [number, number], [number, number]][]) {
+        engine.setDrawings([cycle(tool)]);
+        engine.select([]);
+        drag(from, to, { mod: true });
+        expect(engine.debug().selection).toEqual(['c']);
+        engine.select([]);
+        drag(off, [off[0] + 15, off[1] + 15], { mod: true });
+        expect(engine.debug().selection).toEqual([]);
+      }
+    });
+  });
+
+  describe('drags', () => {
+    it('move a point alone, but both of Time cycles’ up or down', () => {
+      for (const tool of CYCLE_TOOLS) {
+        engine.setDrawings([cycle(tool)]);
+        engine.select(['c']);
+        const [, second] = shapeOn('c').handles;
+        drag([second?.x ?? 0, second?.y ?? 0], [255, 150]);
+        expect(inBars(lastEdit()[0])).toEqual([
+          [10, tool === 'time-cycles' ? 350 : 200],
+          [25, 350],
+        ]);
+        engine.setDrawings([cycle(tool)]);
+        drag([105, 300], [55, 250]);
+        expect(inBars(lastEdit()[0])).toEqual([
+          [5, 250],
+          [20, tool === 'time-cycles' ? 250 : 400],
+        ]);
+      }
+    });
+
+    it('move it whole by any of its lines, on every step', () => {
+      for (const [tool, from] of [
+        ['cyclic-lines', [605, 40]],
+        ['time-cycles', [655, 250]],
+        ['sine-line', [655, 200]],
+      ] as [CycleTool, [number, number]][]) {
+        engine.setDrawings([cycle(tool)]);
+        engine.select([]);
+        drag(from, [from[0] + 30, from[1] + 20]);
+        expect(inBars(lastEdit()[0])).toEqual([
+          [13, 180],
+          [23, tool === 'time-cycles' ? 180 : 380],
+        ]);
       }
     });
   });

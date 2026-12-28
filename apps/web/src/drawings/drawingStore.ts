@@ -149,7 +149,10 @@ export interface ToolbarPrefs {
   lineTool: DrawingTool;
   /** The Gann and Fibonacci tools group's button: its last choice (D7a). */
   fibTool: FibTool | GannTool;
-  /** The patterns group's button: its last choice, a chart pattern (D8a) or Elliott wave (D8b). */
+  /**
+   * The patterns group's button: its last choice, a chart pattern (D8a), an Elliott wave (D8b) or
+   * a cycle (D8c).
+   */
   patternTool: PatternGroupTool;
   /**
    * The Forecasting and measurement tools group's button: its last choice among the measurers
@@ -1297,9 +1300,9 @@ export class DrawingStore implements LastSaver {
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
     // A trend line tool becomes its group's button, a Fib tool the Gann and Fibonacci tools'
-    // (D7a), a chart pattern or an Elliott wave the patterns' (D8a, D8b), a measurer the Forecasting and measurement tools'
-    // (D6a), a shape or brush the geometric shapes' (D4a, D4b), the Text the Annotation group's
-    // (D5a), an emoji or icon the Icons group's (D5d1).
+    // (D7a), a chart pattern, an Elliott wave or a cycle the patterns' (D8a to D8c), a measurer the
+    // Forecasting and measurement tools' (D6a), a shape or brush the geometric shapes' (D4a, D4b),
+    // the Text the Annotation group's (D5a), an emoji or icon the Icons group's (D5d1).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }

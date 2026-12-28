@@ -45,8 +45,8 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * the thickness in px on every shape, the arc's too, the user's word of 30 November 2026; D4b);
  * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b);
  * every Fib tool, its levels (D7a, D7c, D7d), and every Gann tool, all its lines (D7e); a chart
- * pattern, its border (`toolbarLine`; D8a), and an Elliott wave, its lines and labels, shown or
- * not (D8b). Which have a line style too: `hasLineStyle`.
+ * pattern, its border (`toolbarLine`; D8a), an Elliott wave, its lines and labels, shown or not
+ * (D8b), and a cycle, its lines (D8c). Which have a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -80,9 +80,9 @@ export const hasWidth = (tool: DrawingTool) =>
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
  * item 292), a chart pattern's (its dialogs' Border and its toolbars have none; D8a), an Elliott
- * wave's (neither its dialog nor its toolbar has one; D8b), and most Fib
- * tools', whose toolbars have the thickness without the style (D7a, D7c, D7d: a time zone's and a
- * speed resistance fan's have both), as the Gann tools' do but a box's (D7e).
+ * wave's (neither its dialog nor its toolbar has one; D8b), and those whose toolbars have the
+ * thickness without the style: Cyclic lines (D8c), most Fib tools (D7a, D7c, D7d: a time zone's and
+ * a speed resistance fan's have both) and the Gann tools but a box (D7e).
  */
 export const hasLineStyle = (tool: DrawingTool) =>
   hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;

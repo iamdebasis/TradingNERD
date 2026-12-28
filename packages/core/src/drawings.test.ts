@@ -9,6 +9,7 @@ import {
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
   CONTENT_TOOLS,
+  CYCLE_TOOLS,
   copyStyle,
   curveThroughPoints,
   DRAWING_BLUE,
@@ -56,6 +57,7 @@ import {
   isBrushTool,
   isClickTool,
   isContentTool,
+  isCycleTool,
   isElliottTool,
   isFibOrGannTool,
   isFibPriceTool,
@@ -75,6 +77,7 @@ import {
   isShapeTool,
   layoutDrawingOf,
   levelName,
+  levelPoints,
   levelText,
   MAX_DRAWING_NAME,
   MAX_DRAWING_POINTS,
@@ -849,6 +852,7 @@ describe('the geometric shapes (D4a)', () => {
       ...GANN_TOOLS,
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
+      ...CYCLE_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1624,11 +1628,12 @@ describe('the notes (D5b)', () => {
     ]);
     // And D5c's Table's lines (its pencil, TradingView's images of September 2025), D5d1's
     // icon's color (provisional §11), D6a's measurers' lines (its images of August 2026) and
-    // D8a's chart patterns' borders (videos' stills of 2024 to 2026), and D8b's Elliott waves
-    // (a video's stills).
+    // D8a's chart patterns' borders (videos' stills of 2024 to 2026), D8b's Elliott waves
+    // (a video's stills), and D8c's cycles (videos' stills of 2023 to 2026).
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
+      ...CYCLE_TOOLS,
       ...MEASURER_TOOLS,
       'note',
       'price-note',
@@ -2247,7 +2252,7 @@ describe('the measurers: the Price range, the Date range and the Date and price 
 
   it('come after the patterns, in the toolbar’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('elliott-triple-combo-wave');
+    const from = DRAWING_TOOLS.indexOf('sine-line');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2490,7 +2495,8 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
         reverse: false,
         levelText: false,
         toolbarWidth: true,
-        toolbarLineStyle: true,
+        // Cyclic lines' has none, in a video's still of December 2025 (D8c).
+        toolbarLineStyle: tool !== 'cyclic-lines',
       });
       expect(defaultDrawingStyle(tool).levels.every((level) => level.text === '')).toBe(true);
     }
@@ -3352,7 +3358,11 @@ describe('the Elliott waves: impulse, correction, triangle, double and triple co
       'Elliott triple combo wave (W·X·Y·X·Z)',
     ]);
     expect(DRAWING_TOOLS.filter(isElliottTool)).toEqual([...ELLIOTT_TOOLS]);
-    expect(DRAWING_TOOLS.filter(isPatternGroupTool)).toEqual([...PATTERN_TOOLS, ...ELLIOTT_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isPatternGroupTool)).toEqual([
+      ...PATTERN_TOOLS,
+      ...ELLIOTT_TOOLS,
+      ...CYCLE_TOOLS,
+    ]);
     expect(['xabcd-pattern', 'triangle', 'cyclic-lines', null, 5].some(isElliottTool)).toBe(false);
     expect(['gann-fan', 'price-range', 'triangle', null].some(isPatternGroupTool)).toBe(false);
   });
@@ -3456,8 +3466,111 @@ describe('the Elliott waves: impulse, correction, triangle, double and triple co
       expect(withLineWidth(style, tool, 3)).toEqual({ ...style, width: 3 });
     }
   });
+});
 
-  it('came with protocol 38', () => {
-    expect(PROTOCOL_VERSION).toBe(38);
+describe('the cycles: Cyclic lines, Time cycles and the Sine line (D8c)', () => {
+  const two = [
+    { time: 1000, price: 10 },
+    { time: 4600, price: 14.5 },
+  ];
+  /** Two points as each tool keeps them: Time cycles' at one price. */
+  const kept = (tool: DrawingTool) =>
+    tool === 'time-cycles' ? two.map((point) => ({ ...point, price: 10 })) : two;
+
+  it('end the Patterns menu, in its order, with TradingView’s names', () => {
+    expect([...CYCLE_TOOLS]).toEqual(['cyclic-lines', 'time-cycles', 'sine-line']);
+    const from = DRAWING_TOOLS.indexOf('elliott-triple-combo-wave');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...CYCLE_TOOLS]);
+    expect(CYCLE_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Cyclic lines',
+      'Time cycles',
+      'Sine line',
+    ]);
+    expect(DRAWING_TOOLS.filter(isCycleTool)).toEqual([...CYCLE_TOOLS]);
+    expect(['vertical-line', 'fib-time-zone', 'elliott-impulse-wave', null].some(isCycleTool)).toBe(
+      false,
+    );
+  });
+
+  it('take two clicks', () => {
+    expect(CYCLE_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 2]);
+    expect(CYCLE_TOOLS.map(toolClicks)).toEqual([2, 2, 2]);
+  });
+
+  it('start as TradingView’s: Cyclic lines #80CCDB at 1 px, the other two #159980 at 2 px', () => {
+    const looks = CYCLE_TOOLS.map((tool) => {
+      const { color, width, lineStyle, lineVisible } = defaultDrawingStyle(tool);
+      expect(lineVisible).toBe(true);
+      return `${color} ${width} ${lineStyle}`;
+    });
+    expect(looks).toEqual(['#80CCDB 1 solid', '#159980 2 solid', '#159980 2 solid']);
+    // rgba(106, 168, 79, 0.5), Time cycles' alone.
+    expect(defaultDrawingStyle('time-cycles').fill).toEqual({ on: true, color: '#6AA84F80' });
+    expect(TOOL_OPTIONS['cyclic-lines'].fill).toBe('none');
+    expect(TOOL_OPTIONS['sine-line'].fill).toBe('none');
+  });
+
+  it('offer Lines or Line with a color, a thickness and a style, Time cycles a Background', () => {
+    for (const tool of CYCLE_TOOLS) {
+      expect(TOOL_OPTIONS[tool]).toMatchObject({
+        fill: tool === 'time-cycles' ? 'color' : 'none',
+        lineName: tool === 'time-cycles' ? 'Line' : 'Lines',
+        hideLine: false,
+        text: false,
+        typing: false,
+        coordinates: true,
+        styleTab: true,
+        styledLine: true,
+        colorOnly: false,
+        levels: false,
+        anchor: false,
+        // Its floating toolbar: Line color, Background, the thickness and Line style.
+        toolbarLine: true,
+        toolbarFill: tool === 'time-cycles',
+        toolbarText: 'none',
+        toolbarSize: false,
+        toolbarWidth: true,
+        toolbarLineStyle: tool !== 'cyclic-lines',
+      });
+    }
+  });
+
+  it('read back as written, only with both of their points', () => {
+    for (const tool of CYCLE_TOOLS) {
+      const drawing = newDrawing('a', tool, kept(tool), 'rsi');
+      Object.assign(drawing.style, { color: '#ABCDEF', width: 4, lineStyle: 'dotted' });
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+      expect(parseDrawing({ ...drawing, points: two.slice(0, 1) })).toBeNull();
+      expect(parseDrawing({ ...drawing, points: [...two, two[0]] })).toBeNull();
+    }
+  });
+
+  it('keep Time cycles’ two points at one price, the others’ each at its own', () => {
+    expect(levelPoints('time-cycles', two, 0).map((point) => point.price)).toEqual([10, 10]);
+    expect(levelPoints('time-cycles', two, 1).map((point) => point.price)).toEqual([14.5, 14.5]);
+    expect(levelPoints('time-cycles', two, 1).map((point) => point.time)).toEqual([1000, 4600]);
+    expect(levelPoints('time-cycles', two.slice(0, 1), 1)).toEqual(two.slice(0, 1));
+    for (const tool of ['cyclic-lines', 'sine-line', 'trend-line'] as const) {
+      expect(levelPoints(tool, two, 1)).toEqual(two);
+    }
+    // A file with two prices reads as at the first point's.
+    const read = parseDrawing({
+      ...newDrawing('a', 'time-cycles', kept('time-cycles')),
+      points: two,
+    });
+    expect(read?.points).toEqual(kept('time-cycles'));
+  });
+
+  it('take Line color on their lines alone, Time cycles’ Background left, and Line thickness', () => {
+    for (const tool of CYCLE_TOOLS) {
+      const drawing = newDrawing('a', tool, kept(tool));
+      const { style } = drawing;
+      expect(recolorDrawing(drawing, '#FF0000').style).toEqual({ ...style, color: '#FF0000' });
+      expect(withLineWidth(style, tool, 3)).toEqual({ ...style, width: 3 });
+    }
+  });
+
+  it('came with protocol 39', () => {
+    expect(PROTOCOL_VERSION).toBe(39);
   });
 });

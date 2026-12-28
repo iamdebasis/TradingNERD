@@ -1,6 +1,7 @@
 import type { ChartIndicator } from '@tradingnerd/chart';
 import {
   BARS,
+  CYCLE_TOOLS,
   DEFAULT_EMOJI,
   DEFAULT_ICON,
   type Drawing,
@@ -1873,6 +1874,18 @@ describe('the left toolbar’s state', () => {
     );
     // A wave isn't another group's.
     expect(sanitizeToolbar({ lineTool: 'elliott-impulse-wave' }).lineTool).toBe('trend-line');
+  });
+
+  it('remembers a cycle as the patterns’ choice too (D8c)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    for (const tool of CYCLE_TOOLS) {
+      store.setTool(tool);
+      expect(store.get().prefs.patternTool).toBe(tool);
+      expect(sanitizeToolbar({ patternTool: tool }).patternTool).toBe(tool);
+    }
+    expect(new DrawingStore(new FakeGateway()).get().prefs.patternTool).toBe('sine-line');
+    // A cycle isn't another group's, Cyclic lines neither.
+    expect(sanitizeToolbar({ lineTool: 'cyclic-lines' }).lineTool).toBe('trend-line');
   });
 
   it('keeps a brush or a path as the geometric shapes’ choice too (D4b)', () => {

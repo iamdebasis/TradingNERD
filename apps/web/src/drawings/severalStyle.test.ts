@@ -1,4 +1,5 @@
 import {
+  CYCLE_TOOLS,
   type Drawing,
   type DrawingLevel,
   type DrawingTool,
@@ -347,6 +348,45 @@ describe('an Elliott wave’s line (D8b)', () => {
     expect(withLine(both, { width: 4 }).map(({ style }) => style.width)).toEqual([4, 4]);
     expect(withLine(both, { lineStyle: 'dashed' })).toEqual(both);
     expect(withTextColor(both, '#131722')).toEqual(both);
+  });
+});
+
+describe('a cycle’s lines (D8c)', () => {
+  const lines = make('l', 'cyclic-lines', '#80CCDB');
+  const cycles = make('t', 'time-cycles', '#159980');
+  const sine = make('s', 'sine-line', '#159980');
+
+  it('have a color, a thickness and a style but Cyclic lines’; Time cycles a background', () => {
+    const styled = { 'cyclic-lines': false, 'time-cycles': true, 'sine-line': true };
+    for (const tool of CYCLE_TOOLS) {
+      expect([hasLine(tool), hasWidth(tool), hasLineStyle(tool)], tool).toEqual([
+        true,
+        true,
+        styled[tool],
+      ]);
+      expect([hasFill(tool), hasText(tool), hasTextColor(tool)], tool).toEqual([
+        tool === 'time-cycles',
+        false,
+        false,
+      ]);
+    }
+    const style = severalStyle([lines, cycles, sine]);
+    expect(style.line?.color).toEqual({ value: '#80CCDB', mixed: true });
+    expect(style.line?.width).toEqual({ value: 1, mixed: true });
+    expect(style.line?.lineStyle).toEqual({ value: 'solid', mixed: false });
+    expect(style.fill?.color).toEqual({ value: '#6AA84F80', mixed: false });
+    expect(style.text).toBeNull();
+  });
+
+  it('take each change with several, the background keeping its own color', () => {
+    const all = [lines, cycles, sine];
+    const red = withLineColor(all, '#F23645');
+    expect(red.map(({ style }) => style.color)).toEqual(['#F23645', '#F23645', '#F23645']);
+    expect(red.map(({ style }) => style.fill)).toEqual(all.map(({ style }) => style.fill));
+    const dotted = withLine(all, { lineStyle: 'dotted' }).map(({ style }) => style.lineStyle);
+    expect(dotted).toEqual(['solid', 'dotted', 'dotted']);
+    const bare = withFill(all, { on: false }).map(({ style }) => style.fill.on);
+    expect(bare).toEqual([lines.style.fill.on, false, sine.style.fill.on]);
   });
 });
 

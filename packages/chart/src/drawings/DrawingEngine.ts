@@ -1,5 +1,6 @@
 import {
   type Bar,
+  type CycleTool,
   DEFAULT_EMOJI,
   DEFAULT_ICON,
   type Drawing,
@@ -16,6 +17,7 @@ import {
   hasAnyPoints,
   isBrushTool,
   isClickTool,
+  isCycleTool,
   isElliottTool,
   isEmoji,
   isFibOrGannTool,
@@ -31,7 +33,9 @@ import {
   isMeasurerTool,
   isNoteTool,
   isPatternGroupTool,
+  isPatternTool,
   isPitchforkTool,
+  levelPoints,
   MAX_DRAWING_POINTS,
   MAX_WRAP_WIDTH,
   MIN_WRAP_WIDTH,
@@ -67,6 +71,7 @@ import {
   parallelChannel,
   placedPoints,
 } from './channels';
+import { type CycleParts, cycleParts, cycleTouches, distanceToCycle } from './cycles';
 import { distanceToArc, partsWithin } from './ellipses';
 import { fibFan } from './fibFan';
 import { fibRound, wedgeEnd } from './fibRound';
@@ -486,6 +491,8 @@ export interface PlacedShape {
    * (D8b); null for any other drawing.
    */
   startLabel: TextField | null;
+  /** A cycle's lines, half circles or wave on its pane (D8c); null for any other drawing. */
+  cycle: CycleParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -1840,7 +1847,8 @@ export class DrawingEngine {
     // rectangle's background does and a fan's none (ours, provisional §11). A chart pattern's
     // labels too, and its background as a shape's (D8a; ours, provisional §11). An Elliott wave's
     // labels, which are all there is to take of one with its lines off, and its "0" while it shows
-    // (D8b; ours, provisional §11).
+    // (D8b; ours, provisional §11). A cycle's lines and the one that joins Cyclic lines' points,
+    // never Time cycles' background, which goes through as the Fib tools' (D8c; ours, §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -2027,6 +2035,8 @@ export class DrawingEngine {
       // An Elliott wave's labels, all that shows of one with its lines off (D8b; ours, §11).
       (isElliottTool(shape.drawing.tool) &&
         shape.labels.some((label) => rectsMeet(fieldRect(label), rect))) ||
+      // A cycle's lines (D8c).
+      (shape.cycle !== null && cycleTouches(shape.cycle, rect)) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -2338,7 +2348,8 @@ export class DrawingEngine {
   /**
    * The drawing being placed, as it would be: a three-point tool shows only its first line, in
    * its look, until its second point is down (the third would only echo the second; ours); a chart
-   * pattern and an Elliott wave show what their points so far make (D8a, D8b).
+   * pattern and an Elliott wave show what their points so far make (D8a, D8b). A cycle has two
+   * points, so it shows whole from its first click: Cyclic lines a line there (D8c).
    */
   private preview(placing: Placing): Drawing {
     const { tool, points, key, index } = placing;
@@ -2406,6 +2417,7 @@ export class DrawingEngine {
       steps: null,
       labels: [],
       startLabel: null,
+      cycle: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2428,6 +2440,7 @@ export class DrawingEngine {
     if (isMeasurerTool(tool)) return own ? this.rangeShape(shape) : null;
     if (isFibTool(tool)) return own ? this.fibShape(shape, tool) : null;
     if (isGannTool(tool)) return own ? this.gannShape(shape, tool) : null;
+    if (isCycleTool(tool)) return own ? this.cycleShape(shape, tool) : null;
     if (isPatternGroupTool(tool)) return own ? this.patternShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -2652,7 +2665,10 @@ export class DrawingEngine {
    * each of its points on the axes while selected. With them all still in one place as it's placed,
    * only its handles.
    */
-  private patternShape(shape: PlacedShape, tool: PatternGroupTool): PlacedShape | null {
+  private patternShape(
+    shape: PlacedShape,
+    tool: Exclude<PatternGroupTool, CycleTool>,
+  ): PlacedShape | null {
     if (shape.points.some((point) => point === null)) return null;
     const points = shape.points as Pt[];
     const { drawing, size } = shape;
@@ -2672,6 +2688,35 @@ export class DrawingEngine {
     if (!parts) return null;
     this.takeParts(shape, parts);
     return shape;
+  }
+
+  /**
+   * A cycle (D8c, cycles.ts) on its own pane. Each of its points is on a whole bar, as every line
+   * of TradingView's is (measured, §4.56): the bar that holds it, on a longer interval, so its
+   * steps are whole bars there too (ours, provisional §11). With both points on one bar only its
+   * handles show, but for Cyclic lines' one line.
+   */
+  private cycleShape(shape: PlacedShape, tool: CycleTool): PlacedShape | null {
+    const { drawing, size } = shape;
+    const points: Pt[] = [];
+    drawing.points.forEach((point, i) => {
+      const x = this.barToX(point.time);
+      const y = shape.points[i]?.y;
+      if (x !== null && y !== undefined) points.push({ x, y });
+    });
+    if (points.length < drawing.points.length) return null;
+    shape.points = points;
+    shape.handles = points.map((at, point) => ({ ...at, point, square: false }));
+    shape.axis = shape.axis.map((mark, i) => ({ ...mark, x: points[i]?.x ?? null }));
+    shape.cycle = cycleParts(tool, points, drawing.style, size);
+    return shape;
+  }
+
+  /** The middle of the bar that holds a time, as a longer interval's holds a shorter one's. */
+  private barToX(time: number): number | null {
+    // A bar's own time may come a hair under its index past the last bar.
+    const bar = Math.floor(this.logicalOf(time) + 1e-6);
+    return Number.isFinite(bar) ? this.host.logicalToX(bar) : null;
   }
 
   /** What a Gann square writes at its corners: its price range, its bars, the ratio of the two. */
@@ -3371,6 +3416,8 @@ export class DrawingEngine {
             : this.anchorAt(input, other);
     if (point) {
       points[index] = point;
+      // Time cycles' second point sets their width alone, at the first one's price (D8c).
+      if (index > 0) placing.points = levelPoints(placing.tool, points, 0);
       // The points after it wait on it (a three-point tool's third while its second is placed).
       for (let i = index + 1; i < points.length; i++) points[i] = { ...point };
     }
@@ -3782,7 +3829,8 @@ export class DrawingEngine {
         time: priceOnly ? was.time : point.time,
         price: timeOnly ? was.price : point.price,
       };
-      drag.current = [{ ...base, points }];
+      // Either of Time cycles' points moves both up or down (D8c).
+      drag.current = [{ ...base, points: levelPoints(base.tool, points, drag.handle) }];
     } else {
       const logical = this.host.xToLogical(input.x);
       if (logical === null || drag.startLogical === null) return;
@@ -4209,16 +4257,21 @@ function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
  * Points that make nothing to see or take, so nothing is drawn: a line's two, or a channel's
  * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
  * fewer than two of a drawing of any number of points, or all of them in one place (D4b), as a
- * chart pattern's (D8a) and an Elliott wave's (D8b). Never a note's.
+ * chart pattern's (D8a) and an Elliott wave's (D8b); Time cycles' or a Sine line's on one bar, as
+ * wide as nothing (D8c). Never a note's.
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
   // A note shows its box, label or balloon wherever its points are, in one place too (D5b).
   if (isNoteTool(tool)) return false;
   if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
-  if (isPatternGroupTool(tool)) return points.every((point) => samePoint(point, a));
+  if (isPatternTool(tool) || isElliottTool(tool)) {
+    return points.every((point) => samePoint(point, a));
+  }
   if (points.length < 2) return false;
-  if (tool === 'regression-trend') return a?.time === b?.time;
+  if (tool === 'regression-trend' || tool === 'time-cycles' || tool === 'sine-line') {
+    return a?.time === b?.time;
+  }
   if (isPitchforkTool(tool) || tool === 'pitchfan' || tool === 'triangle') {
     return samePoint(a, b) && samePoint(b, c);
   }
@@ -4252,8 +4305,8 @@ function shift45(tool: DrawingTool): boolean {
   // list has the fan, but not the time tools or the Pitchfan; D7d: it has the Fib circles, whose
   // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge), nor the Gann
   // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
-  // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns and the
-  // Elliott waves (D8a, D8b: that list has none either).
+  // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns, the Elliott
+  // waves and the cycles (D8a to D8c: that list has none either).
   if (
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
@@ -4316,8 +4369,8 @@ function segmentsOf(path: ShapePath): [Pt, Pt][] {
 }
 
 /**
- * A point on one of a shape's lines: its lines, its own-look lines, arcs or paths, within reach; or
- * on one of its solid parts, inside it or within reach of its edge (D4c).
+ * A point on one of a shape's lines: its lines, its own-look lines, arcs or paths, or a cycle's
+ * (D8c), within reach; or on one of its solid parts, inside it or within reach of its edge (D4c).
  */
 function onLineOf(shape: PlacedShape, at: Pt): boolean {
   const reach = LINE_HIT + shape.drawing.style.width / 2;
@@ -4336,6 +4389,7 @@ function onLineOf(shape: PlacedShape, at: Pt): boolean {
         segmentsOf({ points: body.points, closed: true }).some(
           ([a, b]) => distanceToSegment(at, a, b) <= LINE_HIT + body.edge / 2,
         ),
-    )
+    ) ||
+    (shape.cycle !== null && distanceToCycle(shape.cycle, at) <= reach)
   );
 }
