@@ -5,6 +5,7 @@ import {
   BRUSH_TOOLS,
   CHANNEL_TOOLS,
   CONTENT_TOOLS,
+  CYCLE_TOOLS,
   type DrawingTool,
   ELLIOTT_TOOLS,
   FIB_TOOLS,
@@ -161,12 +162,13 @@ const FIB_SECTIONS: readonly ToolSection[] = [
 ];
 
 /**
- * The Patterns' menu: its Chart patterns (D8a) and Elliott waves (D8b) sections, in TradingView's
- * order (the user's screenshot of 27 December 2026). Its Cycles section is D8's last step.
+ * The Patterns' menu: its Chart patterns (D8a), Elliott waves (D8b) and Cycles (D8c) sections, in
+ * TradingView's order (the user's screenshot of 27 December 2026).
  */
 const PATTERN_SECTIONS: readonly ToolSection[] = [
   { name: 'Chart patterns', tools: PATTERN_TOOLS },
   { name: 'Elliott waves', tools: ELLIOTT_TOOLS },
+  { name: 'Cycles', tools: CYCLE_TOOLS },
 ];
 
 /**
@@ -203,11 +205,11 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
  * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (its Fibonacci section's
  * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the patterns (the chart patterns, D8a;
- * the Elliott waves, D8b), the forecasting and measurement tools (the Measurers, D6a), the
- * geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the Text,
- * D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last choice
- * and a tab opening its menu; the Icons group (D5d1), its button placing the emoji or icon last
- * picked and its tab opening its panel;
+ * the Elliott waves, D8b; the cycles, D8c), the forecasting and measurement tools (the Measurers,
+ * D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the
+ * Text, D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last
+ * choice and a tab opening its menu; the Icons group (D5d1), its button placing the emoji or icon
+ * last picked and its tab opening its panel;
  * Measure, Zoom in, and Zoom out while there's a view to go back to (D6a); then the magnet (weak or
  * strong), Keep drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide
  * indicators, Hide all: D3c3) and Remove objects.

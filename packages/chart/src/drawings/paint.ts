@@ -773,7 +773,7 @@ export function fillArea(
 }
 
 /** A curve's pieces from where it starts, added to the canvas's path. */
-function trace(ctx: CanvasRenderingContext2D, { from, pieces, closed }: Curve): void {
+export function trace(ctx: CanvasRenderingContext2D, { from, pieces, closed }: Curve): void {
   ctx.moveTo(from.x, from.y);
   for (const { to, by } of pieces) {
     if (by) ctx.bezierCurveTo(by[0].x, by[0].y, by[1].x, by[1].y, to.x, to.y);

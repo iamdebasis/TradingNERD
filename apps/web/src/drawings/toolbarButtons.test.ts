@@ -1,4 +1,5 @@
 import {
+  CYCLE_TOOLS,
   type Drawing,
   type DrawingTool,
   ELLIOTT_TOOLS,
@@ -225,6 +226,21 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
       expect(shown([make('a', tool)]), tool).toEqual(['Templates', 'Line color', 'Line thickness']);
       const { alert, width } = toolbarButtons([make('a', tool)], null);
       expect([alert, width?.value], tool).toEqual([false, 2]);
+    }
+  });
+
+  it('gives a cycle its color and thickness, a line style but Cyclic lines, no alert', () => {
+    // TradingView's toolbars: Cyclic lines' and Time cycles' in stills of videos of 2023, a Sine
+    // line's in its own of August 2026 (D8c, SPEC §4.56).
+    const own = {
+      'cyclic-lines': ['Line color', 'Line thickness'],
+      'time-cycles': ['Line color', 'Background color', 'Line thickness', 'Line style'],
+      'sine-line': ['Line color', 'Line thickness', 'Line style'],
+    };
+    for (const tool of CYCLE_TOOLS) {
+      expect(shown([make('a', tool)]), tool).toEqual(['Templates', ...own[tool]]);
+      const { alert, width } = toolbarButtons([make('a', tool)], null);
+      expect([alert, width?.value], tool).toEqual([false, tool === 'cyclic-lines' ? 1 : 2]);
     }
   });
 

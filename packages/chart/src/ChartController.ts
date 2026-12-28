@@ -1576,6 +1576,17 @@ export class ChartController {
               }
           )[]
         | null;
+      /**
+       * A cycle's own shape (D8c): Cyclic lines' places across; Time cycles' first half circle that
+       * shows, how wide each is, how many show and the line they stand on; a Sine line's first
+       * point across, its half wave, its middle and how far it goes from that; null for any other
+       * drawing.
+       */
+      cycle:
+        | { xs: number[]; join: Pt[] | null }
+        | { left: number; width: number; count: number; base: number; fill: string | null }
+        | { from: number; half: number; middle: number; reach: number; runs: number }
+        | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1596,7 +1607,7 @@ export class ChartController {
           width,
           height,
         });
-        const { note, table, signpost } = shape;
+        const { note, table, signpost, cycle } = shape;
         const tip = this.drawings.pinTip(shape);
         return {
           id: shape.drawing.id,
@@ -1693,6 +1704,26 @@ export class ChartController {
                 gaps: texts.gaps.map(frame),
               };
             }) ?? null,
+          cycle:
+            cycle === null
+              ? null
+              : cycle.tool === 'cyclic-lines'
+                ? { xs: cycle.xs, join: cycle.join?.map(move) ?? null }
+                : cycle.tool === 'time-cycles'
+                  ? {
+                      left: cycle.left,
+                      width: cycle.width,
+                      count: cycle.count,
+                      base: cycle.base + top,
+                      fill: cycle.fill,
+                    }
+                  : {
+                      from: cycle.from,
+                      half: cycle.half,
+                      middle: cycle.middle + top,
+                      reach: cycle.reach,
+                      runs: cycle.runs.length,
+                    },
           steps:
             shape.steps?.map((step) => {
               if ('fill' in step) {

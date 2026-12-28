@@ -364,7 +364,8 @@ test('lists the six under a button of their own, after the Gann and Fibonacci to
   ]);
   const menu = await openPatterns(page);
   await page.mouse.move(900, 800);
-  // Its Elliott waves section, under this one, is waves.spec.ts's (D8b).
+  // Its Elliott waves section, under this one, is waves.spec.ts's (D8b), its Cycles
+  // cycles.spec.ts's (D8c).
   await expect(menu.getByRole('heading').first()).toHaveText('Chart patterns');
   const rows = menu.getByRole('menuitemradio');
   expect((await rows.allTextContents()).slice(0, 6)).toEqual([

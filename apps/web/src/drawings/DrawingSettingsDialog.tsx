@@ -25,6 +25,7 @@ import {
   groupPath,
   H_ALIGNS,
   type HAlign,
+  isCycleTool,
   isElliottTool,
   isFibPriceTool,
   isFibRoundTool,
@@ -39,6 +40,7 @@ import {
   isPitchforkTool,
   type LineEnd,
   levelName,
+  levelPoints,
   MAX_DEVIATION,
   MAX_DRAWING_NAME,
   MAX_DRAWING_TEXT,
@@ -842,6 +844,8 @@ function StyleTab({
   if (isMeasurerTool(drawing.tool)) return <MeasurerStyle drawing={drawing} onStyle={onStyle} />;
   if (isPatternTool(drawing.tool)) return <PatternStyle drawing={drawing} onStyle={onStyle} />;
   if (isElliottTool(drawing.tool)) return <WaveStyle style={style} onStyle={onStyle} />;
+  // The cycles' (D8c): Lines, or a Time cycles' Line and Background, as a shape's rows.
+  if (isCycleTool(drawing.tool)) return <ShapeStyle drawing={drawing} onStyle={onStyle} />;
   // An Image's picture, which a click replaces, and its Transparency (D5d2).
   if (drawing.tool === 'image') {
     return <ImageStyle drawing={drawing} onStyle={onStyle} onDrawing={onDrawing} />;
@@ -1346,7 +1350,8 @@ function ExtendRow({
  * with its ends; a brush's Line with its ends and Background, its ends beside its swatch as
  * TradingView's image of it shows; a highlighter's color alone ("color and transparency":
  * TradingView's blog, 11 December 2020); an Arrow mark's "Arrow", a color (its image, September
- * 2025); an Arrow marker's color, "Background" (provisional §11).
+ * 2025); an Arrow marker's color, "Background" (provisional §11). A cycle's too (D8c): Cyclic
+ * lines' and a Sine line's Lines; Time cycles' Line and Background (its Help Center images).
  */
 function ShapeStyle({
   drawing,
@@ -2935,7 +2940,8 @@ function WaveStyle({
  * counted from the first loaded. A horizontal line has only a price, a vertical line only a bar,
  * a regression trend only bars (its prices come from them). A parallel channel's third point is
  * its Price offset from the first (Help Center, Parallel channel); a flat top/bottom's and a
- * disjoint channel's third only a price, at the second point's bar.
+ * disjoint channel's third only a price, at the second point's bar. Time cycles' two points have
+ * one price between them, which either row sets (D8c).
  */
 function CoordinatesTab({
   drawing,
@@ -2960,7 +2966,7 @@ function CoordinatesTab({
         time: change.bar !== undefined && chart ? chart.drawingTimeOf(change.bar) : point.time,
       };
     });
-    onSet({ ...drawing, points: keptThird(tool, points, next) });
+    onSet({ ...drawing, points: keptThird(tool, points, levelPoints(tool, next, index)) });
   };
   const [first, , third] = points;
   if (tool === 'signpost')

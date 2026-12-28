@@ -10,6 +10,7 @@ import type {
 import type { GapPainter } from '../PaneStack';
 import { AXIS_LABEL, type DrawTarget, drawAxisLabel } from '../plugins/axisLabel';
 import { ALERT_MARK_BELL, ALERT_MARK_HANDS, ALERT_MARK_RADIUS, levelMarkGap } from './alertMark';
+import { drawCycle } from './cyclePaint';
 import type {
   AxisPoint,
   DrawingEngine,
@@ -537,6 +538,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     }
     if (shape.image) {
       this.drawImageShape(ctx, shape, shape.image);
+      return;
+    }
+    if (shape.cycle) {
+      drawCycle(ctx, shape.cycle);
       return;
     }
     if (shape.steps) {

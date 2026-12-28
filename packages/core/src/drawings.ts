@@ -114,7 +114,7 @@ export const GANN_TOOLS = ['gann-box', 'gann-square-fixed', 'gann-square', 'gann
  * Fibonacci tools, in its menu's order ("CHART PATTERNS": the user's screenshot of 27 December
  * 2026; docs/SPEC.md §4.54, D8a): each a solid line through its points, dotted lines between some
  * of them, and its labels in boxes, worked out by the chart's `patterns.ts`. The menu's Elliott
- * waves are below; its Cycles are D8c's.
+ * waves and Cycles are below.
  */
 export const PATTERN_TOOLS = [
   'xabcd-pattern',
@@ -138,6 +138,15 @@ export const ELLIOTT_TOOLS = [
   'elliott-double-combo-wave',
   'elliott-triple-combo-wave',
 ] as const;
+
+/**
+ * The Cycles section of the same menu, its last, in its order ("CYCLES": the user's screenshot of
+ * 27 December 2026; docs/SPEC.md §4.56, D8c): vertical lines from its first point through its
+ * second and on, as far apart; half circles as wide as its points are apart, both ways; a sine
+ * whose low and next high are its points. None has an end, so each is worked out for what shows
+ * alone, by the chart's `cycles.ts`.
+ */
+export const CYCLE_TOOLS = ['cyclic-lines', 'time-cycles', 'sine-line'] as const;
 
 /**
  * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
@@ -254,6 +263,7 @@ export const DRAWING_TOOLS = [
   ...GANN_TOOLS,
   ...PATTERN_TOOLS,
   ...ELLIOTT_TOOLS,
+  ...CYCLE_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -282,8 +292,9 @@ export type GannTool = (typeof GANN_TOOLS)[number];
 export type GannSquareTool = 'gann-square' | 'gann-square-fixed';
 export type PatternTool = (typeof PATTERN_TOOLS)[number];
 export type ElliottTool = (typeof ELLIOTT_TOOLS)[number];
-/** A tool of the Patterns group: its Chart patterns (D8a) or its Elliott waves (D8b). */
-export type PatternGroupTool = PatternTool | ElliottTool;
+export type CycleTool = (typeof CYCLE_TOOLS)[number];
+/** A tool of the Patterns group: its Chart patterns (D8a), Elliott waves (D8b) or Cycles (D8c). */
+export type PatternGroupTool = PatternTool | ElliottTool | CycleTool;
 
 export function isDrawingTool(value: unknown): value is DrawingTool {
   return typeof value === 'string' && (DRAWING_TOOLS as readonly string[]).includes(value);
@@ -338,9 +349,14 @@ export function isElliottTool(value: unknown): value is ElliottTool {
   return (ELLIOTT_TOOLS as readonly unknown[]).includes(value);
 }
 
+/** In the Patterns group's Cycles section (D8c). */
+export function isCycleTool(value: unknown): value is CycleTool {
+  return (CYCLE_TOOLS as readonly unknown[]).includes(value);
+}
+
 /** In the Patterns group, whichever its section. */
 export function isPatternGroupTool(value: unknown): value is PatternGroupTool {
-  return isPatternTool(value) || isElliottTool(value);
+  return isPatternTool(value) || isElliottTool(value) || isCycleTool(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -485,6 +501,10 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'elliott-triangle-wave': 'Elliott triangle wave (A·B·C·D·E)',
   'elliott-double-combo-wave': 'Elliott double combo wave (W·X·Y)',
   'elliott-triple-combo-wave': 'Elliott triple combo wave (W·X·Y·X·Z)',
+  // As the same screenshot writes them, and the 2026 dialogs' titles of the last two (D8c).
+  'cyclic-lines': 'Cyclic lines',
+  'time-cycles': 'Time cycles',
+  'sine-line': 'Sine line',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -585,6 +605,9 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * images' handles: docs/SPEC.md §4.54; D8a). An Elliott wave's start, then where each of its waves
  * ends, one more point than it has labels ("Waves are numbered using the second point and not the
  * first one as it was before": TradingView's blog, New features on TradingView; §4.55; D8b).
+ * Cyclic lines' first line and its second; where one of Time cycles' half circles starts and ends,
+ * both at one price; a Sine line's crest or trough and the trough or crest next to it (their Help
+ * Center's images, measured: §4.56; D8c).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'trend-line': 2,
@@ -630,6 +653,9 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'elliott-triangle-wave': 6,
   'elliott-double-combo-wave': 4,
   'elliott-triple-combo-wave': 6,
+  'cyclic-lines': 2,
+  'time-cycles': 2,
+  'sine-line': 2,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -663,6 +689,21 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   emoji: 1,
   icon: 1,
 };
+
+/**
+ * A drawing's points where its tool keeps them all at one price, that of the point at `index`, the
+ * one placed, dragged or given a new price: Time cycles' two (its Help Center's Coordinates tab,
+ * the same price in both rows, and one price on its axis; D8c). Every other tool's as they are.
+ */
+export function levelPoints(
+  tool: DrawingTool,
+  points: DrawingPoint[],
+  index: number,
+): DrawingPoint[] {
+  const price = points[index]?.price;
+  if (tool !== 'time-cycles' || price === undefined) return points;
+  return points.map((point) => ({ ...point, price }));
+}
 
 /** Whether a drawing of this tool may keep this many points. */
 export function pointsFit(tool: DrawingTool, count: number): boolean {
@@ -737,9 +778,10 @@ export interface ToolOptions {
   /**
    * What the Style tab calls the main line or color: a shape's "Border" (TradingView's dialogs),
    * an Arrow mark's "Arrow" (its image of September 2025), an Arrow marker's "Background" (its
-   * Charting Library property, backgroundColor: no image of its dialog is known; provisional §11).
+   * Charting Library property, backgroundColor: no image of its dialog is known; provisional §11),
+   * Cyclic lines' and a Sine line's "Lines" (its Help Center's images; D8c).
    */
-  lineName: 'Line' | 'Border' | 'Arrow' | 'Background';
+  lineName: 'Line' | 'Lines' | 'Border' | 'Arrow' | 'Background';
   /** A rectangle's Middle line, of a look of its own (TradingView's blog, 20 October 2023). */
   middleLine: boolean;
   /**
@@ -1134,6 +1176,14 @@ const ELLIOTT_OPTIONS: ToolOptions = {
   styledLine: false,
   toolbarLine: true,
 };
+/**
+ * A Sine line (D8c): Lines, a color, a thickness and a style; Coordinates; Visibility ("Allows you
+ * to change the color, opacity, thickness, and line style (solid, dashed, or dotted)":
+ * TradingView's Help Center, Sine line, and its images of August 2026; docs/SPEC.md §4.56). Its
+ * floating toolbar: Templates, Line color, the thickness, Line style, then every drawing's
+ * (TradingView's own video, August 2026).
+ */
+const CYCLE_OPTIONS: ToolOptions = { ...NO_OPTIONS, lineName: 'Lines', toolbarLine: true };
 
 export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'trend-line': TREND_OPTIONS,
@@ -1191,6 +1241,13 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'elliott-triangle-wave': ELLIOTT_OPTIONS,
   'elliott-double-combo-wave': ELLIOTT_OPTIONS,
   'elliott-triple-combo-wave': ELLIOTT_OPTIONS,
+  // Its Help Center's page gives its Lines a style too ("the color, opacity, thickness and style"),
+  // but its floating toolbar of December 2025 has no Line style (a video's; one of 2023 had it).
+  'cyclic-lines': { ...CYCLE_OPTIONS, toolbarLineStyle: false },
+  // Its Help Center's page and image: "Line", then a Background; its floating toolbar's Background
+  // after Line color (a video's, 2023).
+  'time-cycles': { ...CYCLE_OPTIONS, lineName: 'Line', fill: 'color', toolbarFill: true },
+  'sine-line': CYCLE_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -2549,6 +2606,23 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
     case 'elliott-triple-combo-wave':
       style.color = '#6AA84F';
       break;
+    // The cycles (D8c). Cyclic lines: the color of its Help Center's image of September 2025; 1 px,
+    // as its floating toolbar of December 2025 says ("1px") and TradingView's own video of August
+    // 2026 draws it, though that one image has 2 (provisional: docs/SPEC.md §11 item 579).
+    case 'cyclic-lines':
+      style.color = '#80CCDB';
+      style.width = 1;
+      break;
+    // Time cycles and the Sine line: TradingView's own defaults (Charting Library docs, each tool's
+    // overrides, read 2026-12-27: #159980, 2 px, solid; Time cycles' background
+    // rgba(106, 168, 79, 0.5), on), the same in their Help Center's images of August 2026.
+    case 'time-cycles':
+      style.color = '#159980';
+      style.fill = { on: true, color: '#6AA84F80' };
+      break;
+    case 'sine-line':
+      style.color = '#159980';
+      break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
     // that blue at 15%, the label 12 px; its text blue 12 px (the Charting Library docs'
@@ -2821,9 +2895,11 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   // color editor keeps). A Table's too: the pencil its lines', the bucket its background's (its
   // images of September 2025; D5c).
   // A measurer's too (its toolbar's pencil and bucket: TradingView's images of August 2026; D6a),
-  // and a chart pattern's (its toolbar's, in videos' stills of 2024 to 2026; D8a).
+  // and a chart pattern's (its toolbar's, in videos' stills of 2024 to 2026; D8a), and Time cycles'
+  // (its toolbar's of 2023; D8c).
   const { tool } = drawing;
-  const apart = isMeasurerTool(tool) || isPatternTool(tool) || tool === 'table';
+  const apart =
+    isMeasurerTool(tool) || isPatternTool(tool) || isCycleTool(tool) || tool === 'table';
   if (isGeometricTool(tool) || apart) return { ...drawing, style };
   if (options.levels) {
     for (const level of [...style.levels, ...style.timeLevels]) level.color = color;
@@ -3573,7 +3649,7 @@ export function parseDrawing(value: unknown): Drawing | null {
   return {
     id,
     tool,
-    points: anchors,
+    points: levelPoints(tool, anchors, 0),
     pane,
     style: parseDrawingStyle(value.style, tool),
     visibility: parseVisibility(value.visibility),

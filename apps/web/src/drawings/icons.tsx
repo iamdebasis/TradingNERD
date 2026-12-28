@@ -540,6 +540,47 @@ export function ElliottTripleComboIcon() {
   );
 }
 
+// The Cycles' three (D8c), traced from the same menu and fitted to it the same way.
+
+export function CyclicLinesIcon() {
+  return (
+    <Icon>
+      <path
+        d="M5.5 3v8.5M5.5 15.5V24M11.5 3v8.5M11.5 15.5V24M17.5 3v21M23.5 3v21"
+        strokeLinecap="butt"
+      />
+      <Point x={5.5} y={13.5} />
+      <Point x={11.5} y={13.5} />
+    </Icon>
+  );
+}
+
+export function TimeCyclesIcon() {
+  return (
+    <Icon>
+      <path
+        d="M.8 8.96A5.5 5.5 0 0 1 8.5 14v.5V14a5.5 5.5 0 0 1 11 0v.5V14a5.5 5.5 0 0 1 7.7-5.04"
+        strokeLinecap="butt"
+      />
+      <Point x={8.5} y={16.5} />
+      <Point x={19.5} y={16.5} />
+    </Icon>
+  );
+}
+
+export function SineLineIcon() {
+  return (
+    <Icon>
+      <path
+        d="M4.8 13.2c-.3-3.5 1.2-6.1 2.9-6M11.7 7.3c2 1.5 3.6 10.9 5.8 12.5M21.1 20.1c2.9-.9 3.7-3.8 3.9-7"
+        strokeLinecap="butt"
+      />
+      <Point x={9.5} y={6.5} />
+      <Point x={19.5} y={20.5} />
+    </Icon>
+  );
+}
+
 // The Channels and Pitchforks sections' icons (D2), traced from the same screenshot: each ring
 // and line measured on its 28-unit grid (docs/SPEC.md §7.8).
 
@@ -1245,6 +1286,9 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'elliott-triangle-wave': ElliottTriangleIcon,
   'elliott-double-combo-wave': ElliottDoubleComboIcon,
   'elliott-triple-combo-wave': ElliottTripleComboIcon,
+  'cyclic-lines': CyclicLinesIcon,
+  'time-cycles': TimeCyclesIcon,
+  'sine-line': SineLineIcon,
   'parallel-channel': ParallelChannelIcon,
   'regression-trend': RegressionTrendIcon,
   'flat-top-bottom': FlatTopBottomIcon,
