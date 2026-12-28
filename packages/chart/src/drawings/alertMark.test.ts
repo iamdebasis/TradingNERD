@@ -218,6 +218,25 @@ describe('where a drawing’s alert mark sits', () => {
     expect(alertMarkPlace(box(100, 200, -300, -10))).toBeNull();
     expect(alertMarkPlace(box(100, 200, 410, 500))).toBeNull();
   });
+
+  it('is left of a position’s entry, kept on the pane while any of its box shows (D9a)', () => {
+    const position = (left: number, right: number, entry: number, target: number, stop: number) =>
+      shape(
+        'long-position',
+        [entry, target, stop].map((y) => [
+          { x: left, y },
+          { x: right, y },
+        ]),
+      );
+    near(alertMarkPlace(position(100, 200, 150, 100, 180)), 100 - ALERT_MARK_OFFSET, 150);
+    near(alertMarkPlace(position(-50, 200, 150, 100, 180)), 9, 150);
+    near(alertMarkPlace(position(100, 200, -20, -60, 40)), 83, 9);
+    near(alertMarkPlace(position(100, 200, 340, 290, 360)), 83, 291);
+    expect(alertMarkPlace(position(-90, -10, 150, 100, 180))).toBeNull();
+    expect(alertMarkPlace(position(410, 500, 150, 100, 180))).toBeNull();
+    expect(alertMarkPlace(position(100, 200, -40, -80, -10))).toBeNull();
+    expect(alertMarkPlace(position(100, 200, 340, 310, 360))).toBeNull();
+  });
 });
 
 describe('where a Fib level’s alert mark sits (D7b)', () => {

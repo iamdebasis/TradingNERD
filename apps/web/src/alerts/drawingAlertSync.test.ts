@@ -3,7 +3,9 @@ import {
   type DrawingLevel,
   type DrawingPoint,
   type DrawingsRemoved,
+  type ExchangeRates,
   newDrawing,
+  reversedPosition,
   type SymbolDrawings,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -276,6 +278,96 @@ describe('the alerts on drawings, kept in step with them', () => {
       change((level) => ({ ...level, coeff: 0.4 }));
       expect(now().message).toBe('Look at {{ticker}}');
       expect(now().condition).toMatchObject({ fib: { levels: [{ coeff: 0.4 }] } });
+    });
+  });
+
+  describe('on a Long or Short position (D9a)', () => {
+    const symbol = { tick: 0.01, currency: 'USD', shares: false };
+    const box = (entry: number, target: number, stop: number) => [
+      { time: T, price: entry },
+      { time: T + 9 * 86_400, price: entry },
+      { time: T, price: target },
+      { time: T, price: stop },
+    ];
+    /** Its alert, its message its own, with currencies' rates that can come in. */
+    async function position(currency: string | null = null) {
+      const { drawings, alerts, list } = await setup();
+      let rates: ExchangeRates | null = null;
+      const sync = new DrawingAlertSync(
+        alerts,
+        () => false,
+        () => rates,
+      );
+      drawings.onKept(sync.kept);
+      const drawing = newDrawing('pos-1', 'long-position', box(100, 110, 95), null);
+      drawing.style.position = { ...drawing.style.position, currency };
+      drawings.addDrawing(drawing);
+      const condition = drawingConditionOf(drawing, 'hits', undefined, false, {
+        symbol,
+        rates,
+      }) as DrawingCondition;
+      const { created, ...alert } = on('BINANCE:BTCUSDT', drawing, 9);
+      const message = drawingMessage('BINANCE:BTCUSDT', '1D', condition);
+      const made = alerts.create({ ...alert, condition, message }, created);
+      const now = () => list().find((a) => a.id === made.id) as AlertDef;
+      const kept = () => (now().condition as DrawingCondition).position;
+      const rate = (next: ExchangeRates) => {
+        rates = next;
+        sync.ratesChanged();
+      };
+      return { drawings, alerts, now, kept, rate };
+    }
+    const own = (word: string, qty: string) =>
+      `BTCUSDT, 1D ${word} position, price hits {{position.level}} at {{order.price}}. Qty: ${qty}. PnL: {{PnL}}.`;
+
+    it('follow its levels and its account, their own message with them', async () => {
+      const { drawings, alerts, now, kept } = await position();
+      expect(now().message).toBe(own('long', '50'));
+      alerts.fire(now(), 'En', 1, true);
+      expect(kept()?.entered).toBe(true);
+      // Its colors and its box's text size aren't the alert's.
+      const before = now();
+      drawings.update('pos-1', (d) => ({
+        ...d,
+        style: { ...d.style, position: { ...d.style.position, compact: true } },
+      }));
+      expect(now()).toBe(before);
+      // Its account: another Qty, the same trade.
+      drawings.update('pos-1', (d) => ({
+        ...d,
+        style: { ...d.style, position: { ...d.style.position, accountSize: 2000 } },
+      }));
+      expect(kept()).toMatchObject({ qty: '100', entered: true, account: { accountSize: 2000 } });
+      expect(now().message).toBe(own('long', '100'));
+      // Its stop: it starts again, its entry looked for again.
+      drawings.update('pos-1', (d) => ({ ...d, points: box(100, 110, 90) }));
+      expect(now().condition).toMatchObject({ points: box(100, 110, 90) });
+      expect(kept()?.qty).toBe('50');
+      expect(kept()?.entered).toBeUndefined();
+    });
+
+    it('goes on as the other tool’s when the drawing is reversed', async () => {
+      const { drawings, alerts, now, kept } = await position();
+      alerts.fire(now(), 'En', 1, true);
+      drawings.update('pos-1', reversedPosition);
+      expect(now().status).toBe('active');
+      expect(now().condition).toMatchObject({ tool: 'short-position', operator: 'hits' });
+      expect(kept()?.entered).toBeUndefined();
+      expect(now().message).toBe(own('short', kept()?.qty ?? ''));
+    });
+
+    it('has its Qty once its currency’s rate comes in, in its message too', async () => {
+      const { now, kept, rate } = await position('EUR');
+      expect(now().message).toBe(own('long', '—'));
+      rate({ time: 0, perDollar: { USD: 1, JPY: 150 } });
+      expect(kept()?.qty).toBe('—');
+      rate({ time: 1, perDollar: { USD: 1, EUR: 0.8 } });
+      expect(kept()?.qty).toBe('62.5');
+      expect(now().message).toBe(own('long', '62.5'));
+      // A later rate leaves it as it was made.
+      const before = now();
+      rate({ time: 2, perDollar: { USD: 1, EUR: 0.9 } });
+      expect(now()).toBe(before);
     });
   });
 

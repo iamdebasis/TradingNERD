@@ -6,7 +6,7 @@
  * behind the watchlist's look-ups with Binance out of reach (measured 2026-12-26).
  *
  * - `chart`: the chart's own symbol and bars, and Symbol Search. They go first.
- * - `background`: what the scripts on the chart request, and the alerts.
+ * - `background`: what the scripts on the chart request, the alerts, and exchange rates.
  * - `lookup`: the watchlist's rows, one at a time per exchange, so one that doesn't answer never
  *   holds back another's.
  */

@@ -16,6 +16,7 @@ import { MarketService } from './market/MarketService.ts';
 import type { ExchangeAdapter } from './market/types.ts';
 import { OpenInterestExchange } from './openinterest/OpenInterestExchange.ts';
 import { BinanceOiSource, BybitOiSource, OkxOiSource } from './openinterest/sources.ts';
+import { RatesService } from './rates/RatesService.ts';
 import { buildServer } from './server.ts';
 import { DIRECTORY_URLS, UsListings } from './stocks/UsListings.ts';
 import { UsStocksMarket } from './stocks/UsStocksMarket.ts';
@@ -147,6 +148,9 @@ const logos = new LogoService({
   dataDir: config.dataDir,
 });
 
+// What currencies are worth, for a position's account: Coinbase's, asked for only when needed.
+const rates = new RatesService({ restUrl: config.coinbase.restUrl });
+
 const app = await buildServer(config, {
   market,
   catalog,
@@ -160,6 +164,7 @@ const app = await buildServer(config, {
   libraries,
   stocks,
   olderCaps: { older: cryptocap.older, coins: cryptocap.olderCoins },
+  rates,
 });
 app.addHook('onClose', async () => {
   catalog.close();

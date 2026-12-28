@@ -56,6 +56,12 @@ export interface PlaceholderContext {
     marketPosition: 'long' | 'short' | 'flat';
     prevMarketPosition: 'long' | 'short' | 'flat';
   };
+  /**
+   * The level an alert on a Long or Short position drawing was triggered by (its three
+   * placeholders, as TradingView's dialog writes them: its blog, 28 August 2026): the level's short
+   * name, the price, and the trade's PnL there as written.
+   */
+  position?: { level: string; price: number; pnl: string };
 }
 
 /** A time as the placeholders write it: UTC, "yyyy-MM-ddTHH:mm:ssZ" (the Pine docs). */
@@ -78,7 +84,8 @@ export function placeholderNumber(value: number): string {
  * {{high}}, {{low}}, {{close}}, {{volume}}, {{plot_0}}…{{plot_19}}, {{plot("title")}},
  * {{ticker}}, {{time}}, {{timenow}}, and an order fill's {{strategy.order.*}},
  * {{strategy.position_size}}, {{strategy.market_position}} and
- * {{strategy.prev_market_position}}. One it doesn't know stays as written.
+ * {{strategy.prev_market_position}}, and a position drawing's {{position.level}}, {{order.price}}
+ * and {{PnL}}. One it doesn't know stays as written.
  */
 export function fillPlaceholders(template: string, ctx: PlaceholderContext): string {
   return template.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (whole, inner: string) => {
@@ -112,6 +119,12 @@ export function fillPlaceholders(template: string, ctx: PlaceholderContext): str
         return placeholderTime(ctx.bar.time);
       case 'timenow':
         return placeholderTime(ctx.now);
+    }
+    const { position } = ctx;
+    if (position) {
+      if (name === 'position.level') return position.level;
+      if (name === 'order.price') return placeholderNumber(position.price);
+      if (name === 'PnL') return position.pnl;
     }
     const order = ctx.order;
     if (!order) return whole;

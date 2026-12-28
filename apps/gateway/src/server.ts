@@ -15,6 +15,7 @@ import type { OlderCoins } from './cryptocap/olderCoins.ts';
 import type { LogoService } from './logos/LogoService.ts';
 import type { MarketService } from './market/MarketService.ts';
 import { MarketError } from './market/types.ts';
+import type { RatesService } from './rates/RatesService.ts';
 import { registerDrawingRoutes } from './routes/drawings.ts';
 import { registerDrawingTemplateRoutes } from './routes/drawingTemplates.ts';
 import { registerFlagRoutes } from './routes/flags.ts';
@@ -23,6 +24,7 @@ import { registerLibraryRoutes } from './routes/libraries.ts';
 import { registerLogoRoutes } from './routes/logos.ts';
 import { registerMarketRoutes } from './routes/market.ts';
 import { registerOlderCapsRoutes } from './routes/olderCaps.ts';
+import { registerRatesRoutes } from './routes/rates.ts';
 import { registerScriptRoutes } from './routes/scripts.ts';
 import { registerStockRoutes } from './routes/stocks.ts';
 import { registerSymbolRoutes } from './routes/symbols.ts';
@@ -58,6 +60,8 @@ export interface GatewayDeps {
   stocks?: UsStocksMarket;
   /** Older market caps' Live Coin Watch key routes (absent in tests that don't need them). */
   olderCaps?: { older: OlderCaps; coins: OlderCoins };
+  /** Currencies' rates, for a position's account (absent in tests that don't need them). */
+  rates?: RatesService;
 }
 
 /** The app itself: the web dev server, which forwards its data calls here (apps/web/vite.config.ts). */
@@ -135,6 +139,7 @@ export async function buildServer(
   registerLogoRoutes(app, deps.logos);
   if (deps.stocks) registerStockRoutes(app, deps.stocks);
   if (deps.olderCaps) registerOlderCapsRoutes(app, deps.olderCaps);
+  if (deps.rates) registerRatesRoutes(app, deps.rates);
 
   app.get(WS_PATH, { websocket: true }, (socket) => attachSession(socket, deps.market));
 

@@ -10,9 +10,11 @@ import {
   INTERVAL_PRESET_NAMES,
   INTERVAL_PRESETS,
   isPitchforkTool,
+  isPositionTool,
   PITCHFORK_KIND_NAMES,
   PITCHFORK_TOOLS,
   type Resolution,
+  reversedPosition,
   sameParent,
   type TableCell,
   TOOL_OPTIONS,
@@ -181,6 +183,24 @@ export function drawingEntries({
           },
         ]
       : [];
+  // A position's Reverse, with no icon, in a section of its own before Lock (TradingView's blog,
+  // Reversing long and short positions, 29 November 2024: its GIF of the toolbar's menu, and its
+  // Help Center's of the right-click one; D9a). Locked ones stay as they are (provisional §11 item
+  // 603).
+  const reverse: PopupMenuEntry[] =
+    !groups && chosen.every((drawing) => isPositionTool(drawing.tool))
+      ? [
+          'separator',
+          {
+            label: 'Reverse',
+            disabled: allLocked,
+            onSelect: () =>
+              drawingStore.updateMany(ids, (drawing) =>
+                drawing.locked ? drawing : reversedPosition(drawing),
+              ),
+          },
+        ]
+      : [];
   const table: PopupMenuEntry[] =
     chart && oneDrawing && first.table
       ? tableEntries(first, first.table, chart.drawingPickedCell(first.id))
@@ -221,6 +241,7 @@ export function drawingEntries({
       : []),
     ...kinds,
     ...anchor,
+    ...reverse,
     'separator',
     {
       label: allLocked ? 'Unlock' : 'Lock',

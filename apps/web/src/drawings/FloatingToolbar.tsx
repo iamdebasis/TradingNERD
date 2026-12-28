@@ -37,8 +37,11 @@ import {
   anchoredAs,
   type LineChange,
   lined,
+  type PositionColor,
+  type Shared,
   sizedText,
   withFill,
+  withPositionColor,
   withTextColor,
 } from './severalStyle';
 import { templateEntries } from './TemplateMenu';
@@ -51,7 +54,7 @@ export const FLOATING_TOOLBAR_KEY = 'tn.drawings.floatingToolbar';
 /** Its first place: centred, below the legend's first rows (provisional, §11). */
 const DEFAULT_TOP = 52;
 
-type Popup = 'color' | 'fill' | 'text' | 'width' | 'style';
+type Popup = 'color' | 'fill' | 'text' | PositionColor | 'width' | 'style';
 
 interface Place {
   x: number;
@@ -76,7 +79,8 @@ function readPlace(): Place | null {
  * it has text or while it's typed in; a Text's size; the line's thickness, "— 2px", its line as
  * thick as the drawing's; the Line style, for the tools whose line has one (a rectangle's and a
  * rotated rectangle's, not a circle's, ellipse's, triangle's, arc's or brush's; a highlighter's
- * color alone, D4b); then the settings, Add Alert for a line, a channel, a rectangle or a Fib tool
+ * color alone, D4b); a position's two buckets, its target's color and its stop's, after the Text
+ * color (D9a); then the settings, Add Alert for a line, a channel, a rectangle or a Fib tool
  * alone (its Help Center image of 7 November 2025; D6b), dark on bright without its plus while an
  * alert on the drawing is active (its video of a Fib alert, 27 May 2026; D7b), when it opens that
  * alert (ours, provisional §11: what a click does then isn't shown), Lock, a Text's anchor,
@@ -142,6 +146,7 @@ export function FloatingToolbar({
     lineColor,
     fill,
     text,
+    position,
     size,
     width,
     lineStyle,
@@ -199,11 +204,20 @@ export function FloatingToolbar({
     handle.addEventListener('pointercancel', up);
   };
 
+  // A position's zones, named as its Style tab names them (its toolbar's own words aren't seen:
+  // provisional §11 item 603).
+  const zones: { which: PositionColor; name: string; color: Shared<string> }[] = position
+    ? [
+        { which: 'profitColor', name: 'Target color', color: position.profit },
+        { which: 'stopColor', name: 'Stop color', color: position.stop },
+      ]
+    : [];
+
   // The thickness on each whose line has one; the style on each whose line has a style.
   const change = (next: LineChange) =>
     drawingStore.updateMany(ids, (current) => lined(current, next));
 
-  const openColor = (which: 'color' | 'fill' | 'text' = 'color') => {
+  const openColor = (which: 'color' | 'fill' | 'text' | PositionColor = 'color') => {
     if (popup === which) {
       closeColor();
       return;
@@ -332,6 +346,20 @@ export function FloatingToolbar({
           <TextColorIcon color={text.value} mixed={text.mixed} />
         </button>
       )}
+      {zones.map(({ which, name, color }) => (
+        <button
+          key={which}
+          type="button"
+          className={styles.tool}
+          data-color-opener
+          aria-label={name}
+          title={name}
+          aria-expanded={popup === which}
+          onClick={() => openColor(which)}
+        >
+          <FillColorIcon color={color.value} mixed={color.mixed} />
+        </button>
+      ))}
       {size !== null && (
         <button
           ref={sizeButton}
@@ -514,6 +542,21 @@ export function FloatingToolbar({
           onClose={closeColor}
           style={{ top: 42, left: 0 }}
         />
+      )}
+      {zones.map(
+        ({ which, name, color }) =>
+          popup === which && (
+            <ColorEditor
+              key={which}
+              label={name}
+              color={color.value}
+              onChange={(next) =>
+                drawingStore.previewMany(withPositionColor(drawings, which, next))
+              }
+              onClose={closeColor}
+              style={{ top: 42, left: 0 }}
+            />
+          ),
       )}
       {popup === 'width' && width && (
         <Choices onClose={() => setPopup(null)}>

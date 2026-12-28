@@ -87,7 +87,10 @@ function bandOf(
       const band = { lower: a.price, upper: a.price };
       return () => band;
     }
+    // A time, and three prices of its own (positionWatch.ts).
     case 'vertical-line':
+    case 'long-position':
+    case 'short-position':
       return () => null;
     case 'rectangle': {
       const band = { lower: Math.min(a.price, b.price), upper: Math.max(a.price, b.price) };
@@ -185,6 +188,9 @@ export function drawingConditionMet(
       return first ? lower.close > 0 && upper.close < 0 : lower.high > 0 && upper.low < 0;
     case 'outside':
       return first ? lower.close < 0 || upper.close > 0 : lower.low < 0 || upper.high > 0;
+    // A position's three levels are watched on their own (positionWatch.ts).
+    case 'hits':
+      return false;
   }
 }
 

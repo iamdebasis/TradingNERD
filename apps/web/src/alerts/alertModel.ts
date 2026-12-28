@@ -1,13 +1,30 @@
-import { type AlertMark, coeffText, fibPrice, formatPrice } from '@tradingnerd/chart';
+import {
+  type AlertMark,
+  coeffText,
+  fibPrice,
+  formatPrice,
+  UNKNOWN_NUMBER,
+} from '@tradingnerd/chart';
 import {
   type Bar,
   type Drawing,
   type DrawingPoint,
   type DrawingTool,
   drawingsKey,
+  type ExchangeRates,
+  inWholeShares,
+  isPositionTool,
+  type PositionAccount,
+  type PositionInput,
   parseResolution,
+  positionAccount,
+  positionLevels,
+  positionQty,
+  positionSums,
+  rateBetween,
   resolutionLabel,
   type SessionHours,
+  type SymbolInfo,
   symbolName,
   TOOL_NAMES,
   TOOL_POINTS,
@@ -98,7 +115,8 @@ export interface PriceCondition {
  * VWAP", Help Center, Getting started with technical alerts; each of these tools' own page has
  * an Alert section), and since 27 May 2026 its Fib retracement and Trend-based fib extension
  * (TradingView's blog, Introducing alerts on Fibonacci drawings; D7b). Its Fib channel takes none.
- * The Anchored VWAP isn't drawn here yet.
+ * Since 28 August 2026 its Long position and Short position too (its blog, Alerts come to long and
+ * short position drawings; D9a). The Anchored VWAP isn't drawn here yet.
  */
 export const ALERT_TOOLS = [
   'trend-line',
@@ -111,6 +129,8 @@ export const ALERT_TOOLS = [
   'rectangle',
   'fib-retracement',
   'trend-based-fib-extension',
+  'long-position',
+  'short-position',
 ] as const satisfies readonly DrawingTool[];
 
 export type AlertTool = (typeof ALERT_TOOLS)[number];
@@ -126,9 +146,16 @@ export const isFibAlertTool = (tool: unknown): tool is FibAlertTool =>
 
 /**
  * A drawing alert's operator: a line's five, as a price alert's, and a channel's or rectangle's
- * four for the price's place against the shape (Help Center, Learn how to configure alerts).
+ * four for the price's place against the shape (Help Center, Learn how to configure alerts), and a
+ * position's one, for its three levels.
  */
-export type DrawingOperator = PriceOperator | 'entering' | 'exiting' | 'inside' | 'outside';
+export type DrawingOperator =
+  | PriceOperator
+  | 'entering'
+  | 'exiting'
+  | 'inside'
+  | 'outside'
+  | 'hits';
 
 /**
  * The parallel channel's operators, in the 2026 dialog's sentence case: "For channels: Entering
@@ -182,11 +209,22 @@ const VERTICAL_OPERATORS: readonly { value: DrawingOperator; label: string }[] =
   { value: 'crossing', label: 'Crossing' },
 ];
 
+/**
+ * A position's one operator, shown fixed: "A single condition covers all three levels (entry,
+ * stop-loss, and take-profit) simultaneously, so you don't need to select from multiple conditions"
+ * (Help Center, How to use long and short position drawing tools). Its words are the dialog's
+ * (TradingView's blog, 28 August 2026, its video).
+ */
+const POSITION_OPERATORS: readonly { value: DrawingOperator; label: string }[] = [
+  { value: 'hits', label: 'Hits entry, stop, or target level' },
+];
+
 /** A tool's operators, in its dialog's order. */
 export function drawingOperators(
   tool: AlertTool,
 ): readonly { value: DrawingOperator; label: string }[] {
   if (tool === 'vertical-line') return VERTICAL_OPERATORS;
+  if (isPositionTool(tool)) return POSITION_OPERATORS;
   if (tool === 'parallel-channel') return CHANNEL_OPERATORS;
   if (tool === 'rectangle') return RECTANGLE_OPERATORS;
   if (isFibAlertTool(tool)) return FIB_OPERATORS;
@@ -221,6 +259,87 @@ export interface FibAlert {
   log?: true;
 }
 
+/** What a position's alert keeps of its symbol: what its prices are in, and what its Qty counts. */
+export interface PositionSymbol {
+  /** The smallest price move. */
+  tick: number;
+  currency: string;
+  /** Whether it counts in whole shares. */
+  shares: boolean;
+}
+
+export const positionSymbol = (
+  info: Pick<SymbolInfo, 'tickSize' | 'quote' | 'type'>,
+): PositionSymbol => ({
+  tick: info.tickSize,
+  currency: info.quote,
+  shares: inWholeShares(info.type),
+});
+
+/** What a position is worked out with beside the drawing: its symbol, and currencies' worth now. */
+export interface PositionOn {
+  symbol: PositionSymbol;
+  rates: ExchangeRates | null;
+}
+
+/** What a Long or Short position's alert keeps of its drawing beside its points (D9a). */
+export interface PositionAlert {
+  account: PositionAccount;
+  symbol: PositionSymbol;
+  /**
+   * Its Qty as the message has it, worked out when the alert was made or its drawing last edited;
+   * UNKNOWN_NUMBER while its account's currency has no rate.
+   */
+  qty: string;
+  /**
+   * Its entry's notification has gone out: "when the price crosses the entry level, you are
+   * notified once that the position has opened, and the alert remains active" (Help Center, How to
+   * use long and short position drawing tools). Absent until then, and after its levels move.
+   */
+  entered?: true;
+}
+
+/** A position's sums on an alert, null for a drawing that isn't one. */
+export function positionInput(
+  { tool, points }: { tool: DrawingTool; points: readonly DrawingPoint[] },
+  account: PositionAccount,
+  { symbol, rates }: PositionOn,
+): PositionInput | null {
+  const levels = positionLevels(points);
+  if (!levels || !isPositionTool(tool)) return null;
+  return {
+    long: tool === 'long-position',
+    levels,
+    settings: account,
+    tick: symbol.tick,
+    rate: rateBetween(rates, account.currency ?? symbol.currency, symbol.currency),
+  };
+}
+
+/** What an alert on a position keeps of it now. */
+export function positionAlert(
+  on: { tool: DrawingTool; points: readonly DrawingPoint[] },
+  account: PositionAccount,
+  { symbol, rates }: PositionOn,
+): PositionAlert {
+  const input = positionInput(on, account, { symbol, rates });
+  const qty = input && positionSums(input).qty;
+  return {
+    account: positionAccount(account),
+    symbol,
+    qty: qty === null ? UNKNOWN_NUMBER : positionQty(qty, account.qtyPrecision, symbol.shares),
+  };
+}
+
+/**
+ * Whether an alert's sums need the currencies' rates: its account isn't in its symbol's currency.
+ */
+export function alertNeedsRate({ condition }: Pick<AlertDef, 'condition'>): boolean {
+  if (condition.kind !== 'drawing' || !condition.position) return false;
+  const { account, symbol } = condition.position;
+  return account.currency !== null && account.currency !== symbol.currency;
+}
+
 /** What a Fib alert keeps of its drawing beside the levels, on a chart of this scale. */
 export function fibBasis(
   drawing: Pick<Drawing, 'style'>,
@@ -247,6 +366,8 @@ export interface DrawingCondition {
   points: DrawingPoint[];
   /** A Fib tool's level or zone (D7b); absent for every other tool. */
   fib?: FibAlert;
+  /** A position's account and symbol (D9a); absent for every other tool. */
+  position?: PositionAlert;
 }
 
 /**
@@ -413,13 +534,15 @@ export function levelRows(
 /**
  * An alert's condition on a drawing that takes one: its shape as it is now, and for a Fib tool the
  * levels at these rows (its first ones without any), as drawn on the chart's price scale,
- * logarithmic or not. Null for a Fib tool without the levels its operator needs.
+ * logarithmic or not; for a position, its account on its symbol (`on`). Null for a Fib tool without
+ * the levels its operator needs, and for a position whose symbol isn't known yet.
  */
 export function drawingConditionOf(
   drawing: Drawing,
   operator: DrawingOperator,
   rows?: readonly number[],
   logScale = false,
+  on: PositionOn | null = null,
 ): DrawingCondition | null {
   const condition: DrawingCondition = {
     kind: 'drawing',
@@ -428,6 +551,9 @@ export function drawingConditionOf(
     operator,
     points: drawing.points.map((p) => ({ time: p.time, price: p.price })),
   };
+  if (isPositionTool(drawing.tool)) {
+    return on && { ...condition, position: positionAlert(drawing, drawing.style.position, on) };
+  }
   if (!isFibAlertTool(drawing.tool)) return condition;
   const levels = (rows ?? firstLevels(drawing, operator)).flatMap(
     (row) => alertLevel(drawing, row) ?? [],
@@ -577,10 +703,14 @@ const SHAPE_VERBS: Partial<Record<DrawingOperator, string>> = {
  * "Entering parallel channel" is ours, provisional §11). A Fib tool's operator is written in full,
  * then its level: "Crossing Fib retracement level 0.5", "Entering Channel Fib retracement levels
  * 0.618 and 0.382". TradingView's images cut both off, at "Crossing Fib retracement lev…" and
- * "Entering Channel Fib retraceme…": what follows is ours (provisional, docs/SPEC.md §11).
+ * "Entering Channel Fib retraceme…": what follows is ours (provisional, docs/SPEC.md §11). A
+ * position's follows its message's words, "long position, price hits …" (provisional, §11).
  */
 function drawingConditionLabel(condition: DrawingCondition): string {
   const { tool, operator, fib } = condition;
+  if (operator === 'hits') {
+    return `${drawingWord(condition)}, price hits entry, stop, or target level`;
+  }
   const verb = fib ? undefined : SHAPE_VERBS[operator];
   const label =
     verb ?? drawingOperators(tool).find((op) => op.value === operator)?.label ?? operator;
@@ -689,13 +819,22 @@ export const drawingAlertText = (
  * A drawing alert's message until one is typed: the level's own text, when it's on one level that
  * has some ("Strong resistance", Help Center, Fib retracement and Trend-based fib extension, their
  * images), else its own text. What a zone's levels' texts do there isn't shown: they do nothing
- * (provisional, docs/SPEC.md §11).
+ * (provisional, docs/SPEC.md §11). A position's says which level, at what price, its Qty and its
+ * PnL, on a 1-minute chart "BTCUSD, 1 long position, price hits {{position.level}} at
+ * {{order.price}}. Qty: 1.543. PnL: {{PnL}}" (TradingView's blog, 28 August 2026, its video). The
+ * last full stop is its Help Center's, which has one sent: "SWRD, 1m long position, price hits En
+ * at 54. Qty: 196. PnL: 3.38." (How to use long and short position drawing tools).
  */
 export const drawingMessage = (
   symbol: string,
   interval: string,
   condition: DrawingCondition,
 ): string => {
+  if (condition.position) {
+    const place = `${alertPlace(symbol, interval)} ${drawingWord(condition)}`;
+    const { qty } = condition.position;
+    return `${place}, price hits {{position.level}} at {{order.price}}. Qty: ${qty}. PnL: {{PnL}}.`;
+  }
   const levels = condition.fib?.levels ?? [];
   const text = levels.length === 1 ? levels[0]?.text.trim() : '';
   return text || drawingAlertText(symbol, interval, condition);

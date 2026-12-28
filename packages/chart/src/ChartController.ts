@@ -5,6 +5,7 @@ import {
   type BarClock,
   type Drawing,
   type DrawingPoint,
+  type ExchangeRates,
   FutureBars,
   formatResolution,
   imageFilesOf,
@@ -12,6 +13,7 @@ import {
   type MarketSchedule,
   type PriceFormat,
   type Resolution,
+  rateBetween,
   type SessionHours,
   type TableCell,
   timeZone,
@@ -153,6 +155,8 @@ export interface ChartInstrument {
   delayMs?: number;
   /** Its base asset, for Volume's legend ("Vol · XRP"). */
   base?: string;
+  /** Whether it counts in whole shares, as a position's Qty then does (D9a). */
+  wholeShares?: boolean;
   /** Whether its bars carry real traded volume: CRYPTOCAP's and formulas' don't (§6.16). */
   hasVolume?: boolean;
 }
@@ -436,6 +440,8 @@ export class ChartController {
   /** The coming bars' times on the chart, after the last bar's: its dates ahead. */
   private futureTimes: number[] = [];
   private instrument: ChartInstrument | null = null;
+  /** What each currency is worth, for the positions in another one than the symbol's (D9a). */
+  private exchangeRates: ExchangeRates | null = null;
   /** Seconds to add to a UTC time for the exchange's local time, or null for UTC. */
   private shift: ((seconds: number) => number) | null = null;
   private tuning: GestureTuning = DEFAULT_GESTURE_TUNING;
@@ -1223,6 +1229,16 @@ export class ChartController {
   }
 
   /**
+   * What each currency is worth, for the positions whose account is in another one than the
+   * symbol's (D9a); null while it isn't known, and their amounts then stay out.
+   */
+  setExchangeRates(rates: ExchangeRates | null): void {
+    if (rates === this.exchangeRates) return;
+    this.exchangeRates = rates;
+    this.drawings.ratesChanged();
+  }
+
+  /**
    * The chart symbol's drawings that have alerts on them (D6b), and a Fib tool's levels (D7b):
    * each one's clock mark, in its color while one of its alerts is active, grey while they're all
    * stopped. A double-click on a mark tells the app (DrawingEvents' onAlertMark).
@@ -1366,6 +1382,16 @@ export class ChartController {
    */
   nudgeDrawings(bars: number, dy: number): boolean {
     return this.drawings.nudge(bars, dy);
+  }
+
+  /**
+   * The chart's symbol as a position's settings write its prices (D9a): its smallest move, their
+   * decimals, and the currency they're in; null before it's in.
+   */
+  symbolPrices(): { tick: number; decimals: number; currency: string } | null {
+    if (!this.instrument) return null;
+    const { tickSize, pricePrecision, currency = '' } = this.instrument;
+    return { tick: tickSize, decimals: pricePrecision, currency };
   }
 
   /** The bar a drawing's time is on, as its Coordinates tab numbers bars: from the first loaded. */
@@ -1612,6 +1638,26 @@ export class ChartController {
         | { left: number; width: number; count: number; base: number; fill: string | null }
         | { from: number; half: number; middle: number; reach: number; runs: number }
         | null;
+      /**
+       * A position (D9a): its box, its levels' heights, its trade's run (from the entry's bar to
+       * its end), the dashed line's ends, its labels with their words, and whether they show; null
+       * for any other drawing.
+       */
+      position: {
+        box: { left: number; top: number; right: number; bottom: number };
+        entry: number;
+        target: { y: number; color: string };
+        stop: { y: number; color: string };
+        ran: { left: number; top: number; right: number; bottom: number; color: string } | null;
+        path: Pt[] | null;
+        labels: {
+          kind: 'target' | 'stop' | 'entry';
+          lines: string[];
+          box: { left: number; top: number; right: number; bottom: number };
+          color: string;
+        }[];
+        shown: boolean;
+      } | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1632,7 +1678,7 @@ export class ChartController {
           width,
           height,
         });
-        const { note, table, signpost, cycle } = shape;
+        const { note, table, signpost, cycle, position } = shape;
         const tip = this.drawings.pinTip(shape);
         return {
           id: shape.drawing.id,
@@ -1749,6 +1795,21 @@ export class ChartController {
                       reach: cycle.reach,
                       runs: cycle.runs.length,
                     },
+          position: position && {
+            box: frame(position.box),
+            entry: position.entry + top,
+            target: { y: position.target.y + top, color: position.target.color },
+            stop: { y: position.stop.y + top, color: position.stop.color },
+            ran: position.ran && { ...frame(position.ran.rect), color: position.ran.color },
+            path: position.path?.map(move) ?? null,
+            labels: position.labels.map(({ kind, lines, box, color }) => ({
+              kind,
+              lines: [...lines],
+              box: frame(box),
+              color,
+            })),
+            shown: this.drawings.showsStats(shape.drawing),
+          },
           steps:
             shape.steps?.map((step) => {
               if ('fill' in step) {
@@ -2019,6 +2080,13 @@ export class ChartController {
       formatPrice: (pane, price) => this.drawingPrice(pane, price),
       // A measurer's Vol row only where the bars carry real volume (D6a; §6.16).
       hasVolume: () => this.instrument?.hasVolume ?? true,
+      // A position's prices keep to the symbol's ticks; its Qty and its amounts (D9a).
+      tickSize: (pane) => (pane === 0 ? (this.instrument?.tickSize ?? 0.01) : 0.01),
+      wholeShares: () => this.instrument?.wholeShares ?? false,
+      accountRate: (currency) =>
+        currency === null || currency === this.instrument?.currency
+          ? 1
+          : rateBetween(this.exchangeRates, currency, this.instrument?.currency ?? ''),
     };
   }
 

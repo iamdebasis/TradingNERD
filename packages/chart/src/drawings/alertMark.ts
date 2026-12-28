@@ -145,7 +145,9 @@ const between = (value: number, low: number, high: number) => Math.max(low, Math
  * Where a drawing's alert mark goes on its own pane, or null when it's off it: off the middle
  * of the part of its line that shows; a vertical line's left of it, halfway down the pane; a
  * parallel channel's above its higher line; a rectangle's outside its top left corner, or as near
- * it as the pane has room for (provisional where the corner is off the pane, §11).
+ * it as the pane has room for (provisional where the corner is off the pane, §11); a position's
+ * left of its entry's point (D9a: 16.4 px on TradingView's video of 28 August 2026), kept on the
+ * pane the same way.
  */
 export function alertMarkPlace(shape: MarkShape): Pt | null {
   const { size } = shape;
@@ -161,6 +163,19 @@ export function alertMarkPlace(shape: MarkShape): Pt | null {
     return {
       x: between(left + RECTANGLE_MARK_OFFSET.x, EDGE, size.width - EDGE),
       y: between(top + RECTANGLE_MARK_OFFSET.y, EDGE, size.height - EDGE),
+    };
+  }
+  if (shape.tool === 'long-position' || shape.tool === 'short-position') {
+    // Its entry's line first, then its levels' (DrawingEngine's positionShape).
+    const [entry, ...levels] = shape.lines;
+    if (!entry) return null;
+    const ys = levels.map(([from]) => from.y);
+    const [left, right] = entry;
+    if (right.x < 0 || left.x > size.width) return null;
+    if (Math.max(...ys) < 0 || Math.min(...ys) > size.height) return null;
+    return {
+      x: between(left.x - ALERT_MARK_OFFSET, EDGE, size.width - EDGE),
+      y: between(left.y, EDGE, size.height - EDGE),
     };
   }
   if (shape.tool === 'parallel-channel') {

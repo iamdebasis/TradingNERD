@@ -10,6 +10,7 @@ import {
   defaultDrawingStyle,
   ELLIOTT_TOOLS,
   FIB_TOOLS,
+  FORECASTING_TOOLS,
   GANN_TOOLS,
   type GroupItem,
   type LayoutDrawings,
@@ -1886,6 +1887,19 @@ describe('the left toolbar’s state', () => {
     expect(new DrawingStore(new FakeGateway()).get().prefs.patternTool).toBe('sine-line');
     // A cycle isn't another group's, Cyclic lines neither.
     expect(sanitizeToolbar({ lineTool: 'cyclic-lines' }).lineTool).toBe('trend-line');
+  });
+
+  it('remembers a position as the measurers’ group’s choice (D9a)', () => {
+    const store = new DrawingStore(new FakeGateway());
+    expect(store.get().prefs.measurerTool).toBe('price-range');
+    for (const tool of FORECASTING_TOOLS) {
+      store.setTool(tool);
+      expect(store.get().prefs.measurerTool).toBe(tool);
+      expect(sanitizeToolbar({ measurerTool: tool }).measurerTool).toBe(tool);
+    }
+    expect(new DrawingStore(new FakeGateway()).get().prefs.measurerTool).toBe('short-position');
+    // It isn't another group's.
+    expect(sanitizeToolbar({ lineTool: 'long-position' }).lineTool).toBe('trend-line');
   });
 
   it('keeps a brush or a path as the geometric shapes’ choice too (D4b)', () => {

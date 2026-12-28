@@ -11,6 +11,17 @@ import {
   PIN_EMOJI,
 } from './drawingGlyphs.ts';
 import { BARS_PLACE, isPlace, OLDER, settlePlaces } from './paintOrder.ts';
+import {
+  ACCOUNT_CURRENCIES,
+  DEFAULT_POSITION,
+  MAX_POSITION_NUMBER,
+  MAX_QTY_PRECISION,
+  MIN_POSITION_NUMBER,
+  POSITION_STATS,
+  type PositionSettings,
+  RISK_MODES,
+  toTick,
+} from './positions.ts';
 import type { Resolution } from './resolution.ts';
 
 /**
@@ -149,10 +160,18 @@ export const ELLIOTT_TOOLS = [
 export const CYCLE_TOOLS = ['cyclic-lines', 'time-cycles', 'sine-line'] as const;
 
 /**
- * The Measurers section of TradingView's "Forecasting and measurement tools", its toolbar's group
- * after the Fibonacci and pattern tools ("With measurers, you can gauge time and date": its Help
- * Center, Drawing tools available on TradingView; D6a). Its Forecasting and Volume-based sections
- * aren't ours, as the user asked on 25 November (docs/SPEC.md §1).
+ * The Forecasting section of TradingView's "Forecasting and measurement tools", its toolbar's group
+ * after the Patterns, in its menu's order ("FORECASTING": the user's screenshot of 28 December
+ * 2026; docs/SPEC.md §4.58, D9a): a trade planned on the chart, its entry, target and stop, with
+ * its size and its result worked out (positions.ts). The section's other four are D9b's: Position
+ * forecast, Bars pattern, Ghost feed and Sector.
+ */
+export const FORECASTING_TOOLS = ['long-position', 'short-position'] as const;
+
+/**
+ * The Measurers section of the same menu, its last ("With measurers, you can gauge time and date":
+ * its Help Center, Drawing tools available on TradingView; D6a). The Volume-based one between the
+ * two is D9c's (docs/SPEC.md §8).
  */
 export const MEASURER_TOOLS = ['price-range', 'date-range', 'date-price-range'] as const;
 
@@ -264,6 +283,7 @@ export const DRAWING_TOOLS = [
   ...PATTERN_TOOLS,
   ...ELLIOTT_TOOLS,
   ...CYCLE_TOOLS,
+  ...FORECASTING_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -283,7 +303,10 @@ export type ArrowTool = (typeof ARROW_TOOLS)[number];
 export type LineTool = (typeof LINE_TOOLS)[number];
 export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
+export type PositionTool = (typeof FORECASTING_TOOLS)[number];
 export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
+/** A tool of the "Forecasting and measurement tools" group, whichever its section. */
+export type ForecastGroupTool = PositionTool | MeasurerTool;
 export type FibTool = (typeof FIB_TOOLS)[number];
 export type FibPriceTool = (typeof FIB_PRICE_TOOLS)[number];
 export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
@@ -357,6 +380,16 @@ export function isCycleTool(value: unknown): value is CycleTool {
 /** In the Patterns group, whichever its section. */
 export function isPatternGroupTool(value: unknown): value is PatternGroupTool {
   return isPatternTool(value) || isElliottTool(value) || isCycleTool(value);
+}
+
+/** A Long position or a Short position (D9a). */
+export function isPositionTool(value: unknown): value is PositionTool {
+  return (FORECASTING_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** In the "Forecasting and measurement tools" group, whichever its section. */
+export function isForecastGroupTool(value: unknown): value is ForecastGroupTool {
+  return isPositionTool(value) || isMeasurerTool(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -505,6 +538,9 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'cyclic-lines': 'Cyclic lines',
   'time-cycles': 'Time cycles',
   'sine-line': 'Sine line',
+  // As the user's screenshot of their menu writes them (28 December 2026; D9a).
+  'long-position': 'Long position',
+  'short-position': 'Short position',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -607,7 +643,9 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * first one as it was before": TradingView's blog, New features on TradingView; §4.55; D8b).
  * Cyclic lines' first line and its second; where one of Time cycles' half circles starts and ends,
  * both at one price; a Sine line's crest or trough and the trough or crest next to it (their Help
- * Center's images, measured: §4.56; D8c).
+ * Center's images, measured: §4.56; D8c). A position's entry, at its box's left edge; the entry's
+ * price at the right edge; its target and its stop, at the left edge: where its four handles are
+ * (their Help Center's images, measured: §4.58; D9a), kept so by `settledPoints`.
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'trend-line': 2,
@@ -656,6 +694,8 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'cyclic-lines': 2,
   'time-cycles': 2,
   'sine-line': 2,
+  'long-position': 4,
+  'short-position': 4,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -691,18 +731,61 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
 };
 
 /**
- * A drawing's points where its tool keeps them all at one price, that of the point at `index`, the
- * one placed, dragged or given a new price: Time cycles' two (its Help Center's Coordinates tab,
- * the same price in both rows, and one price on its axis; D8c). Every other tool's as they are.
+ * A drawing's points as its tool keeps them together, after the one at `index` was placed, dragged
+ * or given a new time or price. Time cycles' two are at one price, that point's (its Help Center's
+ * Coordinates tab, the same price in both rows, and one price on its axis; D8c). A position's four
+ * are its box's: `positionPoints`. Every other tool's as they are. `tick` is the pane's smallest
+ * move, the least a position's target and stop are from its entry.
  */
-export function levelPoints(
+export function settledPoints(
   tool: DrawingTool,
   points: DrawingPoint[],
   index: number,
+  tick = 0,
 ): DrawingPoint[] {
+  if (isPositionTool(tool)) return positionPoints(tool, points, index, tick);
   const price = points[index]?.price;
   if (tool !== 'time-cycles' || price === undefined) return points;
   return points.map((point) => ({ ...point, price }));
+}
+
+/**
+ * A position's four points (see TOOL_POINTS) as its handles move them ("Entry circle: scalable up
+ * and/or down, left and right"; "Entry square: only scalable left and/or right"; the target's and
+ * the stop's "scalable up and/or down": tradamaker.com's guide to the tool, 24 March 2024;
+ * docs/SPEC.md §4.58): the entry with the left edge, the right edge alone, or one level. Its box
+ * has no negative width, and its target and stop stay on their own sides of the entry, a tick from
+ * it or more, all three on whole ticks. The entry moved keeps both levels' prices and stays between
+ * them (provisional §11).
+ */
+function positionPoints(
+  tool: PositionTool,
+  points: DrawingPoint[],
+  index: number,
+  tick: number,
+): DrawingPoint[] {
+  const [entry, right, target, stop] = points;
+  if (!entry || !right || !target || !stop) return points;
+  let time = entry.time;
+  let price = toTick(entry.price, tick);
+  if (index === 0) {
+    time = Math.min(time, right.time);
+    const low = toTick(Math.min(target.price, stop.price), tick) + tick;
+    const high = toTick(Math.max(target.price, stop.price), tick) - tick;
+    price = toTick(low < high ? Math.min(high, Math.max(low, price)) : (low + high) / 2, tick);
+  }
+  // Above the entry by a tick or more, or below it.
+  const beyond = (level: number, above: boolean): number => {
+    const least = above ? price + tick : price - tick;
+    return toTick(above ? Math.max(level, least) : Math.min(level, least), tick);
+  };
+  const long = tool === 'long-position';
+  return [
+    { time, price },
+    { time: Math.max(time, right.time), price },
+    { time, price: beyond(target.price, long) },
+    { time, price: beyond(stop.price, !long) },
+  ];
 }
 
 /** Whether a drawing of this tool may keep this many points. */
@@ -718,9 +801,11 @@ export function pointsFit(tool: DrawingTool, count: number): boolean {
  * pull the curves": TradingView's Help Center, Curve and double curve drawing tools). A
  * Signpost's bar, then its label's height ("click on the chart to establish the anchor point.
  * Next, drag your cursor to position the text box. Click a second time to lock the label's
- * distance in place": its Help Center, Signpost drawing tool; D5c).
+ * distance in place": its Help Center, Signpost drawing tool; D5c). A position's entry alone, its
+ * box laid out from what the chart shows (TradingView's own video of 28 August 2026; D9a).
  */
 export function toolClicks(tool: DrawingTool): number {
+  if (isPositionTool(tool)) return 1;
   return tool === 'curve' || tool === 'double-curve' || tool === 'signpost' ? 2 : TOOL_POINTS[tool];
 }
 
@@ -1046,6 +1131,24 @@ const MEASURER_OPTIONS: ToolOptions = {
 };
 
 /**
+ * A position (D9a): an Inputs tab of its own; Lines, a color and a thickness, no style ("Can change
+ * the color and thickness of the line": TradingView's Help Center, Long position), Stop color,
+ * Target color, Text, Price labels, Stats, Compact stats mode and Always show stats; Visibility,
+ * and no Coordinates (its images of February 2026). Its floating toolbar: Templates, Text color, a
+ * bucket for the target's color and one for the stop's, Settings, Add alert, Lock, Remove, More
+ * (TradingView's own video, 28 August 2026).
+ */
+const POSITION_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  lineName: 'Lines',
+  styledLine: false,
+  coordinates: false,
+  toolbarText: 'always',
+  toolbarWidth: false,
+  toolbarLineStyle: false,
+};
+
+/**
  * A Fib retracement and a Trend-based fib extension (D7a): one dialog between them, Trend line,
  * Levels line, Extend, the levels, Use one color, Background, Reverse, Prices, Levels, Labels,
  * Text, Font size, Fib levels based on log scale (TradingView's Help Center: their text, and
@@ -1248,6 +1351,8 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   // after Line color (a video's, 2023).
   'time-cycles': { ...CYCLE_OPTIONS, lineName: 'Line', fill: 'color', toolbarFill: true },
   'sine-line': CYCLE_OPTIONS,
+  'long-position': POSITION_OPTIONS,
+  'short-position': POSITION_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -1903,6 +2008,8 @@ export interface DrawingStyle {
   gann: GannSettings;
   /** An Elliott wave's degree (D8b; protocol 38). Every other tool's is unused. */
   degree: ElliottDegree;
+  /** A position's settings (D9a; protocol 40; positions.ts). Every other tool's are unused. */
+  position: PositionSettings;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -2339,6 +2446,7 @@ const BASE_STYLE: DrawingStyle = {
   gann: DEFAULT_GANN,
   // The Charting Library docs' `degree: 7`, counted from 0: every Elliott wave's (D8b).
   degree: 'intermediate',
+  position: DEFAULT_POSITION,
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -2373,6 +2481,7 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
       arcs: style.gann.arcs.map((line) => ({ ...line })),
       metrics: { ...style.gann.metrics },
     },
+    position: { ...style.position, stats: { ...style.position.stats } },
   };
 }
 
@@ -2622,6 +2731,17 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       break;
     case 'sine-line':
       style.color = '#159980';
+      break;
+    // The positions (D9a): TradingView's own defaults (Charting Library docs, both tools'
+    // overrides, read 2026-12-28): lines #808080, 1 px; the labels' text white, 12 px; Price
+    // labels on, Always show stats off. The zones and the Inputs are BASE_STYLE's.
+    case 'long-position':
+    case 'short-position':
+      style.color = '#808080';
+      style.width = 1;
+      style.text.color = '#FFFFFF';
+      style.text.size = 12;
+      style.showPriceLabels = true;
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -3569,6 +3689,38 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     gann: parseGann(value.gann, base.gann),
     // Protocol 38: an older file has no Elliott waves.
     degree: oneOf(ELLIOTT_DEGREES, value.degree, base.degree),
+    position: parsePosition(value.position, base.position),
+  };
+}
+
+/** A position's settings as stored (protocol 40: an older file's take the defaults). */
+export function parsePosition(
+  value: unknown,
+  base: PositionSettings = DEFAULT_POSITION,
+): PositionSettings {
+  if (!isRecord(value)) return { ...base, stats: { ...base.stats } };
+  const stats = isRecord(value.stats) ? value.stats : {};
+  const size = (kept: unknown, fallback: number) =>
+    number(kept, MIN_POSITION_NUMBER, MAX_POSITION_NUMBER, fallback);
+  const { currency, qtyPrecision } = value;
+  return {
+    accountSize: size(value.accountSize, base.accountSize),
+    currency:
+      typeof currency === 'string' && ACCOUNT_CURRENCIES.includes(currency) ? currency : null,
+    lotSize: size(value.lotSize, base.lotSize),
+    risk: number(value.risk, 0, MAX_POSITION_NUMBER, base.risk),
+    riskMode: oneOf(RISK_MODES, value.riskMode, base.riskMode),
+    leverage: size(value.leverage, base.leverage),
+    qtyPrecision:
+      typeof qtyPrecision === 'number' && Number.isFinite(qtyPrecision)
+        ? Math.round(number(qtyPrecision, 0, MAX_QTY_PRECISION, 0))
+        : null,
+    profitColor: color(value.profitColor, base.profitColor),
+    stopColor: color(value.stopColor, base.stopColor),
+    compact: bool(value.compact, base.compact),
+    stats: Object.fromEntries(
+      POSITION_STATS.map((stat) => [stat, bool(stats[stat], base.stats[stat])]),
+    ) as PositionSettings['stats'],
   };
 }
 
@@ -3649,7 +3801,8 @@ export function parseDrawing(value: unknown): Drawing | null {
   return {
     id,
     tool,
-    points: levelPoints(tool, anchors, 0),
+    // A position's entry as it is, its other points where they go beside it.
+    points: settledPoints(tool, anchors, isPositionTool(tool) ? 1 : 0),
     pane,
     style: parseDrawingStyle(value.style, tool),
     visibility: parseVisibility(value.visibility),

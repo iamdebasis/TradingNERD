@@ -351,6 +351,15 @@
 }
 
 /*
+ * The Forecasting and measurement tools' menu (D9a), measured from the user's screenshot of
+ * TradingView's (28 December 2026, 1.911 device px to the CSS px): 294 px wide, the rest as the
+ * trend line tools'.
+ */
+.menu[data-width="forecasting"] {
+  width: 294px;
+}
+
+/*
  * The geometric shapes' menu (D4a), measured from TradingView's Help Center image of it (2026,
  * at 2×): 240 px wide, its rows 40 px as the trend line tools'; its shortcut and star where
  * those rows have theirs, from its right edge (provisional, docs/SPEC.md §11).

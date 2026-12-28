@@ -120,6 +120,34 @@ fieldset > legend.label {
   white-space: nowrap;
 }
 
+/*
+ * A fixed box with a "?" after it: a 16 px disc, 14 px off the box, in line with the fields' right
+ * edge (TradingView's video of a position's alert, 28 August 2026, measured at 1.308 px a CSS px).
+ */
+.hinted {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.hinted .fixedBox {
+  flex: 1;
+}
+
+.hint {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+  color: var(--color-popup);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  cursor: default;
+}
+
 /* A Fib tool beside its level, two equal halves 8 px apart (the same image). */
 .pair {
   display: grid;

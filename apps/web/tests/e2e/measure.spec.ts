@@ -472,7 +472,7 @@ test('places the three ranges from the Forecasting and measurement tools, each w
     await tab.locator('..').hover();
     await tab.click();
     const menu = page.getByRole('menu', { name: 'Forecasting and measurement tools' });
-    await expect(menu.getByRole('heading')).toHaveText(['Measurers']);
+    await expect(menu.getByRole('heading')).toHaveText(['Forecasting', 'Measurers']);
     await menu.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
     const a = await pointOf(page, bar(from), price(0.3));
     const b = await pointOf(page, bar(to), price(0.6));

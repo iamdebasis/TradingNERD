@@ -5,6 +5,7 @@ import {
   ELLIOTT_TOOLS,
   FIB_ROUND_TOOLS,
   FIB_TOOLS,
+  FORECASTING_TOOLS,
   GANN_TOOLS,
   MAX_TABLE_ROWS,
   newDrawing,
@@ -36,6 +37,8 @@ const shown = (drawings: readonly Drawing[], typing: string | null = null) => {
     buttons.lineColor && 'Line color',
     buttons.fill && 'Background color',
     buttons.text && 'Text color',
+    buttons.position && 'Target color',
+    buttons.position && 'Stop color',
     buttons.size !== null && 'Font size',
     buttons.width && 'Line thickness',
     buttons.lineStyle && 'Line style',
@@ -242,6 +245,27 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
       const { alert, width } = toolbarButtons([make('a', tool)], null);
       expect([alert, width?.value], tool).toEqual([false, tool === 'cyclic-lines' ? 1 : 2]);
     }
+  });
+
+  it('gives a position its text’s color and its two zones’, no line (D9a)', () => {
+    // TradingView's toolbar on one: its blog's GIF of 29 November 2024, its video of 28 August
+    // 2026.
+    const own = ['Templates', 'Text color', 'Target color', 'Stop color'];
+    for (const tool of FORECASTING_TOOLS) {
+      expect(shown([make('a', tool)]), tool).toEqual(own);
+    }
+    const [long, short] = [make('a', 'long-position'), make('b', 'short-position')];
+    short.style.position.stopColor = '#2962FF33';
+    // A long and a short one together: no template is for both.
+    expect(shown([long, short])).toEqual(own.slice(1));
+    const { position } = toolbarButtons([long, short], null);
+    expect(position).toEqual({
+      profit: { value: '#08998133', mixed: false },
+      stop: { value: '#F2364533', mixed: true },
+    });
+    // With another tool among them, what the two share.
+    expect(shown([long, make('c', 'rectangle')])).not.toContain('Target color');
+    expect(toolbarButtons([make('c', 'rectangle')], null).position).toBeNull();
   });
 
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {

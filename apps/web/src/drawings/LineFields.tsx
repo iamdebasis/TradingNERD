@@ -257,7 +257,7 @@ export const STATS: readonly StatChoice[] = [
 ];
 
 /** A stat as the Stats drop-down lists it: its key and its name. */
-export type StatChoice = { key: keyof DrawingStats; name: string };
+export type StatChoice<Key extends string = keyof DrawingStats> = { key: Key; name: string };
 
 /**
  * The measurers' stats (D6a), each tool its own (TradingView's Help Center, Price range, Date
@@ -279,7 +279,10 @@ export const MEASURER_STATS: Record<'price' | 'time' | 'both', readonly StatChoi
  * are more ("Price range, ...": TradingView's image of four chosen, September 2025); "None" when
  * there's none (ours: TradingView's isn't seen, provisional §11).
  */
-export function statsSummary(stats: DrawingStats, choices: readonly StatChoice[] = STATS): string {
+export function statsSummary<Key extends string>(
+  stats: Readonly<Record<Key, boolean>>,
+  choices: readonly StatChoice<Key>[],
+): string {
   const chosen = choices.filter(({ key }) => stats[key]);
   const [first] = chosen;
   if (!first) return 'None';
@@ -291,30 +294,42 @@ export function statsSummary(stats: DrawingStats, choices: readonly StatChoice[]
  * they're ticked (TradingView's image of it open, September 2025). Escape, Tab and a press
  * outside it close it.
  */
-export function StatsField({
+export function StatsField<Key extends string, Stats extends Record<Key, boolean>>({
   stats,
-  choices = STATS,
+  choices,
   onChange,
 }: {
-  stats: DrawingStats;
-  /** The stats it lists: a line's (`STATS`), or a measurer's own (`MEASURER_STATS`; D6a). */
-  choices?: readonly StatChoice[];
-  onChange(stats: DrawingStats): void;
+  stats: Stats;
+  /**
+   * The stats it lists: a line's (`STATS`), a measurer's own (`MEASURER_STATS`; D6a) or a
+   * position's thirteen (D9a).
+   */
+  choices: readonly StatChoice<Key>[];
+  onChange(stats: Stats): void;
 }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLFieldSetElement>(null);
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0, width: 0 });
+  const [position, setPosition] = useState({ left: 0, top: 0, minWidth: 0, maxHeight: 0 });
 
   useLayoutEffect(() => {
     if (!open) return;
     const box = button.current?.getBoundingClientRect();
     if (!box) return;
-    const height = choices.length * 32 + 12;
+    // A position's thirteen are taller than the room under or over the field in most windows:
+    // the list then lies over it, whole while the window can hold it (ours).
+    const height = Math.min(choices.length * 32 + 12, window.innerHeight - 16);
     const below = window.innerHeight - box.bottom - 8;
-    const top = below >= height || below >= box.top ? box.bottom + 4 : box.top - 4 - height;
-    setPosition({ left: Math.round(box.left), top: Math.round(top), width: Math.round(box.width) });
+    const beside = below >= height || below >= box.top ? box.bottom + 4 : box.top - 4 - height;
+    const top = Math.max(8, Math.min(beside, window.innerHeight - 8 - height));
+    setPosition({
+      left: Math.round(box.left),
+      top: Math.round(top),
+      // As wide as its longest name needs (a position's).
+      minWidth: Math.round(box.width),
+      maxHeight: height,
+    });
     list.current?.querySelector<HTMLInputElement>('input')?.focus();
   }, [open, choices.length]);
 

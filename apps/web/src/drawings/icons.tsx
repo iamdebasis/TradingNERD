@@ -674,6 +674,40 @@ export function InsidePitchforkIcon() {
 }
 
 /*
+ * The Long and Short position's icons (D9a), traced from the user's screenshot of TradingView's
+ * menu (28 December 2026): the target and the stop, each ending in a ring at its left, the entry
+ * between them without one, nearer the stop, and the way's letter between the entry and the target,
+ * 4 px wide and 6 high.
+ */
+export function LongPositionIcon() {
+  return (
+    <Icon>
+      <path
+        d="M8 6.5h17M5 17.5h20M8 22.5h17M13.5 9v5.5H17"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <Point x={5.5} y={6.5} />
+      <Point x={5.5} y={22.5} />
+    </Icon>
+  );
+}
+
+export function ShortPositionIcon() {
+  return (
+    <Icon>
+      <path d="M8 6.5h17M5 11.5h20M8 22.5h17" strokeLinecap="butt" />
+      <path
+        d="M16.5 15.9c-.1-.9-.7-1.4-1.6-1.4-.8 0-1.4.5-1.4 1.2 0 1.8 3.1.8 3.1 2.6 0 .8-.7 1.2-1.6 1.2-1 0-1.6-.5-1.7-1.4"
+        strokeLinecap="butt"
+      />
+      <Point x={5.5} y={6.5} />
+      <Point x={5.5} y={22.5} />
+    </Icon>
+  );
+}
+
+/*
  * The measurers' icons (D6a). The Price range's is traced from TradingView's own image of its
  * left toolbar at 2× (Help Center, Drawing tools available on TradingView, image 4, June 2025):
  * two lines a range apart, each ending in a ring at opposite sides, a filled arrow up between
@@ -1297,6 +1331,8 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'schiff-pitchfork': SchiffPitchforkIcon,
   'modified-schiff-pitchfork': ModifiedSchiffPitchforkIcon,
   'inside-pitchfork': InsidePitchforkIcon,
+  'long-position': LongPositionIcon,
+  'short-position': ShortPositionIcon,
   'price-range': PriceRangeIcon,
   'date-range': DateRangeIcon,
   'date-price-range': DatePriceRangeIcon,

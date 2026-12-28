@@ -9,12 +9,13 @@ import {
   type DrawingTool,
   ELLIOTT_TOOLS,
   FIB_TOOLS,
+  FORECASTING_TOOLS,
   GANN_TOOLS,
   isAnnotationTool,
   isFibOrGannTool,
+  isForecastGroupTool,
   isGeometricTool,
   isIconTool,
-  isMeasurerTool,
   isPatternGroupTool,
   LINE_TOOLS,
   MEASURER_TOOLS,
@@ -172,12 +173,16 @@ const PATTERN_SECTIONS: readonly ToolSection[] = [
 ];
 
 /**
- * The Forecasting and measurement tools' menu: its Measurers section ("With measurers, you can
- * gauge time and date": Price range, Date range, Date and price range; TradingView's Help Center,
- * Drawing tools available on TradingView; D6a). Its Forecasting and Volume-based sections aren't
- * ours (the user's choice: docs/SPEC.md §3).
+ * The Forecasting and measurement tools' menu, in TradingView's order (the user's screenshot of
+ * 28 December 2026): its Forecasting section, the Long and Short position (D9a), and its Measurers
+ * (D6a: "With measurers, you can gauge time and date": Price range, Date range, Date and price
+ * range; its Help Center, Drawing tools available on TradingView). The rest of its Forecasting
+ * section and its Volume-based one, between the two, aren't here yet (docs/SPEC.md §4.58).
  */
-const MEASURER_SECTIONS: readonly ToolSection[] = [{ name: 'Measurers', tools: MEASURER_TOOLS }];
+const FORECAST_SECTIONS: readonly ToolSection[] = [
+  { name: 'Forecasting', tools: FORECASTING_TOOLS },
+  { name: 'Measurers', tools: MEASURER_TOOLS },
+];
 
 /**
  * The geometric shapes' menu: its Brushes (D4b), Arrows (D4c) and Shapes (D4a, the Path and
@@ -205,14 +210,14 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
  * TradingView's left drawing toolbar (docs/SPEC.md §5.27): the cursors, the trend line tools
  * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (its Fibonacci section's
  * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the patterns (the chart patterns, D8a;
- * the Elliott waves, D8b; the cycles, D8c), the forecasting and measurement tools (the Measurers,
- * D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the
- * Text, D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last
- * choice and a tab opening its menu; the Icons group (D5d1), its button placing the emoji or icon
- * last picked and its tab opening its panel;
- * Measure, Zoom in, and Zoom out while there's a view to go back to (D6a); then the magnet (weak or
- * strong), Keep drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide
- * indicators, Hide all: D3c3) and Remove objects.
+ * the Elliott waves, D8b; the cycles, D8c), the forecasting and measurement tools (the Long and
+ * Short position, D9a; the Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a
+ * to D4c) and the annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost, D5c),
+ * each group's button holding its last choice and a tab opening its menu; the Icons group (D5d1),
+ * its button placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom
+ * in, and Zoom out while there's a view to go back to (D6a); then the magnet (weak or strong), Keep
+ * drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide indicators, Hide
+ * all: D3c3) and Remove objects.
  * Each drawing tool's row has a star that makes it a favorite, on the favorites toolbar (D3b).
  */
 export function DrawingToolbar() {
@@ -245,7 +250,7 @@ export function DrawingToolbar() {
   const drawingPattern = isPatternGroupTool(tool);
   const PatternIcon = TOOL_ICONS[patternTool];
   const measurerTool = prefs.measurerTool;
-  const drawingMeasurer = isMeasurerTool(tool);
+  const drawingMeasurer = isForecastGroupTool(tool);
   const MeasurerIcon = TOOL_ICONS[measurerTool];
   const shapeTool = prefs.shapeTool;
   const drawingShape = isGeometricTool(tool);
@@ -541,9 +546,10 @@ export function DrawingToolbar() {
           anchor={anchors.measurers}
           toolbar={toolbar}
           label="Forecasting and measurement tools"
+          width="forecasting"
           onClose={close}
         >
-          {sections(MEASURER_SECTIONS)}
+          {sections(FORECAST_SECTIONS)}
         </ToolMenu>
       )}
       {menu === 'shapes' && (
@@ -819,7 +825,15 @@ function ToolMenu({
    * alone (TradingView's, measured); the Icons panel its own (D5d1). The trend line tools'
    * menu has none.
    */
-  width?: 'wide' | 'narrow' | 'fibs' | 'patterns' | 'shapes' | 'annotation' | 'icons';
+  width?:
+    | 'wide'
+    | 'narrow'
+    | 'fibs'
+    | 'patterns'
+    | 'forecasting'
+    | 'shapes'
+    | 'annotation'
+    | 'icons';
   /**
    * What takes the keys once it's shown: the Icons panel's first emoji or icon (D5d1). A menu's
    * own focus, below, runs while it's still hidden and doesn't take (docs/SPEC.md §11).

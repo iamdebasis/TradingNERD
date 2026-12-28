@@ -21,6 +21,7 @@ import {
   drawingName,
   drawingsKey,
   type FibTool,
+  type ForecastGroupTool,
   type GannTool,
   type GeometricTool,
   type GroupItem,
@@ -32,17 +33,16 @@ import {
   isDrawingTool,
   isEmoji,
   isFibOrGannTool,
+  isForecastGroupTool,
   isGeometricTool,
   isIcon,
   isIconTool,
-  isMeasurerTool,
   isPatternGroupTool,
   itemLevels,
   joinPath,
   type LayoutDrawings,
   levelText,
   MAX_DRAWINGS_PER_SYMBOL,
-  type MeasurerTool,
   moveItems,
   moveSeries,
   newDrawingId,
@@ -155,10 +155,10 @@ export interface ToolbarPrefs {
    */
   patternTool: PatternGroupTool;
   /**
-   * The Forecasting and measurement tools group's button: its last choice among the measurers
-   * (D6a: its Measurers section; its Forecasting and Volume-based sections aren't ours).
+   * The Forecasting and measurement tools group's button: its last choice, a position (D9a) or a
+   * measurer (D6a).
    */
-  measurerTool: MeasurerTool;
+  measurerTool: ForecastGroupTool;
   /** The geometric shapes group's button: its last choice, a brush too (D4a, D4b). */
   shapeTool: GeometricTool;
   /** The Annotation group's button: its last choice (D5a: the Text, the one there yet). */
@@ -253,7 +253,7 @@ export function sanitizeToolbar(value: unknown): ToolbarPrefs {
     patternTool: isPatternGroupTool(raw.patternTool)
       ? raw.patternTool
       : DEFAULT_TOOLBAR.patternTool,
-    measurerTool: isMeasurerTool(raw.measurerTool)
+    measurerTool: isForecastGroupTool(raw.measurerTool)
       ? raw.measurerTool
       : DEFAULT_TOOLBAR.measurerTool,
     shapeTool: isGeometricTool(raw.shapeTool) ? raw.shapeTool : DEFAULT_TOOLBAR.shapeTool,
@@ -1299,10 +1299,10 @@ export class DrawingStore implements LastSaver {
    */
   setTool(tool: DrawingTool | null): void {
     const current = this.value.prefs;
-    // A trend line tool becomes its group's button, a Fib tool the Gann and Fibonacci tools'
-    // (D7a), a chart pattern, an Elliott wave or a cycle the patterns' (D8a to D8c), a measurer the
-    // Forecasting and measurement tools' (D6a), a shape or brush the geometric shapes' (D4a, D4b),
-    // the Text the Annotation group's (D5a), an emoji or icon the Icons group's (D5d1).
+    // A trend line tool becomes its group's button, a Fib tool the Gann and Fibonacci tools' (D7a),
+    // a chart pattern, an Elliott wave or a cycle the patterns' (D8a to D8c), a position (D9a) or
+    // measurer (D6a) the Forecasting and measurement tools', a shape or brush the geometric shapes'
+    // (D4a, D4b), the Text the Annotation group's (D5a), an emoji or icon the Icons group's (D5d1).
     const prefs =
       tool && (TREND_LINE_TOOLS as readonly string[]).includes(tool) && tool !== current.lineTool
         ? { ...current, lineTool: tool }
@@ -1310,7 +1310,7 @@ export class DrawingStore implements LastSaver {
           ? { ...current, fibTool: tool }
           : isPatternGroupTool(tool) && tool !== current.patternTool
             ? { ...current, patternTool: tool }
-            : isMeasurerTool(tool) && tool !== current.measurerTool
+            : isForecastGroupTool(tool) && tool !== current.measurerTool
               ? { ...current, measurerTool: tool }
               : isGeometricTool(tool) && tool !== current.shapeTool
                 ? { ...current, shapeTool: tool }

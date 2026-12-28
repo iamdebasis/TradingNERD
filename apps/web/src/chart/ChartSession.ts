@@ -7,6 +7,7 @@ import type {
 } from '@tradingnerd/chart';
 import {
   type Bar,
+  inWholeShares,
   isIntraday,
   MarketSchedule,
   type MarketStatus,
@@ -77,6 +78,7 @@ export function instrumentOf(
     description: info.description,
     symbolType: pineType(info.type),
     currency: info.quote,
+    wholeShares: inWholeShares(info.type),
   };
 }
 

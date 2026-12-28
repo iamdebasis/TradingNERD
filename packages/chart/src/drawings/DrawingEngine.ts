@@ -36,7 +36,7 @@ import {
   isPatternGroupTool,
   isPatternTool,
   isPitchforkTool,
-  levelPoints,
+  isPositionTool,
   MAX_DRAWING_POINTS,
   MAX_WRAP_WIDTH,
   MIN_WRAP_WIDTH,
@@ -47,9 +47,16 @@ import {
   newGlyph,
   newTable,
   type PatternGroupTool,
+  type PositionLevels,
+  type PositionRun,
+  type PositionTool,
+  positionLevels,
+  positionRun,
+  positionSums,
   type Resolution,
   SIGNPOST_POSITION,
   sameCell,
+  settledPoints,
   styleWithoutText,
   type TableCell,
   TOOL_OPTIONS,
@@ -122,6 +129,14 @@ import type {
 import { patternParts } from './patterns';
 import { pitchfan } from './pitchfan';
 import { pitchfork } from './pitchforks';
+import {
+  opaque,
+  type PositionParts,
+  type PositionPlace,
+  positionMove,
+  positionParts,
+  positionTexts,
+} from './positions';
 import { cutAround, type Measures, rangeParts, volumeBetween } from './ranges';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
 import {
@@ -296,6 +311,15 @@ export interface DrawingHost {
   setPanning(enabled: boolean): void;
   /** The cursor over the panes: a CSS cursor, or null for the chart's own. */
   setCursor(cursor: string | null): void;
+  /** The smallest price move on a pane, which a position's prices keep to (D9a); 0.01 without. */
+  tickSize?(pane: number): number;
+  /** The symbol counts in whole shares, as a position's Qty then does (D9a). */
+  wholeShares?(): boolean;
+  /**
+   * What one unit of a position's account currency is worth in the symbol's (null for the
+   * symbol's own), or null while that isn't known (D9a).
+   */
+  accountRate?(currency: string | null): number | null;
   /**
    * The tooltip over the panes, an alert mark's under the pointer (D7b), or null for none; a fake
    * host may leave it out.
@@ -408,6 +432,8 @@ export interface AxisPoint {
   y: number | null;
   price: number;
   time: number;
+  /** Its price label's own color, selected or not: a position's three (D9a). */
+  color?: string;
 }
 
 /**
@@ -496,6 +522,8 @@ export interface PlacedShape {
   startLabel: TextField | null;
   /** A cycle's lines, half circles or wave on its pane (D8c); null for any other drawing. */
   cycle: CycleParts | null;
+  /** A position's zones, its trade's run and its labels (D9a); null for any other drawing. */
+  position: PositionParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -510,6 +538,10 @@ export interface PlacedShape {
   pane: number;
   size: Size;
 }
+
+/** A new position's width, of the bars in view, and each level's distance, of their prices. */
+const POSITION_WIDTH = 0.15;
+const POSITION_HEIGHT = 0.2;
 
 /** The pointer must move this far before a press counts as a drag, CSS px. */
 const DRAG_START = 3;
@@ -682,6 +714,8 @@ export class DrawingEngine {
   private version = 0;
   /** Regressions worked out on these bars, by their range and inputs. */
   private fits = new Map<string, RegressionFit | null>();
+  /** How the positions' trades ran on these bars, by their box and prices (D9a). */
+  private runs = new Map<string, PositionRun | null>();
   private fitsOn: { bars: readonly Bar[]; length: number; last: Bar | undefined } | null = null;
   /** The drawing whose text is typed on the chart now (D5a): the app's field shows it, not the canvas. */
   private typing: string | null = null;
@@ -828,6 +862,12 @@ export class DrawingEngine {
     this.host.requestUpdate();
   }
 
+  /** The currencies' rates came or changed: the positions' amounts are worked out again (D9a). */
+  ratesChanged(): void {
+    this.drawnCache.clear();
+    this.update();
+  }
+
   selection(): readonly string[] {
     return this.selected;
   }
@@ -924,7 +964,9 @@ export class DrawingEngine {
       const moved =
         drawing.tool === 'signpost'
           ? this.signpostNudged(drawing, bars, dy)
-          : this.movedBy(drawing, bars, dy, bars * spacing);
+          : isPositionTool(drawing.tool)
+            ? this.positionNudged(drawing, bars, dy)
+            : this.movedBy(drawing, bars, dy, bars * spacing);
       if (!moved || moved === drawing) return drawing;
       changed = true;
       return moved;
@@ -1543,6 +1585,8 @@ export class DrawingEngine {
       this.host.priceToY(pane, 1),
       this.host.priceToY(pane, 2),
       this.host.isLog?.(pane) ?? false,
+      // No older bars will come: a regression, or a position, from before the first has them all.
+      this.host.historyEnded?.() ?? false,
     ].join('|');
     const cached = this.shapeCache.get(pane);
     if (
@@ -1620,7 +1664,9 @@ export class DrawingEngine {
               })
             : this.levelMark(shape, level);
         if (!place) continue;
-        const own = level === null ? undefined : drawing.style.levels[level]?.color;
+        // A position's is red, as its stop (D9a: TradingView's video of 28 August 2026).
+        const own =
+          level === null ? shape.position?.stop.color : drawing.style.levels[level]?.color;
         marks.push({
           id,
           level,
@@ -1752,6 +1798,16 @@ export class DrawingEngine {
     return drawing.id === this.hover && !drawing.locked && !this.settings.lockAll;
   }
 
+  /**
+   * A position shows its labels (D9a): while it's selected or the pointer is on it, or always,
+   * with "Always show stats" (TradingView's blog, November 2019).
+   */
+  showsStats(drawing: Drawing): boolean {
+    return (
+      drawing.style.alwaysShowStats || this.isSelected(drawing.id) || this.isHovered(drawing.id)
+    );
+  }
+
   /** The handle under the pointer, for its halo. */
   hoveredHandle(): { id: string; point: number } | null {
     return this.hoverHandle;
@@ -1851,7 +1907,8 @@ export class DrawingEngine {
     // labels too, and its background as a shape's (D8a; ours, provisional §11). An Elliott wave's
     // labels, which are all there is to take of one with its lines off, and its "0" while it shows
     // (D8b; ours, provisional §11). A cycle's lines and the one that joins Cyclic lines' points,
-    // never Time cycles' background, which goes through as the Fib tools' (D8c; ours, §11).
+    // never Time cycles' background, which goes through as the Fib tools' (D8c; ours, §11). A
+    // position's labels while they show, its zones taking a click as a rectangle's do (D9a).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1866,7 +1923,10 @@ export class DrawingEngine {
         shape.labels.some((label) => onField(label, at)) ||
         (shape.startLabel !== null &&
           this.showsHandles(shape.drawing) &&
-          onField(shape.startLabel, at))
+          onField(shape.startLabel, at)) ||
+        (shape.position !== null &&
+          this.showsStats(shape.drawing) &&
+          shape.position.labels.some(({ box }) => insideRect(at, box)))
       ) {
         return { id: shape.drawing.id, handle: null };
       }
@@ -2040,6 +2100,8 @@ export class DrawingEngine {
         shape.labels.some((label) => rectsMeet(fieldRect(label), rect))) ||
       // A cycle's lines (D8c).
       (shape.cycle !== null && cycleTouches(shape.cycle, rect)) ||
+      // A position's box (D9a).
+      (shape.position !== null && rectsMeet(shape.position.box, rect)) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -2368,6 +2430,10 @@ export class DrawingEngine {
         this.newOf(PREVIEW_ID, tool, points.slice(0, 1), key)
       );
     }
+    // A position shows whole from its press (D9a).
+    if (isPositionTool(tool)) {
+      return this.newOf(PREVIEW_ID, tool, this.positionPlaced(placing, tool), key);
+    }
     if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
     // A Fib tool's first line in its own look (fibs.ts, fibTime.ts, pitchfan.ts, fibRound.ts). The
     // Gann tools have two points, so they show whole from their first click, as TradingView's do
@@ -2421,6 +2487,7 @@ export class DrawingEngine {
       labels: [],
       startLabel: null,
       cycle: null,
+      position: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2444,6 +2511,7 @@ export class DrawingEngine {
     if (isFibTool(tool)) return own ? this.fibShape(shape, tool) : null;
     if (isGannTool(tool)) return own ? this.gannShape(shape, tool) : null;
     if (isCycleTool(tool)) return own ? this.cycleShape(shape, tool) : null;
+    if (isPositionTool(tool)) return own ? this.positionShape(shape, tool) : null;
     if (isPatternGroupTool(tool)) return own ? this.patternShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -2713,6 +2781,215 @@ export class DrawingEngine {
     shape.axis = shape.axis.map((mark, i) => ({ ...mark, x: points[i]?.x ?? null }));
     shape.cycle = cycleParts(tool, points, drawing.style, size);
     return shape;
+  }
+
+  /**
+   * A position (D9a, positions.ts) on the price pane: its two zones, its trade's run over its
+   * bars, its labels, its handles where TradingView's are (its entry's a circle, the levels' and
+   * the right side's squares), and its three prices on the axis in their own colors.
+   */
+  private positionShape(shape: PlacedShape, tool: PositionTool): PlacedShape | null {
+    const { drawing, pane } = shape;
+    const { style } = drawing;
+    const levels = positionLevels(drawing.points);
+    const [entry, right, target, stop] = shape.points;
+    if (!levels || !entry || !right || !target || !stop) return null;
+    const long = tool === 'long-position';
+    const settings = style.position;
+    const run = this.positionRunOf(drawing, levels, long);
+    const move = positionMove(run, long, levels.entry);
+    const sums = positionSums({
+      long,
+      levels,
+      settings,
+      tick: this.tickOf(pane),
+      rate: this.host.accountRate ? this.host.accountRate(settings.currency) : 1,
+    });
+    const texts = positionTexts({
+      sums,
+      move,
+      closed: run?.exit != null,
+      settings,
+      price: (value) => this.priceText(pane, value),
+      shares: this.host.wholeShares?.() ?? false,
+    });
+    const parts = positionParts(
+      {
+        long,
+        left: entry.x,
+        right: right.x,
+        y: { entry: entry.y, target: target.y, stop: stop.y },
+        run: this.runPlace(run, pane, entry.x),
+      },
+      { settings, color: style.color, width: style.width, text: style.text, family: this.family() },
+      texts,
+      move,
+      this.measure,
+    );
+    shape.position = parts;
+    const { box } = parts;
+    const across = (y: number): [Pt, Pt] => [
+      { x: box.left, y },
+      { x: box.right, y },
+    ];
+    // Its lines and its box take the pointer; `drawPosition` paints them.
+    shape.lines = [across(entry.y), across(target.y), across(stop.y)];
+    if (parts.path) shape.lines.push(parts.path);
+    const corners = [
+      { x: box.left, y: box.top },
+      { x: box.right, y: box.top },
+      { x: box.right, y: box.bottom },
+      { x: box.left, y: box.bottom },
+    ];
+    shape.fills = [{ points: corners, color: settings.profitColor, opacity: 1 }];
+    shape.fillsTakeClicks = true;
+    shape.handles = [
+      { ...entry, point: 0, square: false },
+      { ...right, point: 1, square: true },
+      { ...target, point: 2, square: true },
+      { ...stop, point: 3, square: true },
+    ];
+    const [start, end] = drawing.points as [DrawingPoint, DrawingPoint];
+    shape.axis = [
+      { x: entry.x, y: entry.y, price: levels.entry, time: start.time, color: opaque(style.color) },
+      { x: right.x, y: null, price: levels.entry, time: end.time },
+      {
+        x: null,
+        y: target.y,
+        price: levels.target,
+        time: start.time,
+        color: opaque(settings.profitColor),
+      },
+      {
+        x: null,
+        y: stop.y,
+        price: levels.stop,
+        time: start.time,
+        color: opaque(settings.stopColor),
+      },
+    ];
+    return shape;
+  }
+
+  /**
+   * Where a trade's run shows: its bars' middles and its last price, once it was entered. Never
+   * left of its box, whose edge is inside its bar on a longer interval than it was drawn on.
+   */
+  private runPlace(run: PositionRun | null, pane: number, left: number): PositionPlace['run'] {
+    if (!run || run.entry === null) return null;
+    const from = this.host.logicalToX(run.entry);
+    const to = this.host.logicalToX(run.last);
+    const y = this.host.priceToY(pane, run.close);
+    return from === null || to === null || y === null
+      ? null
+      : { from: Math.max(left, from), to: Math.max(left, to), ended: run.exit !== null, y };
+  }
+
+  /**
+   * How a position's trade ran on the chart's bars (D9a), kept until they change; null while it
+   * can't be known: with no bars, or with some of its box's still to come from the exchange, never
+   * worked out from part of them.
+   */
+  private positionRunOf(
+    drawing: Drawing,
+    levels: PositionLevels,
+    long: boolean,
+  ): PositionRun | null {
+    const [start, end] = drawing.points;
+    const map = this.timeMap();
+    const first = map.times[0];
+    if (!start || !end || first === undefined) return null;
+    if (start.time < first && !(this.host.historyEnded?.() ?? false)) return null;
+    const bars = this.host.bars();
+    this.freshBars(bars);
+    // From the bar that holds its entry's time to the one that holds its end's: on a longer
+    // interval than it was drawn on, the entry's own bar counts too. A bar's own time may come a
+    // hair off its index past the last bar.
+    const from = wholeBar(map.logicalOf(start.time), Math.floor);
+    const to = wholeBar(map.logicalOf(end.time), Math.floor);
+    const key = [from, to, long, levels.entry, levels.target, levels.stop].join('|');
+    let run = this.runs.get(key);
+    if (run === undefined) {
+      if (this.runs.size >= 256) this.runs.clear();
+      run = positionRun(bars, from, to, long, levels);
+      this.runs.set(key, run);
+    }
+    return run;
+  }
+
+  /** The smallest price move on a pane. */
+  private tickOf(pane: number): number {
+    return this.host.tickSize?.(pane) ?? 0.01;
+  }
+
+  /**
+   * A position from its one click (D9a), its entry there: as wide as 15% of the bars in view, its
+   * target and its stop each 20% of their price range away (measured on TradingView's video of 28
+   * August 2026, 52 bars of 349 and 162 of 814, and on a third-party still, 5 of about 35 and
+   * 156.2 of 781; docs/SPEC.md §4.58). Never past 0 where the bars aren't (ours).
+   */
+  private positionPlaced(placing: Placing, tool: PositionTool): DrawingPoint[] {
+    const [entry] = placing.points;
+    if (!entry) return [];
+    const { pane } = placing;
+    const size = this.host.paneSize(pane);
+    const from = this.host.xToLogical(0) ?? 0;
+    const to = (size && this.host.xToLogical(size.width)) ?? from;
+    const map = this.timeMap();
+    const bars = Math.max(1, Math.round((to - from) * POSITION_WIDTH));
+    const time = map.timeOf(map.logicalOf(entry.time) + bars);
+    const tick = this.tickOf(pane);
+    const [low, high] = this.pricesInView(pane, from, to);
+    let away = Math.max(tick, (high - low) * POSITION_HEIGHT);
+    if (low >= 0 && entry.price > 0) away = Math.min(away, entry.price / 2);
+    const up = tool === 'long-position' ? 1 : -1;
+    const points = [
+      entry,
+      { time, price: entry.price },
+      { time: entry.time, price: entry.price + up * away },
+      { time: entry.time, price: entry.price - up * away },
+    ];
+    return settledPoints(tool, points, 1, tick);
+  }
+
+  /** The lowest and the highest price of the bars in view, or the pane's own with none there. */
+  private pricesInView(pane: number, from: number, to: number): [number, number] {
+    const bars = this.host.bars();
+    let low = Number.POSITIVE_INFINITY;
+    let high = Number.NEGATIVE_INFINITY;
+    const last = Math.min(bars.length - 1, Math.floor(to));
+    for (let i = Math.max(0, Math.ceil(from)); i <= last; i++) {
+      const bar = bars[i] as Bar;
+      low = Math.min(low, bar.low);
+      high = Math.max(high, bar.high);
+    }
+    if (low <= high) return [low, high];
+    const size = this.host.paneSize(pane);
+    const top = this.host.yToPrice(pane, 0);
+    const bottom = size && this.host.yToPrice(pane, size.height);
+    return top === null || bottom === null ? [0, 0] : [bottom, top];
+  }
+
+  /**
+   * A position's handle dragged (D9a): its entry's moves its left side and its entry's price, a
+   * level's its price, the right side's its end. The box stays a bar wide at least, and each level
+   * on its own side of the entry (settledPoints; provisional §11).
+   */
+  private dragPosition(base: Drawing, handle: number, input: PointerInput): DrawingPoint[] | null {
+    const point = this.anchorAt(input);
+    const points = base.points.map((item) => ({ ...item }));
+    const [entry, right] = points;
+    const was = points[handle];
+    if (!point || !entry || !right || !was) return null;
+    const map = this.timeMap();
+    let { time } = point;
+    if (handle === 0)
+      time = Math.min(time, map.timeOf(wholeBar(map.logicalOf(right.time) - 1, Math.floor)));
+    else if (handle === 1) {
+      time = Math.max(time, map.timeOf(wholeBar(map.logicalOf(entry.time) + 1, Math.ceil)));
+    } else time = was.time;
+    points[handle] = { time, price: point.price };
+    return settledPoints(base.tool, points, handle, this.tickOf(input.pane));
   }
 
   /** The middle of the bar that holds a time, as a longer interval's holds a shorter one's. */
@@ -3204,12 +3481,7 @@ export class DrawingEngine {
     const range = barRange(map.times, p0.time, p1.time);
     if (!range) return null;
     const bars = this.host.bars();
-    const last = bars[bars.length - 1];
-    const on = this.fitsOn;
-    if (!on || on.bars !== bars || on.length !== bars.length || on.last !== last) {
-      this.fits.clear();
-      this.fitsOn = { bars, length: bars.length, last };
-    }
+    this.freshBars(bars);
     const inputs = drawing.style.regression;
     const key = [
       range[0],
@@ -3227,9 +3499,20 @@ export class DrawingEngine {
     return this.fits.get(key) ?? null;
   }
 
+  /** What was worked out on other bars than the chart's now goes. */
+  private freshBars(bars: readonly Bar[]): void {
+    const last = bars[bars.length - 1];
+    const on = this.fitsOn;
+    if (on && on.bars === bars && on.length === bars.length && on.last === last) return;
+    this.fits.clear();
+    this.runs.clear();
+    this.fitsOn = { bars, length: bars.length, last };
+  }
+
   /**
-   * The history a regression trend shown on this interval needs: the chart is asked for the bars
-   * between its first point and the chart's first bar, up to REGRESSION_HISTORY_BARS in all.
+   * The history a regression trend shown on this interval needs, or a position (D9a: whether its
+   * trade was entered, and how it ended): the chart is asked for the bars between its first point
+   * and the chart's first bar, up to REGRESSION_HISTORY_BARS in all.
    */
   private askHistory(): void {
     const need = this.host.needHistory;
@@ -3240,7 +3523,8 @@ export class DrawingEngine {
     const resolution = this.host.resolution();
     let earliest = Number.POSITIVE_INFINITY;
     for (const drawing of this.drawings) {
-      if (drawing.tool !== 'regression-trend' || drawing.hidden) continue;
+      if (drawing.hidden) continue;
+      if (drawing.tool !== 'regression-trend' && !isPositionTool(drawing.tool)) continue;
       if (resolution && !visibleOn(drawing.visibility, resolution)) continue;
       for (const point of drawing.points) earliest = Math.min(earliest, point.time);
     }
@@ -3364,8 +3648,8 @@ export class DrawingEngine {
       return;
     }
     // A regression trend is worked out from the symbol's prices: only on the price pane (ours;
-    // TradingView doesn't say, §11).
-    if (tool === 'regression-trend' && key !== null) return;
+    // TradingView doesn't say, §11). So are a position's trade and its account (D9a; ours, §11).
+    if ((tool === 'regression-trend' || isPositionTool(tool)) && key !== null) return;
     // A stroke starts where it's pressed, between bars too and with no magnet: it follows the
     // pointer's own path (D4b).
     const stroke = isBrushTool(tool);
@@ -3420,7 +3704,7 @@ export class DrawingEngine {
     if (point) {
       points[index] = point;
       // Time cycles' second point sets their width alone, at the first one's price (D8c).
-      if (index > 0) placing.points = levelPoints(placing.tool, points, 0);
+      if (index > 0) placing.points = settledPoints(placing.tool, points, 0);
       // The points after it wait on it (a three-point tool's third while its second is placed).
       for (let i = index + 1; i < points.length; i++) points[i] = { ...point };
     }
@@ -3547,6 +3831,7 @@ export class DrawingEngine {
     const { tool, points, pane } = placing;
     // A Signpost's bar: its second click is its label's height, not a point (D5c).
     if (tool === 'signpost') return points.slice(0, 1);
+    if (isPositionTool(tool)) return this.positionPlaced(placing, tool);
     if (isClickTool(tool)) return withoutRepeats(points.slice(0, placing.index));
     if (isBrushTool(tool)) return withoutRepeats(points);
     if (tool === 'curve' || tool === 'double-curve' || this.circleNow(placing)) {
@@ -3819,6 +4104,13 @@ export class DrawingEngine {
         this.update();
         return;
       }
+      if (isPositionTool(base.tool)) {
+        const position = this.dragPosition(base, drag.handle, input);
+        if (!position) return;
+        drag.current = [{ ...base, points: position }];
+        this.update();
+        return;
+      }
       const points = base.points.map((point) => ({ ...point }));
       const across = points[1 - drag.handle];
       const other = points.length === 2 && shift45(base.tool) ? across : undefined;
@@ -3833,7 +4125,7 @@ export class DrawingEngine {
         price: timeOnly ? was.price : point.price,
       };
       // Either of Time cycles' points moves both up or down (D8c).
-      drag.current = [{ ...base, points: levelPoints(base.tool, points, drag.handle) }];
+      drag.current = [{ ...base, points: settledPoints(base.tool, points, drag.handle) }];
     } else {
       const logical = this.host.xToLogical(input.x);
       if (logical === null || drag.startLogical === null) return;
@@ -3901,7 +4193,24 @@ export class DrawingEngine {
       const time = across === 0 ? point.time : map.timeOf(map.logicalOf(point.time) + across);
       points.push({ time, price });
     }
+    // A position's prices stay on the symbol's ticks (D9a).
+    if (isPositionTool(base.tool) && down !== 0) {
+      return { ...base, points: settledPoints(base.tool, points, 0, this.tickOf(pane ?? 0)) };
+    }
     return { ...base, points };
+  }
+
+  /**
+   * A position moved by the arrow keys (D9a): as any drawing is, but a tick at least up or down,
+   * where a px is less than the half that would round to one.
+   */
+  private positionNudged(base: Drawing, bars: number, dy: number): Drawing | null {
+    const moved = this.movedBy(base, bars, dy);
+    if (!moved || dy === 0 || moved.points[0]?.price !== base.points[0]?.price) return moved;
+    const tick = this.tickOf(this.host.paneIndex(base.pane) ?? 0);
+    const shift = dy < 0 ? tick : -tick;
+    const points = moved.points.map(({ time, price }) => ({ time, price: price + shift }));
+    return { ...moved, points: settledPoints(base.tool, points, 0, tick) };
   }
 
   /**
@@ -4246,6 +4555,12 @@ function rectsMeet(a: Rect, b: Rect): boolean {
   return a.left <= b.right && b.left <= a.right && a.top <= b.bottom && b.top <= a.bottom;
 }
 
+/** A bar's index rounded by `round`, one a hair off a whole bar staying on it. */
+function wholeBar(logical: number, round: (value: number) => number): number {
+  const near = Math.round(logical);
+  return Math.abs(logical - near) < 1e-6 ? near : round(logical);
+}
+
 /** Two points in one place: the same time and price. */
 function samePoint(p?: DrawingPoint, q?: DrawingPoint): boolean {
   return p !== undefined && q !== undefined && p.time === q.time && p.price === q.price;
@@ -4309,8 +4624,10 @@ function shift45(tool: DrawingTool): boolean {
   // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge), nor the Gann
   // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
   // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns, the Elliott
-  // waves and the cycles (D8a to D8c: that list has none either).
+  // waves and the cycles (D8a to D8c: that list has none either), nor the positions (D9a: nor
+  // them).
   if (
+    isPositionTool(tool) ||
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
     isPatternGroupTool(tool) ||

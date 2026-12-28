@@ -8,12 +8,14 @@ import { RequestLoader } from '../chart/requestLoader';
 import { alertScripts } from '../chart/scriptRunner';
 import { backgroundMarketApi } from '../data/api';
 import { useGateway } from '../data/GatewayContext';
+import { ratesStore } from '../data/ratesStore';
 import { drawingStore } from '../drawings/drawingStore';
 import { librariesStore } from '../pine/librariesStore';
 import { darkTheme } from '../theme/tokens';
 import { CloseIcon } from '../toolbar/icons';
 import { AlertRunner } from './AlertRunner';
 import styles from './AlertToasts.module.css';
+import { type AlertDef, alertNeedsRate } from './alertModel';
 import { playAlertSound } from './alertSound';
 import { alertStore, useAlerts } from './alertStore';
 import { DrawingAlertSync } from './drawingAlertSync';
@@ -46,15 +48,16 @@ export function AlertsHost() {
       // Each alert's copy of its script runs in a worker of its own: an alert never holds the page.
       runner: alertScripts,
       live: gateway,
-      onFire: (alert, message, time) => {
-        alertStore.fire(alert, message, time);
+      onFire: (alert, message, time, goesOn) => {
+        alertStore.fire(alert, message, time, goesOn);
         if (alert.sound) playAlertSound();
       },
       onError: (alert, message) => alertStore.setError(alert.id, message),
+      rates: ratesStore.get,
     });
     // The alerts on drawings follow their drawings (D6b), from the drawings shown now on.
     let log = chartSettings.get().logScale;
-    const sync = new DrawingAlertSync(alertStore, () => log);
+    const sync = new DrawingAlertSync(alertStore, () => log, ratesStore.get);
     const shown = drawingStore.get();
     if (shown.symbol && shown.status === 'ready') sync.kept(shown.symbol, shown.drawings, true);
     const stopKept = drawingStore.onKept(sync.kept);
@@ -66,13 +69,22 @@ export function AlertsHost() {
       log = logScale;
       sync.scaleChanged();
     });
+    // The currencies' rates, while an active alert on a position needs them (D9a).
+    const wantRates = (list: readonly AlertDef[]) =>
+      ratesStore.want(
+        'alerts',
+        list.some((alert) => alert.status === 'active' && alertNeedsRate(alert)),
+      );
+    const stopRates = ratesStore.subscribe(sync.ratesChanged);
     let alerts = alertStore.get().alerts;
     runner.setAlerts(alerts);
+    wantRates(alerts);
     const stopAlerts = alertStore.subscribe(() => {
       const next = alertStore.get().alerts;
       if (next === alerts) return;
       alerts = next;
       runner.setAlerts(alerts);
+      wantRates(alerts);
     });
     let revision = librariesStore.get().revision;
     const stopLibraries = librariesStore.subscribe(() => {
@@ -85,7 +97,9 @@ export function AlertsHost() {
       stopKept();
       stopRemoved();
       stopScale();
+      stopRates();
       stopAlerts();
+      ratesStore.want('alerts', false);
       stopLibraries();
       runner.dispose();
     };

@@ -284,6 +284,21 @@ function crisp(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, width: number): [Pt,
   return [a, b];
 }
 
+/** The far ends of an open arrowhead's two arms, its tip away from `from`; null with no length. */
+export function arrowArms(tip: Pt, from: Pt, width: number): [Pt, Pt] | null {
+  const length = Math.hypot(tip.x - from.x, tip.y - from.y);
+  if (length === 0) return null;
+  const ux = (tip.x - from.x) / length;
+  const uy = (tip.y - from.y) / length;
+  const arm = ARROW_ARM * width;
+  const bx = tip.x - ux * arm;
+  const by = tip.y - uy * arm;
+  return [
+    { x: bx - uy * arm, y: by + ux * arm },
+    { x: bx + uy * arm, y: by - ux * arm },
+  ];
+}
+
 /** An open arrowhead at `tip`, pointing away from `from`. */
 export function drawArrowHead(
   ctx: CanvasRenderingContext2D,
@@ -292,13 +307,9 @@ export function drawArrowHead(
   color: string,
   width: number,
 ): void {
-  const length = Math.hypot(tip.x - from.x, tip.y - from.y);
-  if (length === 0 || width < 1) return;
-  const ux = (tip.x - from.x) / length;
-  const uy = (tip.y - from.y) / length;
-  const arm = ARROW_ARM * width;
-  const bx = tip.x - ux * arm;
-  const by = tip.y - uy * arm;
+  const arms = width < 1 ? null : arrowArms(tip, from, width);
+  if (!arms) return;
+  const [a, b] = arms;
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
@@ -306,9 +317,9 @@ export function drawArrowHead(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(bx - uy * arm, by + ux * arm);
+  ctx.moveTo(a.x, a.y);
   ctx.lineTo(tip.x, tip.y);
-  ctx.lineTo(bx + uy * arm, by - ux * arm);
+  ctx.lineTo(b.x, b.y);
   ctx.stroke();
   ctx.restore();
 }

@@ -5,6 +5,7 @@ import {
   type DrawingTool,
   ELLIOTT_TOOLS,
   FIB_ROUND_TOOLS,
+  FORECASTING_TOOLS,
   GEOMETRIC_TOOLS,
   newDrawing,
   TOOL_POINTS,
@@ -26,6 +27,7 @@ import {
   withFill,
   withLine,
   withLineColor,
+  withPositionColor,
   withTextColor,
 } from './severalStyle';
 
@@ -348,6 +350,30 @@ describe('an Elliott wave’s line (D8b)', () => {
     expect(withLine(both, { width: 4 }).map(({ style }) => style.width)).toEqual([4, 4]);
     expect(withLine(both, { lineStyle: 'dashed' })).toEqual(both);
     expect(withTextColor(both, '#131722')).toEqual(both);
+  });
+});
+
+describe('a position’s looks (D9a)', () => {
+  it('have no line, thickness or background of the toolbar’s, and a text color', () => {
+    for (const tool of FORECASTING_TOOLS) {
+      expect([hasLine(tool), hasWidth(tool), hasLineStyle(tool), hasFill(tool)], tool).toEqual([
+        false,
+        false,
+        false,
+        false,
+      ]);
+      expect([hasText(tool), hasTextColor(tool)], tool).toEqual([true, true]);
+    }
+  });
+
+  it('take one zone’s color, the other’s and every other drawing as they were', () => {
+    const long = make('p', 'long-position');
+    const line = make('l', 'trend-line');
+    const [next, same] = withPositionColor([long, line], 'profitColor', '#2962FF33');
+    expect(next?.style.position).toEqual({ ...long.style.position, profitColor: '#2962FF33' });
+    expect(same).toBe(line);
+    const stop = withPositionColor([long], 'stopColor', '#2962FF33')[0];
+    expect(stop?.style.position).toEqual({ ...long.style.position, stopColor: '#2962FF33' });
   });
 });
 

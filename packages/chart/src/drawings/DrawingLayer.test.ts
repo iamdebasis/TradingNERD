@@ -416,3 +416,146 @@ describe('a Fib tool’s painting (D7a)', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('a position’s painting (D9a)', () => {
+  /** A pane where a price p is at y = 500 − p, and minute bar i at x = 10i. */
+  const bars = Array.from({ length: 80 }, (_, i) => ({
+    time: 60 * i,
+    open: 200,
+    high: 201,
+    low: 199,
+    close: i === 40 ? 210 : 200,
+    volume: 1,
+  }));
+  const host = {
+    logicalToX: (logical: number) => 10 * logical,
+    xToLogical: (x: number) => x / 10,
+    priceToY: (_pane: number, price: number) => 500 - price,
+    yToPrice: (_pane: number, y: number) => 500 - y,
+    paneKey: () => null,
+    paneIndex: () => 0,
+    paneSize: () => ({ width: 800, height: 500 }),
+    bars: () => bars,
+    resolution: () => ({ unit: 'minute', count: 1 }),
+    requestUpdate: () => {},
+    setPanning: () => {},
+    setCursor: () => {},
+    measureText: (text: string) => text.length * 6,
+  } as unknown as DrawingHost;
+
+  /** Bars 20 to 40, from 200 to 230 or 180. */
+  const position = () =>
+    newDrawing('p', 'long-position', [
+      { time: 1200, price: 200 },
+      { time: 2400, price: 200 },
+      { time: 1200, price: 230 },
+      { time: 1200, price: 180 },
+    ]);
+
+  const engineOf = (drawing: Drawing) => {
+    const engine = new DrawingEngine(host);
+    engine.setDrawings([drawing]);
+    return engine;
+  };
+
+  /** A canvas that writes down its boxes and its texts. */
+  function recorder() {
+    const calls: string[] = [];
+    let path = '';
+    const ctx = {
+      fillStyle: '',
+      font: '',
+      save() {},
+      restore() {},
+      setLineDash() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      fillRect: (x: number, y: number, w: number, h: number) =>
+        calls.push(`${ctx.fillStyle} ${x} ${y} ${w} ${h}`),
+      roundRect: (x: number, y: number, w: number, h: number) => {
+        path = `${x} ${y} ${w} ${h}`;
+      },
+      fill: () => calls.push(`${ctx.fillStyle} ${path}`),
+      fillText: (text: string) => calls.push(`text ${text}`),
+      measureText: (text: string) => ({ width: text.length * 6 }),
+      getTransform: () => ({ a: 1, d: 1 }),
+    };
+    return { calls, ctx };
+  }
+
+  const texts = (engine: DrawingEngine) => {
+    const layer = new DrawingLayer({ engine, fontFamily: 'sans-serif' } as DrawingLayerHost);
+    const { calls, ctx } = recorder();
+    const inner = layer as unknown as { drawShape(ctx: unknown, shape: unknown): void };
+    inner.drawShape(ctx, engine.shapes(0)[0]);
+    return calls.filter((call) => call.startsWith('text')).length;
+  };
+
+  it('has its labels only while it’s selected, hovered or always shows them', () => {
+    const engine = engineOf(position());
+    expect(texts(engine)).toBe(0);
+    engine.select(['p']);
+    expect(texts(engine)).toBe(4);
+    engine.select([]);
+    engine.pointerMove({ pane: 0, x: 300, y: 290, shift: false, mod: false }, false);
+    expect(texts(engine)).toBe(4);
+    const always = position();
+    always.style.alwaysShowStats = true;
+    expect(texts(engineOf(always))).toBe(4);
+  });
+
+  const axis = (engine: DrawingEngine) => {
+    const layer = new DrawingLayer({
+      engine,
+      fontFamily: 'sans-serif',
+      fontSize: 12,
+      formatPrice: (_pane: number, price: number) => String(price),
+      tickYs: () => [],
+      axisBackground: '#0F0F0F',
+    } as unknown as DrawingLayerHost);
+    vi.spyOn(layer, 'paneIndex').mockReturnValue(0);
+    const { calls, ctx } = recorder();
+    const target = {
+      useMediaCoordinateSpace: (paint: (scope: unknown) => void) =>
+        paint({ context: ctx, mediaSize: { width: 72, height: 500 } }),
+    };
+    (layer as unknown as { drawPriceAxis(target: unknown): void }).drawPriceAxis(target);
+    return calls;
+  };
+  const labels = [
+    '#808080 1 292 32 17',
+    'text 200',
+    '#089981 1 262 32 17',
+    'text 230',
+    '#F23645 1 312 32 17',
+    'text 180',
+  ];
+
+  it('writes its three prices on the axis, each in its own color', () => {
+    expect(axis(engineOf(position()))).toEqual(labels);
+    const off = position();
+    off.style.showPriceLabels = false;
+    expect(axis(engineOf(off))).toEqual([]);
+  });
+
+  it('marks them at the axis’ far edge too while it’s selected, over the selection’s blue', () => {
+    const shown = [
+      'rgba(41, 98, 255, 0.25) 0 270 72 50',
+      ...labels,
+      '#808080 69 292 3 17',
+      '#089981 69 262 3 17',
+      '#F23645 69 312 3 17',
+    ];
+    const engine = engineOf(position());
+    engine.select(['p']);
+    expect(axis(engine)).toEqual(shown);
+    // With Price labels off as well: TradingView's video of 28 August 2026.
+    const off = position();
+    off.style.showPriceLabels = false;
+    const other = engineOf(off);
+    other.select(['p']);
+    expect(axis(other)).toEqual(shown);
+  });
+});
