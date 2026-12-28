@@ -48,6 +48,15 @@ const chromium: Project['use'] = {
 };
 
 /**
+ * The timing projects (perf and speed, below) record no trace: its pictures of the screen hold
+ * frames up with nothing of the page's running in them. On the Mac on 2026-12-28 three of the five
+ * perf tests failed on frames of 140 to 276 ms with traces on, and all five passed with them off;
+ * in the cloud, the watchlist test's five runs had 116 long frames with traces, 3 with no
+ * pictures in them, and 2 with no traces (docs/SPEC.md §9). The perf tests print what ran in one.
+ */
+const timedChromium: Project['use'] = { ...chromium, trace: 'off' };
+
+/**
  * The timing budgets are for the browser as you use it, which draws on the GPU. Headless Chromium
  * draws in software unless told otherwise (`--enable-gpu`, Chromium's "Using GPU Hardware in
  * Headless Chrome"), and there RSI's line alone, zoomed out to 2,800 bars, takes longer to draw
@@ -56,7 +65,7 @@ const chromium: Project['use'] = {
  * pixels don't change; where there is no GPU (the cloud), Chromium draws in software anyway.
  */
 const perfChromium: Project['use'] = {
-  ...chromium,
+  ...timedChromium,
   launchOptions: { args: ['--force-device-scale-factor=2', '--enable-gpu'] },
 };
 
@@ -89,7 +98,7 @@ export default defineConfig({
       : [
           {
             name: 'speed',
-            use: chromium,
+            use: timedChromium,
             testIgnore: /perf\.spec\.ts$/,
             grep: /@speed/,
             dependencies: ['perf'],

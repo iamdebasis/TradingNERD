@@ -1072,7 +1072,7 @@ test('paints each degree’s label centred, its circle 1 px round it with nothin
         if (ink(middle.x + x + 0.1, middle.y + y + 0.1) < 0.5) continue;
         left.push(x);
         right.push(x + step);
-        foot.push(y + step);
+        foot.push(Math.floor((middle.y + y + 0.1) * scale) + 1);
       }
     }
     if (left.length === 0) {
@@ -1082,11 +1082,12 @@ test('paints each degree’s label centred, its circle 1 px round it with nothin
     const lean = (Math.min(...left) + Math.max(...right)) / 2;
     // A digit's own sides differ by up to a px, the 1's most.
     if (Math.abs(lean) > 1.3) wrong.push(`${name}: ${lean.toFixed(2)} px off its middle`);
-    // Its foot under its middle, but where parentheses hang under it: 6.5 px at 18 px, as
-    // TradingView's (§4.55).
-    const low = Math.max(...foot);
-    if (!mark.mark.startsWith('(') && Math.abs(low - 0.36 * size) > 0.6) {
-      wrong.push(`${name}: its foot ${low} px down`);
+    // Its foot on its line, 0.36 of its size under its middle, but where parentheses hang under it
+    // (6.5 px at 18 px, as TradingView's, §4.55). In device px: a text's line is drawn on the
+    // nearest one, and a 3's or a 5's round foot may hang one under it, as on the Mac (2026-12-28).
+    const hangs = Math.max(...foot) - (middle.y + 0.36 * size) * scale;
+    if (!mark.mark.startsWith('(') && (hangs < -0.51 || hangs > 1.51)) {
+      wrong.push(`${name}: its foot ${hangs.toFixed(2)} device px under its line`);
     }
   }
   expect(marks).toHaveLength(75);
