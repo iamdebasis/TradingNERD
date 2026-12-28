@@ -29,13 +29,21 @@ const row = (page: Page, ticker: string) =>
     .getByRole('complementary', { name: 'Watchlist' })
     .getByRole('button', { name: ticker, exact: true });
 
+/** A frame the browser itself reports as long (over 50 ms), and what ran in it. */
+interface LongFrame {
+  duration: number;
+  /** When it began, in ms after the recording did. */
+  at: number;
+  /** The page's scripts of 5 ms or more in it: "154 ms Response.json.then (api.ts)". */
+  ran: string[];
+}
+
 interface FrameStats {
   /** Each frame's callbacks plus the style and layout that follow them, in ms, per frame. */
   paints: number[];
   /** Time between frames, in ms. */
   gaps: number[];
-  /** Frames the browser itself reports as long (over 50 ms). */
-  longFrames: number[];
+  longFrames: LongFrame[];
 }
 
 /** Records every frame from now on: what its callbacks cost, and the gaps between frames. */
@@ -43,8 +51,23 @@ async function recordFrames(page: Page): Promise<void> {
   await page.evaluate(() => {
     const stats: FrameStats = { paints: [], gaps: [], longFrames: [] };
     (window as unknown as { __frames: FrameStats }).__frames = stats;
+    const began = performance.now();
+    // Each long frame's scripts too (Long Animation Frames API), so one over the budget says
+    // whether the page's own code took the time or the frame only waited for the browser.
+    interface FrameScript {
+      duration: number;
+      invoker: string;
+      sourceURL: string;
+    }
     new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) stats.longFrames.push(entry.duration);
+      for (const entry of list.getEntries()) {
+        const { scripts } = entry as PerformanceEntry & { scripts: FrameScript[] };
+        const ran = scripts.map(({ duration, invoker, sourceURL }) => {
+          const file = sourceURL.split('?')[0]?.split('/').at(-1);
+          return `${Math.round(duration)} ms ${invoker}${file ? ` (${file})` : ''}`;
+        });
+        stats.longFrames.push({ duration: entry.duration, at: entry.startTime - began, ran });
+      }
     }).observe({ type: 'long-animation-frame' });
     // Every callback of a frame gets the same timestamp: their costs add up to the frame's.
     const perFrame = new Map<number, number>();
@@ -78,6 +101,16 @@ const median = (values: number[]) => [...values].sort((a, b) => a - b)[values.le
 const percentile = (values: number[], p: number) =>
   [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))] ??
   0;
+const ms = (value: number) => `${value.toFixed(1)} ms`;
+/** Long frames in words: how many, then each one's length, when it began and what ran in it. */
+const inWords = (longFrames: LongFrame[]) =>
+  [
+    `${longFrames.length} long frames (> 50 ms)`,
+    ...longFrames.map(
+      ({ duration, at, ran }) =>
+        `  ${ms(duration)}, ${(at / 1000).toFixed(1)} s in: ${ran.join(', ') || 'no script of the page'}`,
+    ),
+  ].join('\n');
 
 interface TestChart {
   setBars(bars: Bar[]): void;
@@ -112,6 +145,9 @@ test('50 watchlist rows ticking at full speed cost under 2 ms per frame', async 
   await expect(row(page, 'COIN27USDT')).toContainText('5.911');
 
   const { paints, gaps, longFrames } = await frames(page);
+  console.log(
+    `50 rows: ${paints.length} frames drawn; per frame median ${ms(median(paints))}, worst ${ms(Math.max(...paints))}; ${inWords(longFrames)}`,
+  );
   // The budget: under 2 ms per frame (about 1 ms on the dev Mac), none near a 60 Hz frame's 16.7.
   expect(paints.length).toBeGreaterThanOrEqual(12);
   expect(median(paints)).toBeLessThan(2);
@@ -119,7 +155,8 @@ test('50 watchlist rows ticking at full speed cost under 2 ms per frame', async 
   // And the page keeps up 60 fps with no visible hitch. Headless Chromium now and then skips two
   // vsyncs while the page is idle (a 50 ms gap with no long frame), so a hitch means over 100 ms.
   expect(median(gaps.slice(1))).toBeLessThan(20);
-  expect([...longFrames, ...gaps.slice(1)].filter((duration) => duration > 100)).toEqual([]);
+  expect(longFrames.filter(({ duration }) => duration > 100)).toEqual([]);
+  expect(gaps.slice(1).filter((gap) => gap > 100)).toEqual([]);
 });
 
 /**
@@ -169,9 +206,8 @@ async function panAndZoom20k(page: Page, label: string): Promise<void> {
   };
   expect(after).not.toEqual(before);
   const { paints, gaps, longFrames } = await frames(page);
-  const ms = (value: number) => `${value.toFixed(1)} ms`;
   console.log(
-    `${label}: ${paints.length} frames drawn; per frame median ${ms(median(paints))}, 95th ${ms(percentile(paints, 0.95))}, worst ${ms(Math.max(...paints))}; gaps median ${ms(median(gaps.slice(1)))}, 95th ${ms(percentile(gaps.slice(1), 0.95))}; ${longFrames.length} long frames (> 50 ms)`,
+    `${label}: ${paints.length} frames drawn; per frame median ${ms(median(paints))}, 95th ${ms(percentile(paints, 0.95))}, worst ${ms(Math.max(...paints))}; gaps median ${ms(median(gaps.slice(1)))}, 95th ${ms(percentile(gaps.slice(1), 0.95))}; ${inWords(longFrames)}`,
   );
   // Frames came steadily: a 60 Hz frame is 16.7 ms; drawing one stays far under that.
   expect(paints.length).toBeGreaterThan(60);
@@ -179,7 +215,7 @@ async function panAndZoom20k(page: Page, label: string): Promise<void> {
   expect(percentile(paints, 0.95)).toBeLessThan(10);
   expect(median(gaps.slice(1))).toBeLessThan(20);
   expect(percentile(gaps.slice(1), 0.95)).toBeLessThan(34);
-  expect(longFrames.filter((duration) => duration > 100)).toEqual([]);
+  expect(longFrames.filter(({ duration }) => duration > 100)).toEqual([]);
 }
 
 test('panning and zooming through 20,000 bars keeps up 60 fps', async ({ page }) => {
@@ -268,7 +304,7 @@ async function measureSwitches(page: Page, label: string): Promise<void> {
   const times = await page.evaluate(
     () => (window as unknown as { __switches: number[] }).__switches,
   );
-  console.log(`${label}: ${times.map((ms) => `${Math.round(ms)} ms`).join(', ')}`);
+  console.log(`${label}: ${times.map((time) => `${Math.round(time)} ms`).join(', ')}`);
   expect(Math.max(...times)).toBeLessThan(150);
 }
 
