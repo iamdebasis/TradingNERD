@@ -17,10 +17,13 @@ import {
   ELLIOTT_DEGREES,
   type ElliottDegree,
   type FibSettings,
+  FORECAST_COLOR_NAMES,
+  FORECAST_COLORS,
   GANN_ARCS,
   GANN_FANS,
   type GannLine,
   type GannSettings,
+  type GhostSettings,
   gannName,
   groupPath,
   H_ALIGNS,
@@ -44,7 +47,14 @@ import {
   MAX_DEVIATION,
   MAX_DRAWING_NAME,
   MAX_DRAWING_TEXT,
+  MAX_GHOST_AVERAGE,
+  MAX_GHOST_VARIANCE,
   MAX_LEVEL_COEFF,
+  MIN_GHOST_AVERAGE,
+  PATTERN_MODE_NAMES,
+  PATTERN_MODES,
+  type PatternMode,
+  type PatternSettings,
   PITCHFORK_KIND_NAMES,
   PITCHFORK_TOOLS,
   POSITION_STAT_NAMES,
@@ -66,6 +76,7 @@ import {
   VISIBILITY_LIMITS,
   VISIBILITY_UNITS,
   type VisibilityUnit,
+  withDrawingStyle,
 } from '@tradingnerd/core';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -79,7 +90,7 @@ import { joinColor, splitColor } from './color';
 import styles from './Drawings.module.css';
 import { drawingStore, useDrawings } from './drawingStore';
 import { EmojiField } from './IconsPanel';
-import { ImageStyle } from './ImageDialog';
+import { ImageStyle, TransparencySlider } from './ImageDialog';
 import { RenameIcon } from './icons';
 import {
   LevelsLineField,
@@ -188,10 +199,12 @@ export function DrawingSettingsDialog({
 }) {
   const titleId = useId();
   const { drawings } = useDrawings();
+  const { logScale } = useChartSettings();
   const drawing = drawings.find((item) => item.id === id);
   const [before] = useState(() => drawingStore.get().drawings);
   // It opens on its first tab: a regression trend on its Inputs, as TradingView's studies do
-  // (provisional, §11), and a position on its own (its images of February 2026; D9a); a Text on
+  // (provisional, §11), and a position (its images of February 2026; D9a) and a Ghost feed on
+  // their own (D9b); a Text on
   // its Text tab, having no Style (TradingView's image of it, 2025; D5a); an emoji on its
   // Coordinates, having neither (D5d1).
   const [tab, setTab] = useState<Tab>(() =>
@@ -248,8 +261,9 @@ export function DrawingSettingsDialog({
   if (!drawing) return null;
   const options = TOOL_OPTIONS[drawing.tool];
   const set = (next: Drawing) => drawingStore.preview(next);
+  // A Bars pattern's second point goes with its Mode, Mirrored and Flipped (D9b).
   const setStyle = (change: Partial<DrawingStyle>) =>
-    set({ ...drawing, style: { ...drawing.style, ...change } });
+    set(withDrawingStyle(drawing, { ...drawing.style, ...change }, logScale));
   const tabs = tabsOf(drawing.tool);
 
   return createPortal(
@@ -288,6 +302,12 @@ export function DrawingSettingsDialog({
         <div className={frame.content} role="tabpanel">
           {tab === 'inputs' && isPositionTool(drawing.tool) && (
             <PositionInputs drawing={drawing} chart={chart} onDrawing={set} />
+          )}
+          {tab === 'inputs' && drawing.tool === 'ghost-feed' && (
+            <GhostInputs
+              ghost={drawing.style.ghost}
+              onGhost={(change) => setStyle({ ghost: { ...drawing.style.ghost, ...change } })}
+            />
           )}
           {tab === 'inputs' && options.regression && (
             <InputsTab
@@ -359,7 +379,7 @@ export function DrawingSettingsDialog({
               tool: drawing.tool,
               state: templates,
               style: () => drawing.style,
-              onApply: (style) => set(applyDrawingStyle(drawing, style)),
+              onApply: (style) => set(applyDrawingStyle(drawing, style, logScale)),
               dialog: true,
             })}
             onClose={() => setTemplateAt(null)}
@@ -375,7 +395,7 @@ export function DrawingSettingsDialog({
 function tabsOf(tool: DrawingTool): { tab: Tab; name: string }[] {
   const options = TOOL_OPTIONS[tool];
   return [
-    ...(options.regression || isPositionTool(tool)
+    ...(options.regression || isPositionTool(tool) || tool === 'ghost-feed'
       ? [{ tab: 'inputs' as const, name: 'Inputs' }]
       : []),
     // A Text's whole look is on its Text tab (TradingView's image of its dialog, 2025; D5a); an
@@ -485,6 +505,7 @@ export function SelectedDrawingsDialog({
 }) {
   const titleId = useId();
   const { drawings } = useDrawings();
+  const { logScale } = useChartSettings();
   const chosen = drawings.filter((item) => ids.includes(item.id));
   const [before] = useState(() => drawingStore.get().drawings);
   const [tab, setTab] = useState<'style' | 'displacement' | 'visibility'>('style');
@@ -550,7 +571,7 @@ export function SelectedDrawingsDialog({
         tool: first.tool,
         state: templates,
         style: () => first.style,
-        onApply: (style) => set(chosen.map((item) => applyDrawingStyle(item, style))),
+        onApply: (style) => set(chosen.map((item) => applyDrawingStyle(item, style, logScale))),
         several: chosen.length > 1,
         dialog: true,
       })
@@ -558,7 +579,11 @@ export function SelectedDrawingsDialog({
         {
           label: APPLY_DEFAULTS,
           onSelect: () =>
-            set(chosen.map((item) => applyDrawingStyle(item, defaultDrawingStyle(item.tool)))),
+            set(
+              chosen.map((item) =>
+                applyDrawingStyle(item, defaultDrawingStyle(item.tool), logScale),
+              ),
+            ),
         },
       ];
   const tabs = [
@@ -858,6 +883,12 @@ function StyleTab({
   if (drawing.tool === 'signpost') return <SignpostStyle drawing={drawing} onStyle={onStyle} />;
   if (isMeasurerTool(drawing.tool)) return <MeasurerStyle drawing={drawing} onStyle={onStyle} />;
   if (isPositionTool(drawing.tool)) return <PositionStyle style={style} onStyle={onStyle} />;
+  if (drawing.tool === 'position-forecast') {
+    return <ForecastStyle style={style} onStyle={onStyle} />;
+  }
+  if (drawing.tool === 'bars-pattern') return <BarsPatternStyle style={style} onStyle={onStyle} />;
+  if (drawing.tool === 'ghost-feed') return <GhostStyle style={style} onStyle={onStyle} />;
+  if (drawing.tool === 'sector') return <SectorStyle style={style} onStyle={onStyle} />;
   if (isPatternTool(drawing.tool)) return <PatternStyle drawing={drawing} onStyle={onStyle} />;
   if (isElliottTool(drawing.tool)) return <WaveStyle style={style} onStyle={onStyle} />;
   // The cycles' (D8c): Lines, or a Time cycles' Line and Background, as a shape's rows.
@@ -2977,6 +3008,193 @@ function PositionStyle({
         checked={style.alwaysShowStats}
         onChange={(alwaysShowStats) => onStyle({ alwaysShowStats })}
       />
+    </>
+  );
+}
+
+/**
+ * A Position forecast's Style tab (D9b), as TradingView's Help Center's image of 2025 has it: Line, a
+ * color and a thickness, then its labels' and its result's ten colors, a row each.
+ */
+function ForecastStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { forecast } = style;
+  return (
+    <>
+      <LineRow name="Line" style={style} onStyle={onStyle} ends={false} styled={false} />
+      {FORECAST_COLORS.map((key) => (
+        <SwatchRow key={key} label={FORECAST_COLOR_NAMES[key]}>
+          <ColorField
+            label={FORECAST_COLOR_NAMES[key]}
+            color={forecast[key]}
+            onChange={(color) => onStyle({ forecast: { ...forecast, [key]: color } })}
+          />
+        </SwatchRow>
+      ))}
+    </>
+  );
+}
+
+/** A Bars pattern's Mode drop-down. */
+const PATTERN_CHOICES = PATTERN_MODES.map((mode) => ({
+  value: mode,
+  label: PATTERN_MODE_NAMES[mode],
+}));
+
+/**
+ * A Bars pattern's Style tab (D9b), as its Help Center's images of 2025 have it: Color, Mode,
+ * Mirrored and Flipped.
+ */
+function BarsPatternStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { pattern } = style;
+  const set = (change: Partial<PatternSettings>) => onStyle({ pattern: { ...pattern, ...change } });
+  return (
+    <>
+      <SwatchRow label="Color">
+        <ColorField label="Color" color={style.color} onChange={(color) => onStyle({ color })} />
+      </SwatchRow>
+      <Row label="Mode">
+        <Dropdown
+          label="Mode"
+          value={pattern.mode}
+          options={PATTERN_CHOICES}
+          onChange={(mode) => set({ mode: mode as PatternMode })}
+        />
+      </Row>
+      <Check
+        label="Mirrored"
+        checked={pattern.mirrored}
+        onChange={(mirrored) => set({ mirrored })}
+      />
+      <Check label="Flipped" checked={pattern.flipped} onChange={(flipped) => set({ flipped })} />
+    </>
+  );
+}
+
+/**
+ * A Ghost feed's Inputs tab (D9b), as its Help Center's image of 2025 has it: how high its candles
+ * are on average, in the symbol's smallest moves, and how far they stray from that.
+ */
+function GhostInputs({
+  ghost,
+  onGhost,
+}: {
+  ghost: GhostSettings;
+  onGhost(change: Partial<GhostSettings>): void;
+}) {
+  return (
+    <>
+      <Row label="Avg HL in minticks">
+        <NumberField
+          label="Avg HL in minticks"
+          value={ghost.averageHL}
+          step={1}
+          min={MIN_GHOST_AVERAGE}
+          max={MAX_GHOST_AVERAGE}
+          onChange={(averageHL) => onGhost({ averageHL })}
+        />
+      </Row>
+      <Row label="Variance">
+        <NumberField
+          label="Variance"
+          value={ghost.variance}
+          step={1}
+          min={0}
+          max={MAX_GHOST_VARIANCE}
+          onChange={(variance) => onGhost({ variance })}
+        />
+      </Row>
+    </>
+  );
+}
+
+/**
+ * A Ghost feed's Style tab (D9b), as its Help Center's image of 2025 has it: Candles, a color for one
+ * that rises and one for one that falls; Borders, on or off, with two of their own; Wick, on or off,
+ * with one; and Transparency, all three's.
+ */
+function GhostStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { ghost } = style;
+  const set = (change: Partial<GhostSettings>) => onStyle({ ghost: { ...ghost, ...change } });
+  // The two swatches of a row have no names of their own there (ours, §11).
+  const swatch = (label: string, key: 'up' | 'down' | 'borderUp' | 'borderDown' | 'wickColor') => (
+    <ColorField label={label} color={ghost[key]} onChange={(color) => set({ [key]: color })} />
+  );
+  return (
+    <>
+      <SwatchRow label="Candles">
+        <div className={styles.lineRow}>
+          {swatch('Candles up', 'up')}
+          {swatch('Candles down', 'down')}
+        </div>
+      </SwatchRow>
+      <CheckRow label="Borders" checked={ghost.borders} onChecked={(borders) => set({ borders })}>
+        <div className={styles.lineRow}>
+          {swatch('Borders up', 'borderUp')}
+          {swatch('Borders down', 'borderDown')}
+        </div>
+      </CheckRow>
+      <CheckRow label="Wick" checked={ghost.wick} onChecked={(wick) => set({ wick })}>
+        {swatch('Wick color', 'wickColor')}
+      </CheckRow>
+      <SwatchRow label="Transparency">
+        <TransparencySlider
+          value={style.transparency}
+          narrow
+          onChange={(transparency) => onStyle({ transparency })}
+        />
+      </SwatchRow>
+    </>
+  );
+}
+
+/**
+ * A Sector's Style tab (D9b), as its Help Center's image of 2025 has it: Background, its color at the
+ * centre and the one at the arc, always shown, and Border, a color and a thickness.
+ */
+function SectorStyle({
+  style,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const { sector } = style;
+  const { lineName } = TOOL_OPTIONS.sector;
+  return (
+    <>
+      <SwatchRow label="Background">
+        <div className={styles.lineRow}>
+          <ColorField
+            label="Background color 1"
+            color={sector.from}
+            onChange={(from) => onStyle({ sector: { ...sector, from } })}
+          />
+          <ColorField
+            label="Background color 2"
+            color={sector.to}
+            onChange={(to) => onStyle({ sector: { ...sector, to } })}
+          />
+        </div>
+      </SwatchRow>
+      <LineRow name={lineName} style={style} onStyle={onStyle} ends={false} styled={false} />
     </>
   );
 }

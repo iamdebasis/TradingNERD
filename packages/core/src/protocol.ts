@@ -79,8 +79,12 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  * 40: the positions (D9a): the Long position and the Short position, with four points each, and
  *     their settings (`position` in every drawing's style); currencies' rates for an account in
  *     another currency than the symbol's (GET /api/rates).
+ * 41: the other forecasting tools (D9b): the Position forecast, the Bars pattern, the Ghost feed
+ *     and the Sector, with their settings (`forecast`, `pattern`, `ghost` and `sector` in every
+ *     drawing's style), a pattern's copied bars (`bars`) and what a feed's candles are made from
+ *     (`seed`).
  */
-export const PROTOCOL_VERSION = 40;
+export const PROTOCOL_VERSION = 41;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

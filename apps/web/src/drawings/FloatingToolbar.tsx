@@ -1,5 +1,10 @@
 import type { ChartController } from '@tradingnerd/chart';
-import { type Drawing, type DrawingLineStyle, recolorDrawing } from '@tradingnerd/core';
+import {
+  type Drawing,
+  type DrawingLineStyle,
+  recolorDrawing,
+  type SectorColors,
+} from '@tradingnerd/core';
 import {
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
@@ -42,6 +47,7 @@ import {
   sizedText,
   withFill,
   withPositionColor,
+  withSectorColor,
   withTextColor,
 } from './severalStyle';
 import { templateEntries } from './TemplateMenu';
@@ -54,7 +60,7 @@ export const FLOATING_TOOLBAR_KEY = 'tn.drawings.floatingToolbar';
 /** Its first place: centred, below the legend's first rows (provisional, §11). */
 const DEFAULT_TOP = 52;
 
-type Popup = 'color' | 'fill' | 'text' | PositionColor | 'width' | 'style';
+type Popup = 'color' | 'fill' | 'text' | PositionColor | keyof SectorColors | 'width' | 'style';
 
 interface Place {
   x: number;
@@ -80,7 +86,8 @@ function readPlace(): Place | null {
  * thick as the drawing's; the Line style, for the tools whose line has one (a rectangle's and a
  * rotated rectangle's, not a circle's, ellipse's, triangle's, arc's or brush's; a highlighter's
  * color alone, D4b); a position's two buckets, its target's color and its stop's, after the Text
- * color (D9a); then the settings, Add Alert for a line, a channel, a rectangle or a Fib tool
+ * color (D9a); a Bars pattern's bucket, its color, and a Sector's two, its background's (D9b); then
+ * the settings, Add Alert for a line, a channel, a rectangle or a Fib tool
  * alone (its Help Center image of 7 November 2025; D6b), dark on bright without its plus while an
  * alert on the drawing is active (its video of a Fib alert, 27 May 2026; D7b), when it opens that
  * alert (ours, provisional §11: what a click does then isn't shown), Lock, a Text's anchor,
@@ -136,8 +143,12 @@ export function FloatingToolbar({
   const { style, tool } = drawing;
   const allLocked = drawings.every((item) => item.locked);
   // An icon's color is its whole look, no line (D5d1; TradingView's toolbar for one isn't seen:
-  // provisional §11).
-  const colorName = drawings.every((item) => item.tool === 'icon') ? 'Color' : 'Line color';
+  // provisional §11), as a Bars pattern's is, "Color" on its Style tab (D9b).
+  const colorName = ['icon', 'bars-pattern'].some((own) =>
+    drawings.every((item) => item.tool === own),
+  )
+    ? 'Color'
+    : 'Line color';
   const removable = !lockAll && !allLocked;
   const alertSet = symbol ? alertOn(alerts, symbol, drawing.id) : null;
   const {
@@ -147,6 +158,8 @@ export function FloatingToolbar({
     fill,
     text,
     position,
+    pattern,
+    sector,
     size,
     width,
     lineStyle,
@@ -204,20 +217,53 @@ export function FloatingToolbar({
     handle.addEventListener('pointercancel', up);
   };
 
-  // A position's zones, named as its Style tab names them (its toolbar's own words aren't seen:
-  // provisional §11 item 603).
-  const zones: { which: PositionColor; name: string; color: Shared<string> }[] = position
-    ? [
-        { which: 'profitColor', name: 'Target color', color: position.profit },
-        { which: 'stopColor', name: 'Stop color', color: position.stop },
-      ]
-    : [];
+  // The buckets for colors of a tool's own. A position's zones, named as its Style tab names them
+  // (its toolbar's own words aren't seen: provisional §11 item 603); a Sector's background, at its
+  // centre, then at its arc (its two swatches have no names there; ours, provisional §11; D9b).
+  const buckets: {
+    which: PositionColor | keyof SectorColors;
+    name: string;
+    color: Shared<string>;
+    paint(color: string): Drawing[];
+  }[] = [];
+  if (position) {
+    buckets.push(
+      {
+        which: 'profitColor',
+        name: 'Target color',
+        color: position.profit,
+        paint: (color) => withPositionColor(drawings, 'profitColor', color),
+      },
+      {
+        which: 'stopColor',
+        name: 'Stop color',
+        color: position.stop,
+        paint: (color) => withPositionColor(drawings, 'stopColor', color),
+      },
+    );
+  }
+  if (sector) {
+    buckets.push(
+      {
+        which: 'from',
+        name: 'Background color 1',
+        color: sector.from,
+        paint: (color) => withSectorColor(drawings, 'from', color),
+      },
+      {
+        which: 'to',
+        name: 'Background color 2',
+        color: sector.to,
+        paint: (color) => withSectorColor(drawings, 'to', color),
+      },
+    );
+  }
 
   // The thickness on each whose line has one; the style on each whose line has a style.
   const change = (next: LineChange) =>
     drawingStore.updateMany(ids, (current) => lined(current, next));
 
-  const openColor = (which: 'color' | 'fill' | 'text' | PositionColor = 'color') => {
+  const openColor = (which: Exclude<Popup, 'width' | 'style'> = 'color') => {
     if (popup === which) {
       closeColor();
       return;
@@ -320,6 +366,19 @@ export function FloatingToolbar({
           <LineColorIcon color={lineColor.value} mixed={lineColor.mixed} />
         </button>
       )}
+      {pattern && (
+        <button
+          type="button"
+          className={styles.tool}
+          data-color-opener
+          aria-label={colorName}
+          title={colorName}
+          aria-expanded={popup === 'color'}
+          onClick={() => openColor('color')}
+        >
+          <FillColorIcon color={pattern.value} mixed={pattern.mixed} />
+        </button>
+      )}
       {fill && (
         <button
           type="button"
@@ -346,7 +405,7 @@ export function FloatingToolbar({
           <TextColorIcon color={text.value} mixed={text.mixed} />
         </button>
       )}
-      {zones.map(({ which, name, color }) => (
+      {buckets.map(({ which, name, color }) => (
         <button
           key={which}
           type="button"
@@ -543,16 +602,14 @@ export function FloatingToolbar({
           style={{ top: 42, left: 0 }}
         />
       )}
-      {zones.map(
-        ({ which, name, color }) =>
+      {buckets.map(
+        ({ which, name, color, paint }) =>
           popup === which && (
             <ColorEditor
               key={which}
               label={name}
               color={color.value}
-              onChange={(next) =>
-                drawingStore.previewMany(withPositionColor(drawings, which, next))
-              }
+              onChange={(next) => drawingStore.previewMany(paint(next))}
               onClose={closeColor}
               style={{ top: 42, left: 0 }}
             />

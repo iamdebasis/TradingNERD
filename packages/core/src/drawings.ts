@@ -10,6 +10,25 @@ import {
   MIN_GLYPH_SIZE,
   PIN_EMOJI,
 } from './drawingGlyphs.ts';
+import {
+  DEFAULT_FORECAST,
+  DEFAULT_GHOST,
+  DEFAULT_PATTERN,
+  DEFAULT_SECTOR,
+  FORECAST_COLORS,
+  type ForecastSettings,
+  type GhostSettings,
+  ghostSeed,
+  MAX_GHOST_AVERAGE,
+  MAX_GHOST_VARIANCE,
+  MAX_PATTERN_BARS,
+  MIN_GHOST_AVERAGE,
+  PATTERN_MODES,
+  type PatternBar,
+  type PatternSettings,
+  placedPattern,
+  type SectorColors,
+} from './forecasts.ts';
 import { BARS_PLACE, isPlace, OLDER, settlePlaces } from './paintOrder.ts';
 import {
   ACCOUNT_CURRENCIES,
@@ -160,13 +179,26 @@ export const ELLIOTT_TOOLS = [
 export const CYCLE_TOOLS = ['cyclic-lines', 'time-cycles', 'sine-line'] as const;
 
 /**
+ * The positions, the first two of the Forecasting section below (docs/SPEC.md §4.58, D9a): a trade
+ * planned on the chart, its entry, target and stop, with its size and its result worked out
+ * (positions.ts).
+ */
+export const POSITION_TOOLS = ['long-position', 'short-position'] as const;
+
+/**
  * The Forecasting section of TradingView's "Forecasting and measurement tools", its toolbar's group
  * after the Patterns, in its menu's order ("FORECASTING": the user's screenshot of 28 December
- * 2026; docs/SPEC.md §4.58, D9a): a trade planned on the chart, its entry, target and stop, with
- * its size and its result worked out (positions.ts). The section's other four are D9b's: Position
- * forecast, Bars pattern, Ghost feed and Sector.
+ * 2026): the positions, then D9b's four (docs/SPEC.md §4.59; forecasts.ts): a curve from a price
+ * now to one forecast for a date, with whether it came true; the chart's bars copied, to be put
+ * and stretched elsewhere; made-up candles along a path clicked; a slice of a circle.
  */
-export const FORECASTING_TOOLS = ['long-position', 'short-position'] as const;
+export const FORECASTING_TOOLS = [
+  ...POSITION_TOOLS,
+  'position-forecast',
+  'bars-pattern',
+  'ghost-feed',
+  'sector',
+] as const;
 
 /**
  * The Measurers section of the same menu, its last ("With measurers, you can gauge time and date":
@@ -213,9 +245,12 @@ export const GEOMETRIC_TOOLS = [...BRUSH_TOOLS, ...ARROW_TOOLS, ...SHAPE_TOOLS] 
 /**
  * The tools drawn click by click with as many points as clicked (TradingView's Help Center,
  * Path: "an unlimited number of pivot points"; Polyline), finished by a double-click, Esc or a
- * right-click, a polyline also by a click on its first point (D4b).
+ * right-click, a polyline also by a click on its first point (D4b). A Ghost feed too ("You can do
+ * this for as many points as you like. To end the Ghost feed, Double-click on the last point.": a
+ * third party's tutorial on TradingView's chart, iorad; the other two ends are the Path's here,
+ * provisional §11; D9b).
  */
-export const CLICK_TOOLS = ['path', 'polyline'] as const;
+export const CLICK_TOOLS = ['path', 'polyline', 'ghost-feed'] as const;
 
 /**
  * The notes of TradingView's Text and notes section, after its Text, in its menu's order (its
@@ -303,10 +338,11 @@ export type ArrowTool = (typeof ARROW_TOOLS)[number];
 export type LineTool = (typeof LINE_TOOLS)[number];
 export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
-export type PositionTool = (typeof FORECASTING_TOOLS)[number];
+export type PositionTool = (typeof POSITION_TOOLS)[number];
+export type ForecastingTool = (typeof FORECASTING_TOOLS)[number];
 export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
 /** A tool of the "Forecasting and measurement tools" group, whichever its section. */
-export type ForecastGroupTool = PositionTool | MeasurerTool;
+export type ForecastGroupTool = ForecastingTool | MeasurerTool;
 export type FibTool = (typeof FIB_TOOLS)[number];
 export type FibPriceTool = (typeof FIB_PRICE_TOOLS)[number];
 export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
@@ -384,12 +420,17 @@ export function isPatternGroupTool(value: unknown): value is PatternGroupTool {
 
 /** A Long position or a Short position (D9a). */
 export function isPositionTool(value: unknown): value is PositionTool {
+  return (POSITION_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** In the "Forecasting and measurement tools" group's Forecasting section (D9a, D9b). */
+export function isForecastingTool(value: unknown): value is ForecastingTool {
   return (FORECASTING_TOOLS as readonly unknown[]).includes(value);
 }
 
 /** In the "Forecasting and measurement tools" group, whichever its section. */
 export function isForecastGroupTool(value: unknown): value is ForecastGroupTool {
-  return isPositionTool(value) || isMeasurerTool(value);
+  return isForecastingTool(value) || isMeasurerTool(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -464,14 +505,14 @@ export function isNoteTool(value: unknown): value is NoteTool {
   return typeof value === 'string' && (NOTE_TOOLS as readonly string[]).includes(value);
 }
 
-/** Drawn click by click, its points as many as clicked (Path, Polyline). */
+/** Drawn click by click, its points as many as clicked (Path, Polyline, Ghost feed). */
 export function isClickTool(value: unknown): value is ClickTool {
   return typeof value === 'string' && (CLICK_TOOLS as readonly string[]).includes(value);
 }
 
 /**
- * Kept with any number of points: the Path's and Polyline's clicks, a stroke's samples
- * (TradingView's "unlimited number of pivot points"; D4b).
+ * Kept with any number of points: the Path's, Polyline's and Ghost feed's clicks, a stroke's
+ * samples (TradingView's "unlimited number of pivot points"; D4b).
  */
 export function hasAnyPoints(tool: DrawingTool): boolean {
   return isClickTool(tool) || isBrushTool(tool);
@@ -479,7 +520,7 @@ export function hasAnyPoints(tool: DrawingTool): boolean {
 
 /**
  * The most points such a drawing keeps (ours: TradingView sets no limit; this keeps a symbol's
- * saves well under the gateway's 16 MB, a stroke thinned to fit as it's drawn; provisional §11).
+ * saves well under the gateway's 48 MiB, a stroke thinned to fit as it's drawn; provisional §11).
  */
 export const MAX_DRAWING_POINTS = 1_000;
 
@@ -541,6 +582,12 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   // As the user's screenshot of their menu writes them (28 December 2026; D9a).
   'long-position': 'Long position',
   'short-position': 'Short position',
+  // As the same screenshot writes them (D9b; its dialogs of 2025 say "Forecast", "Bars Pattern"
+  // and "Ghost Feed").
+  'position-forecast': 'Position forecast',
+  'bars-pattern': 'Bars pattern',
+  'ghost-feed': 'Ghost feed',
+  sector: 'Sector',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -645,7 +692,11 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * both at one price; a Sine line's crest or trough and the trough or crest next to it (their Help
  * Center's images, measured: §4.56; D8c). A position's entry, at its box's left edge; the entry's
  * price at the right edge; its target and its stop, at the left edge: where its four handles are
- * (their Help Center's images, measured: §4.58; D9a), kept so by `settledPoints`.
+ * (their Help Center's images, measured: §4.58; D9a), kept so by `settledPoints`. A Position
+ * forecast's source, then its target (its Coordinates tab's two rows); a Bars pattern's first bar
+ * and its last, each at its own high, low, open or close as its Mode says; a Ghost feed's every
+ * point clicked, two or more; a Sector's origin, then a point that sets its radius and its first
+ * side, then one on its arc for the other side (their Help Center's images, measured: §4.59; D9b).
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'trend-line': 2,
@@ -696,6 +747,10 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'sine-line': 2,
   'long-position': 4,
   'short-position': 4,
+  'position-forecast': 2,
+  'bars-pattern': 2,
+  'ghost-feed': 2,
+  sector: 3,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -1149,6 +1204,58 @@ const POSITION_OPTIONS: ToolOptions = {
 };
 
 /**
+ * A Position forecast (D9b): Line, a color and a thickness; its labels' ten colors (`forecast`);
+ * Coordinates; Visibility (TradingView's Help Center's images of 2025). No line style: its
+ * defaults name none. Its floating toolbar once selected isn't seen anywhere, its Help Center's
+ * images and nine videos' stills among them: Templates, Line color, the thickness, then every
+ * drawing's (provisional §11).
+ */
+const FORECAST_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  styledLine: false,
+  toolbarLine: true,
+  toolbarLineStyle: false,
+};
+/**
+ * A Bars pattern (D9b): Color, Mode, Mirrored and Flipped; Visibility, and no Coordinates (its
+ * Help Center's images of 2025). Its floating toolbar: Templates, a bucket for its color,
+ * Settings, Lock, Remove, More (the same images).
+ */
+const BARS_PATTERN_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  coordinates: false,
+  colorOnly: true,
+  styledLine: false,
+  toolbarWidth: false,
+  toolbarLineStyle: false,
+};
+/**
+ * A Ghost feed (D9b): Inputs, Avg HL and Variance; its candles' colors, borders, wick and
+ * Transparency; Coordinates, one row a point; Visibility (its Help Center's images of 2025). Its
+ * floating toolbar has Templates, Settings, Lock, Remove and More, and nothing of its look (a
+ * video's still): the line between its points has no color to choose.
+ */
+const GHOST_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  colorOnly: true,
+  styledLine: false,
+  toolbarWidth: false,
+  toolbarLineStyle: false,
+};
+/**
+ * A Sector (D9b): Background, two colors; Border, a color and a thickness; Visibility, and no
+ * Coordinates (its Help Center's images of 2025). Its floating toolbar: Templates, a bucket for
+ * each of its two colors, the thickness, Settings, Lock, Remove, More, and nothing for its
+ * border's color (videos' stills of 2023 and 2025).
+ */
+const SECTOR_OPTIONS: ToolOptions = {
+  ...FORECAST_OPTIONS,
+  lineName: 'Border',
+  coordinates: false,
+  toolbarLine: false,
+};
+
+/**
  * A Fib retracement and a Trend-based fib extension (D7a): one dialog between them, Trend line,
  * Levels line, Extend, the levels, Use one color, Background, Reverse, Prices, Levels, Labels,
  * Text, Font size, Fib levels based on log scale (TradingView's Help Center: their text, and
@@ -1353,6 +1460,10 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'sine-line': CYCLE_OPTIONS,
   'long-position': POSITION_OPTIONS,
   'short-position': POSITION_OPTIONS,
+  'position-forecast': FORECAST_OPTIONS,
+  'bars-pattern': BARS_PATTERN_OPTIONS,
+  'ghost-feed': GHOST_OPTIONS,
+  sector: SECTOR_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -1998,8 +2109,9 @@ export interface DrawingStyle {
    * An image's Transparency, a whole number from 0 (the picture as it is) to 100 (not seen), its
    * Style tab's slider (D5d2; protocol 29): TradingView's Image dialog and its settings' Style
    * tab (its Help Center, How to insert images on the chart, and its blog, June 2022), 0 at
-   * first (the Charting Library docs, linetoolimage: transparency 0). Every other tool's is 0
-   * and unused.
+   * first (the Charting Library docs, linetoolimage: transparency 0). A Ghost feed's candles' too,
+   * their wicks and borders with them, 50 at first (D9b; its Style tab's slider). Every other
+   * tool's is 0 and unused.
    */
   transparency: number;
   /** A Fib tool's settings (D7a; protocol 31), a Gann tool's Reverse and Labels among them. */
@@ -2010,6 +2122,15 @@ export interface DrawingStyle {
   degree: ElliottDegree;
   /** A position's settings (D9a; protocol 40; positions.ts). Every other tool's are unused. */
   position: PositionSettings;
+  /**
+   * D9b's four, protocol 41, each its own tool's alone (forecasts.ts): a Position forecast's
+   * labels' colors, a Bars pattern's Mode and turns, a Ghost feed's Inputs and candles, a
+   * Sector's background.
+   */
+  forecast: ForecastSettings;
+  pattern: PatternSettings;
+  ghost: GhostSettings;
+  sector: SectorColors;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -2447,6 +2568,10 @@ const BASE_STYLE: DrawingStyle = {
   // The Charting Library docs' `degree: 7`, counted from 0: every Elliott wave's (D8b).
   degree: 'intermediate',
   position: DEFAULT_POSITION,
+  forecast: DEFAULT_FORECAST,
+  pattern: DEFAULT_PATTERN,
+  ghost: DEFAULT_GHOST,
+  sector: DEFAULT_SECTOR,
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -2482,6 +2607,10 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
       metrics: { ...style.gann.metrics },
     },
     position: { ...style.position, stats: { ...style.position.stats } },
+    forecast: { ...style.forecast },
+    pattern: { ...style.pattern },
+    ghost: { ...style.ghost },
+    sector: { ...style.sector },
   };
 }
 
@@ -2742,6 +2871,19 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       style.text.color = '#FFFFFF';
       style.text.size = 12;
       style.showPriceLabels = true;
+      break;
+    // D9b's four: TradingView's own defaults (Charting Library docs, each tool's overrides, read
+    // 2026-12-28), the same in their Help Center's images. A Position forecast's line and a Bars
+    // pattern's color are BASE_STYLE's blue, the line 2 px.
+    case 'ghost-feed':
+      // The line between its points grey, 1 px (its images: its settings have no row for it); its
+      // candles half see-through.
+      style.color = '#808080';
+      style.width = 1;
+      style.transparency = 50;
+      break;
+    case 'sector':
+      style.color = '#9C9C9C';
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -3016,10 +3158,15 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   // images of September 2025; D5c).
   // A measurer's too (its toolbar's pencil and bucket: TradingView's images of August 2026; D6a),
   // and a chart pattern's (its toolbar's, in videos' stills of 2024 to 2026; D8a), and Time cycles'
-  // (its toolbar's of 2023; D8c).
+  // (its toolbar's of 2023; D8c), and a Position forecast's and a Sector's (their labels' and
+  // their background's colors are their settings' alone; provisional §11; D9b).
   const { tool } = drawing;
   const apart =
-    isMeasurerTool(tool) || isPatternTool(tool) || isCycleTool(tool) || tool === 'table';
+    isMeasurerTool(tool) ||
+    isPatternTool(tool) ||
+    isCycleTool(tool) ||
+    isForecastingTool(tool) ||
+    tool === 'table';
   if (isGeometricTool(tool) || apart) return { ...drawing, style };
   if (options.levels) {
     for (const level of [...style.levels, ...style.timeLevels]) level.color = color;
@@ -3253,6 +3400,13 @@ export interface Drawing {
   glyph: DrawingGlyph | null;
   /** An image's picture and box (D5d2, protocol 29; see `DrawingImage`); null for other tools. */
   image: DrawingImage | null;
+  /**
+   * A Bars pattern's bars (D9b, protocol 41), as they were on the chart when it was placed, first
+   * to last, 2 to MAX_PATTERN_BARS; null for every other tool.
+   */
+  bars: PatternBar[] | null;
+  /** What a Ghost feed's candles are made from (`ghostCandle`; D9b, protocol 41); null for others. */
+  seed: number | null;
 }
 
 /**
@@ -3416,6 +3570,8 @@ export function newDrawing(
     position: tool === 'signpost' ? SIGNPOST_POSITION : null,
     glyph: isIconTool(tool) ? newGlyph() : null,
     image: null,
+    bars: null,
+    seed: tool === 'ghost-feed' ? ghostSeed(id) : null,
   };
 }
 
@@ -3431,6 +3587,21 @@ export function newImageDrawing(
   pane: string | null = null,
 ): Drawing {
   return { ...newDrawing(id, 'image', [centre], pane), image: { ...image } };
+}
+
+/**
+ * A new Bars pattern (D9b) of these bars, its first point where it was clicked and its second as
+ * its last bar has it (`placedPattern`).
+ */
+export function newPatternDrawing(
+  id: string,
+  bars: readonly PatternBar[],
+  points: readonly [DrawingPoint, DrawingPoint],
+  pane: string | null = null,
+): Drawing {
+  const drawing = newDrawing(id, 'bars-pattern', [...points], pane);
+  drawing.points = placedPattern(bars, drawing.style.pattern, points);
+  return { ...drawing, bars: [...bars] };
 }
 
 let idCount = 0;
@@ -3690,7 +3861,50 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     // Protocol 38: an older file has no Elliott waves.
     degree: oneOf(ELLIOTT_DEGREES, value.degree, base.degree),
     position: parsePosition(value.position, base.position),
+    // Protocol 41: an older file's take the defaults.
+    forecast: parseForecast(value.forecast, base.forecast),
+    pattern: parsePattern(value.pattern, base.pattern),
+    ghost: parseGhost(value.ghost, base.ghost),
+    sector: parseSector(value.sector, base.sector),
   };
+}
+
+function parseForecast(value: unknown, base: ForecastSettings): ForecastSettings {
+  const stored = isRecord(value) ? value : {};
+  return Object.fromEntries(
+    FORECAST_COLORS.map((name) => [name, color(stored[name], base[name])]),
+  ) as ForecastSettings;
+}
+
+function parsePattern(value: unknown, base: PatternSettings): PatternSettings {
+  const stored = isRecord(value) ? value : {};
+  return {
+    mode: oneOf(PATTERN_MODES, stored.mode, base.mode),
+    mirrored: bool(stored.mirrored, base.mirrored),
+    flipped: bool(stored.flipped, base.flipped),
+  };
+}
+
+function parseGhost(value: unknown, base: GhostSettings): GhostSettings {
+  const stored = isRecord(value) ? value : {};
+  return {
+    averageHL: Math.round(
+      number(stored.averageHL, MIN_GHOST_AVERAGE, MAX_GHOST_AVERAGE, base.averageHL),
+    ),
+    variance: Math.round(number(stored.variance, 0, MAX_GHOST_VARIANCE, base.variance)),
+    up: color(stored.up, base.up),
+    down: color(stored.down, base.down),
+    borders: bool(stored.borders, base.borders),
+    borderUp: color(stored.borderUp, base.borderUp),
+    borderDown: color(stored.borderDown, base.borderDown),
+    wick: bool(stored.wick, base.wick),
+    wickColor: color(stored.wickColor, base.wickColor),
+  };
+}
+
+function parseSector(value: unknown, base: SectorColors): SectorColors {
+  const stored = isRecord(value) ? value : {};
+  return { from: color(stored.from, base.from), to: color(stored.to, base.to) };
 }
 
 /** A position's settings as stored (protocol 40: an older file's take the defaults). */
@@ -3798,6 +4012,9 @@ export function parseDrawing(value: unknown): Drawing | null {
   // An image is its picture: without one it's no drawing.
   const image = tool === 'image' ? parseImage(value.image) : null;
   if (tool === 'image' && !image) return null;
+  // Nor a Bars pattern without its bars.
+  const bars = tool === 'bars-pattern' ? parseBars(value.bars) : null;
+  if (tool === 'bars-pattern' && !bars) return null;
   return {
     id,
     tool,
@@ -3819,7 +4036,26 @@ export function parseDrawing(value: unknown): Drawing | null {
     position: tool === 'signpost' ? number(value.position, -100, 100, SIGNPOST_POSITION) : null,
     glyph: isIconTool(tool) ? parseGlyph(value.glyph) : null,
     image,
+    bars,
+    seed: tool === 'ghost-feed' ? parseSeed(value.seed, id) : null,
   };
+}
+
+/** A Bars pattern's bars as stored, or null when they aren't: four prices each. */
+export function parseBars(value: unknown): PatternBar[] | null {
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_PATTERN_BARS) return null;
+  const bars: PatternBar[] = [];
+  for (const item of value) {
+    if (!Array.isArray(item) || item.length !== 4) return null;
+    if (!item.every((price) => typeof price === 'number' && Number.isFinite(price))) return null;
+    bars.push([item[0], item[1], item[2], item[3]]);
+  }
+  return bars;
+}
+
+/** A Ghost feed's seed as stored, 32 bits; a wrong one is made anew from its id. */
+function parseSeed(value: unknown, id: string): number {
+  return typeof value === 'number' && value >>> 0 === value ? value : ghostSeed(id);
 }
 
 /**

@@ -58,10 +58,17 @@ import {
 } from './drawings/DrawingEngine';
 import { DrawingLayer, type DrawingLayerHost } from './drawings/DrawingLayer';
 import { EmojiPictures, type EmojiUrl } from './drawings/emojiPictures';
+import { type ForecastingView, forecastingView } from './drawings/forecasting';
 import type { Pt } from './drawings/geometry';
 import { ImagePictures, type ImageUrl } from './drawings/imagePictures';
 import { moveField, type TextField } from './drawings/textBox';
-import { formatCountdown, formatCrosshairTime, formatTickMark, formatValue } from './format';
+import {
+  formatCountdown,
+  formatCrosshairTime,
+  formatIsoTime,
+  formatTickMark,
+  formatValue,
+} from './format';
 import {
   type IndicatorDebugState,
   IndicatorLayer,
@@ -1658,6 +1665,11 @@ export class ChartController {
         }[];
         shown: boolean;
       } | null;
+      /**
+       * A Position forecast, a Bars pattern, a Ghost feed or a Sector as painted now (D9b); null
+       * for any other drawing.
+       */
+      forecasting: ForecastingView | null;
     }[];
   } {
     const tops = this.paneTops();
@@ -1810,6 +1822,7 @@ export class ChartController {
             })),
             shown: this.drawings.showsStats(shape.drawing),
           },
+          forecasting: shape.forecasting && forecastingView(shape.forecasting, top),
           steps:
             shape.steps?.map((step) => {
               if ('fill' in step) {
@@ -2083,6 +2096,12 @@ export class ChartController {
       // A position's prices keep to the symbol's ticks; its Qty and its amounts (D9a).
       tickSize: (pane) => (pane === 0 ? (this.instrument?.tickSize ?? 0.01) : 0.01),
       wholeShares: () => this.instrument?.wholeShares ?? false,
+      // A Position forecast's dates (D9b), on the chart's own clock.
+      dateText: (time, spaces) => {
+        const resolution = this.instrument?.resolution;
+        const shown = this.shift ? this.shift(time) : time;
+        return resolution ? formatIsoTime(shown, resolution, spaces) : String(time);
+      },
       accountRate: (currency) =>
         currency === null || currency === this.instrument?.currency
           ? 1

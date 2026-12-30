@@ -5,9 +5,9 @@ import {
   type DrawingTool,
   ELLIOTT_TOOLS,
   FIB_ROUND_TOOLS,
-  FORECASTING_TOOLS,
   GEOMETRIC_TOOLS,
   newDrawing,
+  POSITION_TOOLS,
   TOOL_POINTS,
 } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
@@ -28,6 +28,7 @@ import {
   withLine,
   withLineColor,
   withPositionColor,
+  withSectorColor,
   withTextColor,
 } from './severalStyle';
 
@@ -355,7 +356,7 @@ describe('an Elliott wave’s line (D8b)', () => {
 
 describe('a position’s looks (D9a)', () => {
   it('have no line, thickness or background of the toolbar’s, and a text color', () => {
-    for (const tool of FORECASTING_TOOLS) {
+    for (const tool of POSITION_TOOLS) {
       expect([hasLine(tool), hasWidth(tool), hasLineStyle(tool), hasFill(tool)], tool).toEqual([
         false,
         false,
@@ -374,6 +375,42 @@ describe('a position’s looks (D9a)', () => {
     expect(same).toBe(line);
     const stop = withPositionColor([long], 'stopColor', '#2962FF33')[0];
     expect(stop?.style.position).toEqual({ ...long.style.position, stopColor: '#2962FF33' });
+  });
+});
+
+describe('the looks of a Position forecast, a Bars pattern, a Ghost feed and a Sector (D9b)', () => {
+  it('have the lines and thicknesses their dialogs have, no style, background or text', () => {
+    const lines = {
+      'position-forecast': [true, true],
+      'bars-pattern': [true, false],
+      'ghost-feed': [false, false],
+      sector: [true, true],
+    } as const;
+    for (const [name, [line, width]] of Object.entries(lines)) {
+      const tool = name as keyof typeof lines;
+      expect([hasLine(tool), hasWidth(tool)], tool).toEqual([line, width]);
+      const rest = [hasLineStyle(tool), hasFill(tool), hasText(tool), hasTextColor(tool)];
+      expect(rest, tool).toEqual([false, false, false, false]);
+    }
+  });
+
+  it('take a color with several on their lines, their other colors and a Ghost feed left', () => {
+    const all = [make('f', 'position-forecast'), make('g', 'ghost-feed'), make('s', 'sector')];
+    const [forecast, feed, sector] = withLineColor(all, '#FF0000');
+    expect(forecast?.style).toEqual({ ...all[0]?.style, color: '#FF0000' });
+    expect(feed).toBe(all[1]);
+    expect(sector?.style).toEqual({ ...all[2]?.style, color: '#FF0000' });
+    expect(withLine(all, { width: 4 }).map(({ style }) => style.width)).toEqual([4, 1, 4]);
+  });
+
+  it('take one of a Sector’s two background colors, every other drawing as it was', () => {
+    const sector = make('s', 'sector');
+    const line = make('l', 'trend-line');
+    const [next, same] = withSectorColor([sector, line], 'from', '#FF000033');
+    expect(next?.style.sector).toEqual({ from: '#FF000033', to: sector.style.sector.to });
+    expect(same).toBe(line);
+    const to = withSectorColor([sector], 'to', '#FF000033')[0];
+    expect(to?.style.sector).toEqual({ from: sector.style.sector.from, to: '#FF000033' });
   });
 });
 

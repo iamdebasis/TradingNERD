@@ -102,6 +102,24 @@ export function formatCrosshairTime(epochSeconds: number, resolution: Resolution
     : `${day}  ${clock}`;
 }
 
+/**
+ * A date as a Position forecast's labels write it (D9b; docs/SPEC.md §4.59): "2024-01-12" on daily
+ * bars and longer, and intraday with its time, `spaces` between them, "2026-05-10  21:55" (with
+ * seconds for second and tick bars: ours).
+ */
+export function formatIsoTime(
+  epochSeconds: number,
+  resolution: Resolution,
+  spaces: number,
+): string {
+  const iso = new Date(epochSeconds * 1000).toISOString();
+  const [day = '', rest = ''] = iso.split('T');
+  const { unit } = resolution;
+  if (unit === 'day' || unit === 'week' || unit === 'month') return day;
+  const clock = rest.slice(0, unit === 'second' || unit === 'tick' ? 8 : 5);
+  return `${day}${' '.repeat(spaces)}${clock}`;
+}
+
 /** A tick bar's time on the time axis: its first trade's clock time, "16:09:54" (UTC). */
 export function formatTickMark(epochMs: number): string {
   const date = new Date(epochMs);

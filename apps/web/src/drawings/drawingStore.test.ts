@@ -5,6 +5,7 @@ import {
   DEFAULT_EMOJI,
   DEFAULT_ICON,
   type Drawing,
+  type DrawingPoint,
   type DrawingsRemoved,
   type DrawingTool,
   defaultDrawingStyle,
@@ -18,8 +19,10 @@ import {
   MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
   newImageDrawing,
+  newPatternDrawing,
   OLDER,
   PATTERN_TOOLS,
+  type PatternBar,
   recolorDrawing,
   type StackItem,
   type StackSeries,
@@ -28,6 +31,7 @@ import {
   TOOL_POINTS,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chartSettings } from '../chart/chartSettings';
 import { IndicatorStore, indicatorStore } from '../indicators/indicatorStore';
 import {
   DEFAULT_TOOLBAR,
@@ -771,6 +775,34 @@ describe('templates, last styles and favorites (D3b)', () => {
     expect(styles.styleOf('ray')).toBeUndefined();
     store.undo();
     expect(store.get().drawings).toBe(before);
+  });
+
+  it('moves a Bars pattern’s second point with its Mode, on a logarithmic scale by that (D9b)', async () => {
+    const { store } = await styled();
+    const bars: PatternBar[] = [
+      [100, 120, 90, 110],
+      [200, 260, 180, 250],
+    ];
+    const points: [DrawingPoint, DrawingPoint] = [
+      { time: 600, price: 120 },
+      { time: 660, price: 180 },
+    ];
+    store.addDrawing(newPatternDrawing('p', bars, points));
+    const opens = defaultDrawingStyle('bars-pattern');
+    opens.pattern.mode = 'open';
+    const second = () => store.get().drawings.find(({ id }) => id === 'p')?.points[1]?.price;
+    store.applyStyle(['p'], 'bars-pattern', opens);
+    // Its opens 100 to 200, its first at 120.
+    expect(second()).toBe(220);
+    store.undo();
+    expect(second()).toBe(180);
+    chartSettings.set({ logScale: true });
+    try {
+      store.applyStyle(['p'], 'bars-pattern', opens);
+      expect(second()).toBeCloseTo(240, 9);
+    } finally {
+      chartSettings.set({ logScale: false });
+    }
   });
 
   it('gives the tool its defaults back with Apply default, even on a drawing already in them', async () => {
@@ -1889,7 +1921,7 @@ describe('the left toolbar’s state', () => {
     expect(sanitizeToolbar({ lineTool: 'cyclic-lines' }).lineTool).toBe('trend-line');
   });
 
-  it('remembers a position as the measurers’ group’s choice (D9a)', () => {
+  it('remembers a forecasting tool as the measurers’ group’s choice (D9a, D9b)', () => {
     const store = new DrawingStore(new FakeGateway());
     expect(store.get().prefs.measurerTool).toBe('price-range');
     for (const tool of FORECASTING_TOOLS) {
@@ -1897,7 +1929,7 @@ describe('the left toolbar’s state', () => {
       expect(store.get().prefs.measurerTool).toBe(tool);
       expect(sanitizeToolbar({ measurerTool: tool }).measurerTool).toBe(tool);
     }
-    expect(new DrawingStore(new FakeGateway()).get().prefs.measurerTool).toBe('short-position');
+    expect(new DrawingStore(new FakeGateway()).get().prefs.measurerTool).toBe('sector');
     // It isn't another group's.
     expect(sanitizeToolbar({ lineTool: 'long-position' }).lineTool).toBe('trend-line');
   });
