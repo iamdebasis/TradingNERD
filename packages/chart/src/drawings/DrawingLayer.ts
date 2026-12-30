@@ -20,6 +20,7 @@ import type {
 } from './DrawingEngine';
 import type { EmojiPictures } from './emojiPictures';
 import { FIB_DASH } from './fibs';
+import { drawForecasting } from './forecastingPaint';
 import { along, type Pt, type Rect, type Size } from './geometry';
 import type { GlyphParts } from './glyph';
 import { drawIcon } from './glyphPaint';
@@ -550,6 +551,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     if (shape.position) {
       drawPosition(ctx, shape.position);
       if (this.host.engine.showsStats(shape.drawing)) drawPositionLabels(ctx, shape.position);
+      return;
+    }
+    if (shape.forecasting) {
+      drawForecasting(ctx, shape.forecasting, this.host.background);
       return;
     }
     if (shape.steps) {

@@ -66,6 +66,7 @@ import {
   isFibTimeTool,
   isFibTool,
   isForecastGroupTool,
+  isForecastingTool,
   isGannSquareTool,
   isGannTool,
   isGeometricTool,
@@ -99,10 +100,12 @@ import {
   newDrawingText,
   newGlyph,
   newImageDrawing,
+  newPatternDrawing,
   PATTERN_TOOLS,
   PITCHFAN_LEVELS,
   PITCHFORK_LEVELS,
   PITCHFORK_TOOLS,
+  POSITION_TOOLS,
   parseDrawing,
   parseDrawingStyle,
   parseDrawingsChange,
@@ -128,7 +131,16 @@ import {
   withLineStyle,
   withLineWidth,
 } from './drawings.ts';
-import { styleWithoutText } from './drawingTemplates.ts';
+import { applyDrawingStyle, styleWithoutText } from './drawingTemplates.ts';
+import {
+  DEFAULT_FORECAST,
+  DEFAULT_GHOST,
+  DEFAULT_PATTERN,
+  DEFAULT_SECTOR,
+  ghostSeed,
+  MAX_PATTERN_BARS,
+  type PatternBar,
+} from './forecasts.ts';
 import { BARS, OLDER } from './paintOrder.ts';
 import { DEFAULT_POSITION, MIN_POSITION_NUMBER } from './positions.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
@@ -1038,7 +1050,9 @@ describe('the Path, Polyline, Brush and Highlighter (D4b)', () => {
     ]).toEqual([true, false, true, false]);
     expect(isGeometricTool('highlighter')).toBe(true);
     expect(isGeometricTool('ray')).toBe(false);
+    // And D9b's Ghost feed, clicked as a Path is.
     expect(DRAWING_TOOLS.filter(hasAnyPoints)).toEqual([
+      'ghost-feed',
       'brush',
       'highlighter',
       'path',
@@ -1349,7 +1363,7 @@ describe('the Text (D5a)', () => {
     // (videos' stills of 2024 to 2026) and D9a's positions' (TradingView's video of August 2026).
     const noted = ['note', 'price-note', 'pin', 'table', 'callout', 'comment', 'price-label'];
     const lines = LINES_TYPED_ON.filter((tool) => tool !== 'arrow');
-    const labeled = [...PATTERN_TOOLS, ...FORECASTING_TOOLS, ...MEASURER_TOOLS];
+    const labeled = [...PATTERN_TOOLS, ...POSITION_TOOLS, ...MEASURER_TOOLS];
     expect(rule('always')).toEqual([...lines, ...labeled, 'arrow', 'text', ...noted]);
     expect(rule('with-text')).toEqual(['circle', 'ellipse']);
     expect(rule('none')).toHaveLength(
@@ -1377,7 +1391,7 @@ describe('the Text (D5a)', () => {
     // squares (the Charting Library's properties: a color and a width for each of their lines),
     // and D8a's chart patterns (the same properties, their dialogs' images and videos' stills),
     // nor D8b's Elliott waves (the same), nor D9a's positions ("the color and thickness of the
-    // line": its Help Center, Long position).
+    // line": its Help Center, Long position) and D9b's four (no property has one).
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'gann-square-fixed',
       'gann-square',
@@ -1636,11 +1650,13 @@ describe('the notes (D5b)', () => {
     // And D5c's Table's lines (its pencil, TradingView's images of September 2025), D5d1's
     // icon's color (provisional §11), D6a's measurers' lines (its images of August 2026) and
     // D8a's chart patterns' borders (videos' stills of 2024 to 2026), D8b's Elliott waves
-    // (a video's stills), and D8c's cycles (videos' stills of 2023 to 2026).
+    // (a video's stills), and D8c's cycles (videos' stills of 2023 to 2026); D9b's Position
+    // forecast's line (provisional §11), never a Sector's border's.
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
       ...CYCLE_TOOLS,
+      'position-forecast',
       ...MEASURER_TOOLS,
       'note',
       'price-note',
@@ -2265,14 +2281,16 @@ describe('the Long position and the Short position (D9a)', () => {
   };
 
   it('start the Forecasting and measurement tools’ menu, with TradingView’s names', () => {
-    expect([...FORECASTING_TOOLS]).toEqual(['long-position', 'short-position']);
+    expect([...POSITION_TOOLS]).toEqual(['long-position', 'short-position']);
     const from = DRAWING_TOOLS.indexOf('sine-line');
-    expect(DRAWING_TOOLS.slice(from + 1, from + 3)).toEqual([...FORECASTING_TOOLS]);
-    expect(FORECASTING_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+    expect(DRAWING_TOOLS.slice(from + 1, from + 7)).toEqual([...FORECASTING_TOOLS]);
+    expect(FORECASTING_TOOLS.slice(0, 2)).toEqual([...POSITION_TOOLS]);
+    expect(POSITION_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Long position',
       'Short position',
     ]);
-    expect(DRAWING_TOOLS.filter(isPositionTool)).toEqual([...FORECASTING_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isPositionTool)).toEqual([...POSITION_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isForecastingTool)).toEqual([...FORECASTING_TOOLS]);
     expect(DRAWING_TOOLS.filter(isForecastGroupTool)).toEqual([
       ...FORECASTING_TOOLS,
       ...MEASURER_TOOLS,
@@ -2280,12 +2298,12 @@ describe('the Long position and the Short position (D9a)', () => {
   });
 
   it('keep four points and take one click', () => {
-    expect(FORECASTING_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([4, 4]);
-    expect(FORECASTING_TOOLS.map(toolClicks)).toEqual([1, 1]);
+    expect(POSITION_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([4, 4]);
+    expect(POSITION_TOOLS.map(toolClicks)).toEqual([1, 1]);
   });
 
   it('start as TradingView’s: grey 1 px lines, white 12 px text, prices on the axis', () => {
-    for (const tool of FORECASTING_TOOLS) {
+    for (const tool of POSITION_TOOLS) {
       const style = defaultDrawingStyle(tool);
       expect(style).toMatchObject({
         color: '#808080',
@@ -2300,7 +2318,7 @@ describe('the Long position and the Short position (D9a)', () => {
   });
 
   it('have no Text tab, line style nor Coordinates, and no thickness on their toolbar', () => {
-    for (const tool of FORECASTING_TOOLS) {
+    for (const tool of POSITION_TOOLS) {
       expect(TOOL_OPTIONS[tool]).toMatchObject({
         lineName: 'Lines',
         text: false,
@@ -2317,7 +2335,7 @@ describe('the Long position and the Short position (D9a)', () => {
   });
 
   it('read back as written, only with all four of their points', () => {
-    for (const tool of FORECASTING_TOOLS) {
+    for (const tool of POSITION_TOOLS) {
       const drawing = newDrawing('a', tool, box(tool));
       drawing.style.alwaysShowStats = true;
       Object.assign(drawing.style.position, {
@@ -2378,7 +2396,6 @@ describe('the Long position and the Short position (D9a)', () => {
     });
     // Files from before protocol 40 have none.
     expect(parseDrawingStyle({}, 'long-position').position).toEqual(DEFAULT_POSITION);
-    expect(PROTOCOL_VERSION).toBe(40);
   });
 
   it('give each drawing settings of its own', () => {
@@ -2399,13 +2416,167 @@ describe('the Long position and the Short position (D9a)', () => {
   });
 });
 
+describe('the Position forecast, Bars pattern, Ghost feed and Sector (D9b)', () => {
+  const FOUR = ['position-forecast', 'bars-pattern', 'ghost-feed', 'sector'] as const;
+  const at = (time: number, price: number) => ({ time, price });
+  const BARS: PatternBar[] = [
+    [10, 14, 9, 12],
+    [12, 13, 8, 9],
+    [9, 11, 7, 10.5],
+  ];
+  const make = (tool: (typeof FOUR)[number]): Drawing => {
+    if (tool === 'bars-pattern') return newPatternDrawing('a', BARS, [at(1, 20), at(3, 0)]);
+    const points = [at(1000, 5), at(2000, 6), at(3000, 5.5)];
+    return newDrawing('a', tool, tool === 'position-forecast' ? points.slice(0, 2) : points);
+  };
+
+  it('come after the positions, in the menu’s order, with TradingView’s names', () => {
+    expect(FORECASTING_TOOLS.slice(2)).toEqual([...FOUR]);
+    expect(FOUR.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Position forecast',
+      'Bars pattern',
+      'Ghost feed',
+      'Sector',
+    ]);
+    expect(FOUR.some(isPositionTool)).toBe(false);
+    expect(PROTOCOL_VERSION).toBe(41);
+  });
+
+  it('take two, two, any number of and three points, a click each', () => {
+    expect(FOUR.map((tool) => TOOL_POINTS[tool])).toEqual([2, 2, 2, 3]);
+    expect(FOUR.map(toolClicks)).toEqual([2, 2, 2, 3]);
+    expect(FOUR.map((tool) => isClickTool(tool))).toEqual([false, false, true, false]);
+    expect(pointsFit('ghost-feed', 1)).toBe(false);
+    expect(pointsFit('ghost-feed', MAX_DRAWING_POINTS)).toBe(true);
+    expect(pointsFit('sector', 2)).toBe(false);
+  });
+
+  it('start as TradingView’s', () => {
+    const [forecast, pattern, ghost, sector] = FOUR.map(defaultDrawingStyle);
+    expect(forecast).toMatchObject({ color: '#2962FF', width: 2, forecast: DEFAULT_FORECAST });
+    expect(pattern).toMatchObject({ color: '#2962FF', pattern: DEFAULT_PATTERN });
+    expect(ghost).toMatchObject({
+      color: '#808080',
+      width: 1,
+      transparency: 50,
+      ghost: DEFAULT_GHOST,
+    });
+    expect(sector).toMatchObject({ color: '#9C9C9C', width: 2, sector: DEFAULT_SECTOR });
+  });
+
+  it('have the tabs and toolbar buttons of TradingView’s', () => {
+    const pick = FOUR.map((tool) => {
+      const { coordinates, toolbarLine, toolbarWidth, colorOnly, text, fill } = TOOL_OPTIONS[tool];
+      return [coordinates, toolbarLine, toolbarWidth, colorOnly, text, fill];
+    });
+    expect(pick).toEqual([
+      [true, true, true, false, false, 'none'],
+      [false, false, false, true, false, 'none'],
+      [true, false, false, true, false, 'none'],
+      [false, false, true, false, false, 'none'],
+    ]);
+    expect(TOOL_OPTIONS.sector.lineName).toBe('Border');
+  });
+
+  it('read back as written, with every setting', () => {
+    for (const tool of FOUR) {
+      const drawing = make(tool);
+      const { style } = drawing;
+      style.forecast.failureText = '#01020304';
+      style.pattern = { mode: 'hl2', mirrored: true, flipped: true };
+      Object.assign(style.ghost, { averageHL: 480, variance: 100, up: '#010203', wick: false });
+      style.sector.to = '#0A0B0C0D';
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+    }
+  });
+
+  it('read a setting there isn’t, or none, as its default', () => {
+    const odd = parseDrawingStyle(
+      {
+        forecast: { sourceText: 'white', targetText: 7 },
+        pattern: { mode: 'bars', mirrored: 1 },
+        ghost: { averageHL: -3, variance: 250.4, up: null, borders: 'yes' },
+        sector: 'red',
+      },
+      'ghost-feed',
+    );
+    expect(odd.forecast).toEqual(DEFAULT_FORECAST);
+    expect(odd.pattern).toEqual(DEFAULT_PATTERN);
+    expect(odd.ghost).toEqual({ ...DEFAULT_GHOST, averageHL: 1, variance: 100 });
+    expect(odd.sector).toEqual(DEFAULT_SECTOR);
+    expect(parseDrawingStyle({}, 'sector')).toEqual(defaultDrawingStyle('sector'));
+  });
+
+  it('are no Bars pattern without its bars, two at least, of four prices each', () => {
+    const drawing = make('bars-pattern');
+    expect(drawing.bars).toEqual(BARS);
+    const wrong = [
+      null,
+      [],
+      [BARS[0]],
+      [BARS[0], [1, 2, 3]],
+      [BARS[0], [1, 2, 3, 'x']],
+      [BARS[0], [1, 2, 3, Number.NaN]],
+      Array.from({ length: MAX_PATTERN_BARS + 1 }, () => BARS[0]),
+    ];
+    for (const bars of wrong) expect(parseDrawing({ ...drawing, bars })).toBeNull();
+    const most = Array.from({ length: MAX_PATTERN_BARS }, () => BARS[0]);
+    expect(parseDrawing({ ...drawing, bars: most })?.bars).toHaveLength(MAX_PATTERN_BARS);
+    // Another tool's are left out, as a Ghost feed's seed is.
+    const line = { ...newDrawing('b', 'ray', [at(1, 1), at(2, 2)]), bars: BARS, seed: 5 };
+    expect(parseDrawing(line)).toMatchObject({ bars: null, seed: null });
+  });
+
+  it('keep a Ghost feed’s seed, a wrong one made from its id', () => {
+    const drawing = make('ghost-feed');
+    expect(drawing.seed).toBe(ghostSeed('a'));
+    expect(parseDrawing({ ...drawing, seed: 4_294_967_295 })?.seed).toBe(4_294_967_295);
+    for (const seed of [null, -1, 1.5, 2 ** 32, '7', undefined]) {
+      expect(parseDrawing({ ...drawing, seed })?.seed).toBe(ghostSeed('a'));
+    }
+    expect(make('sector').seed).toBeNull();
+  });
+
+  it('give each drawing settings of its own', () => {
+    const style = defaultDrawingStyle('ghost-feed');
+    const copy = copyStyle(style);
+    copy.forecast.sourceText = '#000000';
+    copy.pattern.mirrored = true;
+    copy.ghost.averageHL = 7;
+    copy.sector.from = '#000000';
+    expect(style).toEqual(defaultDrawingStyle('ghost-feed'));
+    expect(DEFAULT_GHOST.averageHL).toBe(20);
+  });
+
+  it('take a color for several on their lines alone, their other colors left', () => {
+    for (const tool of FOUR) {
+      const drawing = make(tool);
+      const { style } = drawing;
+      expect(recolorDrawing(drawing, '#FF0000').style).toEqual({ ...style, color: '#FF0000' });
+    }
+  });
+
+  it('take a template’s style, a Bars pattern’s second point with it', () => {
+    const drawing = make('bars-pattern');
+    // Its first high at 20, its last low 7 under it.
+    expect(drawing.points).toEqual([at(1, 20), at(3, 13)]);
+    const style = defaultDrawingStyle('bars-pattern');
+    style.pattern.mode = 'oc';
+    expect(applyDrawingStyle(drawing, style).points).toEqual([at(1, 20), at(3, 20.5)]);
+    expect(applyDrawingStyle(drawing, defaultDrawingStyle('bars-pattern'))).toBe(drawing);
+    style.pattern.mode = 'hl';
+    style.color = '#FF0000';
+    expect(applyDrawingStyle(drawing, style).points).toEqual(drawing.points);
+  });
+});
+
 describe('the measurers: the Price range, the Date range and the Date and price range (D6a)', () => {
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the positions, in the menu’s order, with TradingView’s names', () => {
+  it('come after the forecasting tools, in the menu’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('short-position');
+    const from = DRAWING_TOOLS.indexOf('sector');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2643,14 +2814,18 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
   });
 
   it('leave every other tool’s toolbar lines, levels’ texts and settings as they were', () => {
+    // A position's toolbar has neither, in TradingView's video of August 2026 (D9a), nor a Bars
+    // pattern's and a Ghost feed's (its images of 2025 and a video's still); a Sector's has the
+    // thickness (videos' stills), and a Position forecast's (provisional §11; D9b).
+    const bare = (tool: DrawingTool) =>
+      isPositionTool(tool) || tool === 'bars-pattern' || tool === 'ghost-feed';
     for (const tool of DRAWING_TOOLS.filter((each) => !isFibOrGannTool(each))) {
       expect(TOOL_OPTIONS[tool]).toMatchObject({
         reverse: false,
         levelText: false,
-        // A position's has neither, in TradingView's video of August 2026 (D9a).
-        toolbarWidth: !isPositionTool(tool),
+        toolbarWidth: !bare(tool),
         // Cyclic lines' has none, in a video's still of December 2025 (D8c).
-        toolbarLineStyle: tool !== 'cyclic-lines' && !isPositionTool(tool),
+        toolbarLineStyle: tool !== 'cyclic-lines' && !isForecastingTool(tool),
       });
       expect(defaultDrawingStyle(tool).levels.every((level) => level.text === '')).toBe(true);
     }

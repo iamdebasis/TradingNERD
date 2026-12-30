@@ -4,16 +4,20 @@ import { join } from 'node:path';
 import {
   BARS_PLACE,
   type Drawing,
+  type DrawingTool,
   MAX_DRAWINGS_PER_SYMBOL,
   newDrawing,
+  newDrawingId,
   OLDER,
   parseLayoutDrawings,
   parseSymbolDrawings,
+  TOOL_NAMES,
+  TOOL_POINTS,
 } from '@tradingnerd/core';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarketError } from '../src/market/types.ts';
-import { registerDrawingRoutes } from '../src/routes/drawings.ts';
+import { DRAWINGS_BODY_LIMIT, registerDrawingRoutes } from '../src/routes/drawings.ts';
 import { DrawingsStore } from '../src/storage/DrawingsStore.ts';
 import { JsonFile } from '../src/storage/jsonFile.ts';
 
@@ -286,6 +290,38 @@ describe('the drawings routes', () => {
     });
     expect(patch.statusCode).toBe(200);
     expect(fileOf(dataDir).symbols['C:D']).toHaveLength(2_500);
+  });
+});
+
+describe('a symbol with as many drawings as it can have', () => {
+  /** What 5,000 new drawings of a tool come to, as they're saved. */
+  const full = (tool: DrawingTool) => {
+    const points = Array.from({ length: TOOL_POINTS[tool] }, (_, i) => ({
+      time: 1_700_000_000 + i * 86_400,
+      price: 79_658.12 + i,
+    }));
+    const drawing = saved(newDrawing(newDrawingId(), tool, points));
+    return Buffer.byteLength(JSON.stringify(drawing)) * MAX_DRAWINGS_PER_SYMBOL;
+  };
+  const most = Math.max(...(Object.keys(TOOL_NAMES) as DrawingTool[]).map(full));
+
+  it('fits the body limit whatever its tool, with room for later settings', () => {
+    // D9b's four objects took 5,000 trend lines past the 16 MiB there was (30 December 2026).
+    expect(full('trend-line')).toBeGreaterThan(16 * 1024 * 1024);
+    expect(most).toBeLessThan(DRAWINGS_BODY_LIMIT * 0.75);
+  });
+
+  it('is saved: a body that large is taken', async () => {
+    const dataDir = freshDir();
+    const app = Fastify();
+    registerDrawingRoutes(app, at(dataDir));
+    // Padded with spaces to the size, so only the limit is tried.
+    const payload = JSON.stringify({ symbol: 'A:B', drawings: [line('a')] }).padEnd(most, ' ');
+    const headers = { 'content-type': 'application/json' };
+    const put = await app.inject({ method: 'PUT', url: '/api/drawings', headers, payload });
+    await app.close();
+    expect(put.statusCode).toBe(200);
+    expect(fileOf(dataDir).symbols['A:B']).toHaveLength(1);
   });
 });
 

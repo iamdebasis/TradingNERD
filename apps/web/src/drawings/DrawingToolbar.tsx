@@ -174,10 +174,11 @@ const PATTERN_SECTIONS: readonly ToolSection[] = [
 
 /**
  * The Forecasting and measurement tools' menu, in TradingView's order (the user's screenshot of
- * 28 December 2026): its Forecasting section, the Long and Short position (D9a), and its Measurers
- * (D6a: "With measurers, you can gauge time and date": Price range, Date range, Date and price
- * range; its Help Center, Drawing tools available on TradingView). The rest of its Forecasting
- * section and its Volume-based one, between the two, aren't here yet (docs/SPEC.md §4.58).
+ * 28 December 2026): its Forecasting section, the Long and Short position (D9a), the Position
+ * forecast, Bars pattern, Ghost feed and Sector (D9b), and its Measurers (D6a: "With measurers, you
+ * can gauge time and date": Price range, Date range, Date and price range; its Help Center, Drawing
+ * tools available on TradingView). Its Volume-based section, between the two, isn't here yet
+ * (docs/SPEC.md §4.58).
  */
 const FORECAST_SECTIONS: readonly ToolSection[] = [
   { name: 'Forecasting', tools: FORECASTING_TOOLS },
@@ -211,7 +212,7 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
  * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (its Fibonacci section's
  * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the patterns (the chart patterns, D8a;
  * the Elliott waves, D8b; the cycles, D8c), the forecasting and measurement tools (the Long and
- * Short position, D9a; the Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a
+ * Short position, D9a; the four after them, D9b; the Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a
  * to D4c) and the annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost, D5c),
  * each group's button holding its last choice and a tab opening its menu; the Icons group (D5d1),
  * its button placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom

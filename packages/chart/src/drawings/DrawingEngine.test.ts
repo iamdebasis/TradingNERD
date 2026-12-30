@@ -2,6 +2,7 @@ import {
   type Bar,
   CYCLE_TOOLS,
   type CycleTool,
+  copyStyle,
   type Drawing,
   type DrawingPoint,
   type DrawingStyle,
@@ -9,16 +10,19 @@ import {
   type DrawingTool,
   defaultDrawingStyle,
   ELLIOTT_TOOLS,
-  FORECASTING_TOOLS,
   GANN_ARCS,
   GANN_FANS,
   GANN_TOOLS,
   gannName,
+  ghostAverage,
   MAX_DRAWING_POINTS,
   newDrawing,
   newGlyph,
   newImageDrawing,
+  newPatternDrawing,
   PATTERN_TOOLS,
+  type PatternBar,
+  POSITION_TOOLS,
   type PositionTool,
   type Resolution,
   removedFrom,
@@ -26,6 +30,7 @@ import {
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type AlertMark, STOPPED_MARK_COLOR } from './alertMark';
+import type { PatternParts } from './barsPattern';
 import type { CycleParts } from './cycles';
 import {
   DrawingEngine,
@@ -34,6 +39,9 @@ import {
   type PointerInput,
   type ZoomArea,
 } from './DrawingEngine';
+import type { ForecastParts } from './forecast';
+import type { GhostParts } from './ghostFeed';
+import type { SectorParts } from './sector';
 import { edgeHandle } from './table';
 
 const T0 = 1_700_000_000;
@@ -6060,7 +6068,7 @@ describe('the Long position and the Short position (D9a)', () => {
     it('takes one click: 15% of the bars in view wide, each level 20% of their prices away', () => {
       // 80 bars in view, bars 0 to 79; one of them reaches from 150 to 250.
       host.series = flat({ 50: { high: 250, low: 150 } });
-      for (const tool of FORECASTING_TOOLS) {
+      for (const tool of POSITION_TOOLS) {
         engine.setSettings({ tool });
         click(105, 300);
         const placed = lastEdit().at(-1);
@@ -6454,5 +6462,521 @@ describe('the Long position and the Short position (D9a)', () => {
     engine.setDrawings([position()]);
     engine.setAlertMarks([{ drawing: 'p', level: null, state: 'active', title: '' }]);
     expect(engine.alertMarksOn(0)).toMatchObject([{ x: 188, y: 300, color: '#F23645' }]);
+  });
+});
+
+describe('the Position forecast, the Bars pattern, the Ghost feed and the Sector (D9b)', () => {
+  type Parts = {
+    'position-forecast': ForecastParts;
+    'bars-pattern': PatternParts;
+    'ghost-feed': GhostParts;
+    sector: SectorParts;
+  };
+  const shapeOn = (id: string) => {
+    const shape = engine.shapes(0).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn’t shown`);
+    return shape;
+  };
+  const partsOf = <T extends keyof Parts>(id: string, tool: T): Parts[T] => {
+    const { forecasting } = shapeOn(id);
+    if (forecasting?.tool !== tool) throw new Error(`no ${tool}`);
+    return forecasting as Parts[T];
+  };
+  const inBars = (drawing?: Drawing) =>
+    drawing?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+  const placed = () => lastEdit().at(-1) as Drawing;
+  const choose = (tool: DrawingTool) => engine.setSettings({ tool });
+  /** Bars i to j as a pattern copies them. */
+  const copied = (from: number, to: number): PatternBar[] =>
+    BARS.slice(from, to + 1).map(({ open, high, low, close }) => [open, high, low, close]);
+  const FOUR = ['position-forecast', 'bars-pattern', 'ghost-feed', 'sector'] as const;
+
+  it('are on the price pane alone, but for the Sector, which is on any', () => {
+    for (const tool of FOUR) {
+      choose(tool);
+      click(105, 100, { pane: 1 });
+      expect(engine.debug().placing?.tool ?? null).toBe(tool === 'sector' ? 'sector' : null);
+      engine.cancel();
+    }
+    expect(edits).toHaveLength(0);
+  });
+
+  it('have no 45° from Shift, and take the magnet', () => {
+    choose('position-forecast');
+    click(105, 300);
+    click(405, 340, { shift: true });
+    expect(inBars(placed())).toEqual([
+      [10, 200],
+      [40, 160],
+    ]);
+    engine.setSettings({ tool: 'position-forecast', magnetOn: true, magnet: 'strong' });
+    // Bar 10's high is 120, bar 40's low 130.
+    click(105, 381);
+    click(405, 372);
+    expect(inBars(placed())).toEqual([
+      [10, 120],
+      [40, 130],
+    ]);
+  });
+
+  describe('a Position forecast', () => {
+    /** From bar 20 at 200 to a bar at a price. */
+    const forecast = (bar: number, price: number) =>
+      given('f', 'position-forecast', [
+        [20, 200],
+        [bar, price],
+      ]);
+
+    it('takes two clicks, following the pointer after the first, its labels with it', () => {
+      choose('position-forecast');
+      engine.pointerDown(input(105, 300));
+      // Both its points in one place yet: only their handles.
+      expect(shapeOn('preview').forecasting).toBeNull();
+      expect(shapeOn('preview').handles).toHaveLength(2);
+      engine.pointerUp(input(105, 300));
+      engine.pointerMove(input(305, 250), false);
+      const { target } = partsOf('preview', 'position-forecast');
+      expect(target.texts[0]?.text).toBe('50 (25.00%) in 20m');
+      expect(edits).toHaveLength(0);
+      click(405, 240);
+      expect(inBars(placed())).toEqual([
+        [10, 200],
+        [40, 260],
+      ]);
+      expect(engine.selection()).toEqual([placed().id]);
+      expect(toolDone).toBe(1);
+    });
+
+    it('says whether its target date’s own bar closed at the target or past it', () => {
+      const result = (bar: number, price: number) => {
+        engine.setDrawings([forecast(bar, price)]);
+        return partsOf('f', 'position-forecast').verdict?.result ?? null;
+      };
+      // Bar 60 closes at 165, bar 61 at 166; falling from 200.
+      expect(result(60, 165)).toBe('success');
+      expect(result(60, 166)).toBe('success');
+      expect(result(60, 164.9)).toBe('failure');
+      // Bars before it closed lower: only its own counts (as TradingView's, SPEC §4.59).
+      expect(result(61, 165)).toBe('failure');
+      expect(result(99, 204)).toBe('success');
+      expect(result(99, 205)).toBe('failure');
+      expect(result(100, 204)).toBeNull();
+    });
+
+    it('goes by the bar that holds its target’s time on another interval, live bars with it', () => {
+      const between = forecast(60, 165);
+      between.points = [between.points[0] as DrawingPoint, { time: at(60) + 30, price: 165 }];
+      engine.setDrawings([between]);
+      expect(partsOf('f', 'position-forecast').verdict?.result).toBe('success');
+      engine.setDrawings([forecast(99, 204)]);
+      expect(partsOf('f', 'position-forecast').verdict?.result).toBe('success');
+      host.series = [...BARS.slice(0, 99), { ...(BARS[99] as Bar), close: 203 }];
+      engine.barsChanged();
+      expect(partsOf('f', 'position-forecast').verdict?.result).toBe('failure');
+    });
+
+    it('takes the first bar after a time in closed hours, never one before its date', () => {
+      // A day's gap after bar 59, as a stock's night: bar 60 closes at 165, bar 59 at 164.
+      const night = BARS.map((bar, i) => (i < 60 ? bar : { ...bar, time: bar.time + 86_400 }));
+      const result = () => {
+        engine.barsChanged();
+        return partsOf('f', 'position-forecast').verdict?.result ?? null;
+      };
+      const target = forecast(60, 164.5);
+      target.points = [target.points[0] as DrawingPoint, { time: at(60) + 40_000, price: 164.5 }];
+      engine.setDrawings([target]);
+      host.series = night;
+      expect(result()).toBe('failure');
+      // Before that morning's first bar there's nothing to say yet.
+      host.series = night.slice(0, 60);
+      expect(result()).toBeNull();
+      // Inside a bar's own minute it's that bar's.
+      target.points = [target.points[0] as DrawingPoint, { time: at(59) + 59, price: 164.5 }];
+      engine.setDrawings([{ ...target }]);
+      expect(result()).toBe('success');
+    });
+
+    it('has no result before the first bar there is', () => {
+      const early = given('f', 'position-forecast', [
+        [-30, 200],
+        [-10, 150],
+      ]);
+      engine.setDrawings([early]);
+      expect(partsOf('f', 'position-forecast').verdict).toBeNull();
+    });
+
+    it('writes a stock’s change of under a dollar with four decimals', () => {
+      const change = (price: number) => {
+        engine.setDrawings([forecast(60, price)]);
+        return partsOf('f', 'position-forecast').target.texts[0]?.text;
+      };
+      host.shares = true;
+      expect(change(200.0694)).toBe('0.0694 (0.03%) in 40m');
+      expect(change(199.5)).toBe('−0.5000 (−0.25%) in 40m');
+      expect(change(198.5)).toBe('-1.5 (−0.75%) in 40m');
+      host.shares = false;
+      expect(change(199.5)).toBe('-0.5 (−0.25%) in 40m');
+    });
+
+    it('is taken by its curve and its labels, and marks both its points on the axes', () => {
+      engine.setDrawings([forecast(60, 165)]);
+      const { source } = partsOf('f', 'position-forecast');
+      const { left, top } = source.box;
+      expect(engine.hitTest(0, left + 5, top + 5)).toEqual({ id: 'f', handle: null });
+      expect(engine.hitTest(0, 250, 300)).toEqual({ id: 'f', handle: null });
+      expect(engine.hitTest(0, 300, 330)).toBeNull();
+      const shape = shapeOn('f');
+      expect(shape.axisLabels).toBe(true);
+      expect(shape.axis.map(({ x, y }) => [x, y])).toEqual([
+        [205, 300],
+        [605, 335],
+      ]);
+    });
+
+    it('has either point dragged, and all of it moved', () => {
+      engine.setDrawings([forecast(60, 165)]);
+      click(250, 300);
+      drag([605, 335], [655, 320]);
+      expect(inBars(placed())?.[1]).toEqual([65, 180]);
+      drag([250, 300], [270, 290]);
+      expect(inBars(placed())).toEqual([
+        [22, 210],
+        [67, 190],
+      ]);
+    });
+  });
+
+  describe('a Bars pattern', () => {
+    it('copies the bars from its first click’s to its second’s, its first high where it was clicked', () => {
+      choose('bars-pattern');
+      engine.pointerDown(input(105, 300));
+      engine.pointerUp(input(105, 300));
+      engine.pointerMove(input(145, 200), false);
+      // While it's placed: a line down the pane at each bar, and one between the clicks.
+      expect(partsOf('preview', 'bars-pattern').guides).toEqual({
+        xs: [105, 145],
+        join: [
+          { x: 105, y: 300 },
+          { x: 145, y: 200 },
+        ],
+        height: 500,
+      });
+      click(145, 200);
+      const drawing = placed();
+      expect(drawing.bars).toEqual(copied(10, 14));
+      // Bar 10's high 120 at 200, bar 14's low 104: 16 under it.
+      expect(inBars(drawing)).toEqual([
+        [10, 200],
+        [14, 184],
+      ]);
+      const { bars } = partsOf(drawing.id, 'bars-pattern');
+      expect(bars.map(({ x }) => x)).toEqual([105, 115, 125, 135, 145]);
+      // Each 80 over its own bar.
+      expect(bars[0]).toEqual({ x: 105, top: 300, bottom: 320 });
+      expect(toolDone).toBe(1);
+    });
+
+    it('placed from right to left keeps its order, and the bar clicked first its place (ours)', () => {
+      choose('bars-pattern');
+      click(145, 200);
+      click(105, 480);
+      const drawing = placed();
+      expect(drawing.bars).toEqual(copied(10, 14));
+      expect(inBars(drawing)).toEqual([
+        [10, 316],
+        [14, 300],
+      ]);
+    });
+
+    it('stays on bars there are, and is nothing of one bar alone', () => {
+      choose('bars-pattern');
+      host.shift = -500;
+      click(405, 300);
+      engine.pointerMove(input(705, 300), false);
+      // Bar 99, the last, at 495 now; the pointer is at bar 120.
+      expect(partsOf('preview', 'bars-pattern').guides?.xs).toEqual([405, 495]);
+      click(705, 300);
+      expect(placed().bars).toEqual(copied(90, 99));
+      choose('bars-pattern');
+      click(205, 300);
+      click(205, 250);
+      expect(edits).toHaveLength(1);
+    });
+
+    it('starts in its last one’s look and Mode, on its own scale on a logarithmic one', () => {
+      const look = defaultDrawingStyle('bars-pattern');
+      look.color = '#FF0000';
+      look.pattern.mode = 'close';
+      const make = (log: boolean) => {
+        host.log = log;
+        engine = new DrawingEngine(host, {
+          onEdit: (drawings) => edits.push(drawings),
+          newId: () => 'b',
+          styleOf: () => look,
+        });
+        choose('bars-pattern');
+        click(105, 300);
+        click(145, 200);
+        return placed();
+      };
+      const plain = make(false);
+      expect(plain.style.color).toBe('#FF0000');
+      // Closes 115 and 119.
+      expect(inBars(plain)?.[1]).toEqual([14, 204]);
+      expect(partsOf('b', 'bars-pattern').line).toHaveLength(5);
+      expect(make(true).points[1]?.price).toBeCloseTo((200 * 119) / 115, 9);
+    });
+
+    it('keeps its bars as it’s moved, stretched, cloned and the chart’s change', () => {
+      const drawing = newPatternDrawing('b', copied(10, 14), [
+        { time: at(10), price: 200 },
+        { time: at(14), price: 0 },
+      ]);
+      engine.setDrawings([drawing]);
+      click(105, 310);
+      drag([145, 316], [225, 336]);
+      expect(inBars(placed())).toEqual([
+        [10, 200],
+        [22, 164],
+      ]);
+      expect(placed().bars).toBe(drawing.bars);
+      const { bars } = partsOf('b', 'bars-pattern');
+      expect(bars.map(({ x }) => x)).toEqual([105, 135, 165, 195, 225]);
+      drag([105, 330], [205, 270], { mod: true });
+      const clone = placed();
+      expect(clone.id).not.toBe('b');
+      expect(clone.bars).toEqual(drawing.bars);
+      // Other bars on the chart, the first five gone: the pattern's stay, 50 px further left.
+      host.series = BARS.slice(5).map((bar) => ({ ...bar, high: bar.high + 50 }));
+      engine.barsChanged();
+      const after = partsOf('b', 'bars-pattern').bars;
+      expect(after).toEqual(bars.map((bar) => ({ ...bar, x: bar.x - 50 })));
+    });
+
+    it('is taken by its bars alone, and marks both its points on the axes', () => {
+      const wide = newPatternDrawing('b', copied(10, 11), [
+        { time: at(10), price: 200 },
+        { time: at(30), price: 0 },
+      ]);
+      engine.setDrawings([wide]);
+      expect(engine.hitTest(0, 105, 310)).toEqual({ id: 'b', handle: null });
+      expect(engine.hitTest(0, 200, 310)).toBeNull();
+      expect(shapeOn('b').axis.map(({ x }) => x)).toEqual([105, 305]);
+    });
+  });
+
+  describe('a Ghost feed', () => {
+    const feed = (points: [number, number][]) => given('g', 'ghost-feed', points);
+    const barsOf = (id: string) =>
+      partsOf(id, 'ghost-feed').candles.map(({ x }) => (x - 5 - host.shift) / 10);
+
+    it('takes a click a point, its candles as they’ll be, and ends at a double-click', () => {
+      choose('ghost-feed');
+      click(105, 300);
+      engine.pointerMove(input(155, 280), false);
+      expect(barsOf('preview')).toEqual([10, 11, 12, 13, 14]);
+      const before = partsOf('preview', 'ghost-feed').candles;
+      click(155, 280);
+      engine.pointerMove(input(185, 320), false);
+      // The leg placed keeps its candles while the next is drawn.
+      expect(partsOf('preview', 'ghost-feed').candles.slice(0, 5)).toEqual(before);
+      click(185, 320);
+      const all = partsOf('preview', 'ghost-feed').candles;
+      click(185, 320);
+      expect(inBars(placed())).toEqual([
+        [10, 200],
+        [15, 220],
+        [18, 180],
+      ]);
+      expect(partsOf(placed().id, 'ghost-feed').candles).toEqual(all.slice(0, 8));
+      expect(toolDone).toBe(1);
+    });
+
+    it('ends at Escape or a right-click too, as a Path (ours), and is nothing of one point', () => {
+      for (const end of [() => engine.cancel(), () => engine.rightClick()]) {
+        choose('ghost-feed');
+        click(105, 300);
+        click(155, 280);
+        engine.pointerMove(input(300, 100), false);
+        end();
+        expect(inBars(placed())).toHaveLength(2);
+      }
+      const count = edits.length;
+      choose('ghost-feed');
+      click(105, 300);
+      engine.cancel();
+      expect(edits).toHaveLength(count);
+    });
+
+    it('takes the chart’s own average range, whatever the last one’s was, its look the last one’s', () => {
+      const look = defaultDrawingStyle('ghost-feed');
+      look.ghost.averageHL = 7;
+      look.ghost.variance = 10;
+      look.ghost.up = '#111111';
+      engine = new DrawingEngine(host, {
+        onEdit: (drawings) => edits.push(drawings),
+        newId: () => 'g',
+        styleOf: () => look,
+      });
+      host.tick = 0.5;
+      choose('ghost-feed');
+      click(105, 300);
+      click(155, 280);
+      engine.cancel();
+      // Every bar here is 20 high, a tick a half.
+      expect(ghostAverage(BARS, 0.5)).toBe(40);
+      expect(placed().style.ghost).toMatchObject({ averageHL: 40, variance: 10, up: '#111111' });
+      const heights = partsOf('g', 'ghost-feed').candles.map(({ low, high }) => low - high);
+      for (const height of heights) expect(Math.abs(height - 20)).toBeLessThanOrEqual(1);
+    });
+
+    it('keeps its candles as a point is dragged, all of it moved, cloned, and bars come', () => {
+      const drawing = feed([
+        [10, 200],
+        [20, 200],
+      ]);
+      engine.setDrawings([drawing]);
+      const shapes = (id = 'g') =>
+        partsOf(id, 'ghost-feed').candles.map((candle) => {
+          const { low, high, open, close } = candle;
+          return [low - high, low - open, low - close].map((v) => Math.round(v * 1e6) / 1e6);
+        });
+      const were = shapes();
+      expect(were).toHaveLength(10);
+      click(150, 300);
+      drag([205, 300], [255, 300]);
+      expect(shapes().slice(0, 10)).toEqual(were);
+      expect(shapes()).toHaveLength(15);
+      drag([150, 300], [170, 260]);
+      expect(shapes().slice(0, 10)).toEqual(were);
+      drag([170, 260], [270, 200], { mod: true });
+      expect(placed().id).not.toBe('g');
+      expect(shapes(placed().id).slice(0, 10)).toEqual(were);
+      host.series = BARS.slice(0, 50);
+      engine.barsChanged();
+      expect(shapes().slice(0, 10)).toEqual(were);
+    });
+
+    it('shows only the band its points span on the axes, and is taken by its line and candles', () => {
+      const drawing = feed([
+        [10, 200],
+        [30, 100],
+      ]);
+      drawing.style.ghost.averageHL = 4000;
+      engine.setDrawings([drawing]);
+      expect(shapeOn('g').axisLabels).toBe(false);
+      expect(engine.hitTest(0, 205, 351)).toEqual({ id: 'g', handle: null });
+      const [candle] = partsOf('g', 'ghost-feed').candles;
+      const { x = 0, high = 0 } = candle ?? {};
+      expect(engine.hitTest(0, x, high + 1)).toEqual({ id: 'g', handle: null });
+      expect(engine.hitTest(0, 205, 450)).toBeNull();
+    });
+  });
+
+  describe('a Sector', () => {
+    const sector = () =>
+      given('s', 'sector', [
+        [20, 300],
+        [40, 300],
+        [20, 100],
+      ]);
+
+    it('takes three clicks: its centre, its radius, then how far round, its third on the arc', () => {
+      choose('sector');
+      click(205, 200);
+      engine.pointerMove(input(405, 200), false);
+      // Its first side alone, in its own look, until its second point is down.
+      const line = shapeOn('preview');
+      expect(line.forecasting).toBeNull();
+      expect(line.lines).toHaveLength(1);
+      expect(line.drawing.style.color).toBe('#9C9C9C');
+      click(405, 200);
+      engine.pointerMove(input(205, 480), false);
+      const { arc, points } = partsOf('preview', 'sector');
+      expect([arc.rx, arc.ry]).toEqual([200, 200]);
+      expect(points[2]).toEqual({ x: 205, y: 400 });
+      click(205, 480);
+      expect(inBars(placed())).toEqual([
+        [20, 300],
+        [40, 300],
+        [20, 100],
+      ]);
+      expect(engine.debug().placing).toBeNull();
+    });
+
+    it('keeps its third point on the arc as any of its points is dragged', () => {
+      engine.setDrawings([sector()]);
+      click(300, 200);
+      drag([405, 200], [305, 200]);
+      expect(inBars(placed())).toEqual([
+        [20, 300],
+        [30, 300],
+        [20, 200],
+      ]);
+      // Its third round the arc: as far out, whatever the pointer's distance.
+      drag([205, 300], [5, 200]);
+      const [, , third] = placed().points;
+      expect((third?.price ?? 0) - 300).toBeCloseTo(0, 9);
+      expect(((third?.time ?? 0) - T0) / STEP).toBe(10);
+    });
+
+    it('is taken by its border before what’s behind, and by its background after every line', () => {
+      const line = given('l', 'trend-line', [
+        [25, 280],
+        [45, 260],
+      ]);
+      engine.setDrawings([line, sector()]);
+      expect(engine.hitTest(0, 300, 203)).toEqual({ id: 's', handle: null });
+      // The line's behind it, but a background comes after every line.
+      expect(engine.hitTest(0, 275, 222)).toEqual({ id: 'l', handle: null });
+      expect(engine.hitTest(0, 250, 300)).toEqual({ id: 's', handle: null });
+      expect(engine.hitTest(0, 380, 380)).toBeNull();
+    });
+  });
+
+  it('are chosen by a box drawn over them, and by none of it beside them', () => {
+    const pattern = newPatternDrawing('b', copied(10, 14), [
+      { time: at(10), price: 200 },
+      { time: at(14), price: 0 },
+    ]);
+    const drawings = [
+      given('f', 'position-forecast', [
+        [40, 400],
+        [60, 350],
+      ]),
+      pattern,
+      given('g', 'ghost-feed', [
+        [20, 60],
+        [30, 60],
+      ]),
+      given('s', 'sector', [
+        [60, 200],
+        [70, 200],
+        [60, 100],
+      ]),
+    ];
+    engine.setDrawings(drawings);
+    const boxed = (from: [number, number], to: [number, number]) => {
+      engine.pointerDown(input(790, 490));
+      engine.pointerUp(input(790, 490));
+      drag(from, to, { mod: true });
+      return engine.selection();
+    };
+    expect(boxed([470, 60], [500, 110])).toEqual(['f']);
+    expect(boxed([100, 290], [120, 330])).toEqual(['b']);
+    expect(boxed([240, 430], [260, 450])).toEqual(['g']);
+    expect(boxed([590, 325], [640, 335])).toEqual(['s']);
+    expect(boxed([330, 200], [390, 280])).toEqual([]);
+  });
+
+  it('keep their settings and candles when a style is given back whole', () => {
+    const drawing = given('g', 'ghost-feed', [
+      [10, 200],
+      [20, 200],
+    ]);
+    engine.setDrawings([drawing]);
+    const were = partsOf('g', 'ghost-feed').candles;
+    engine.setDrawings([{ ...drawing, style: copyStyle(drawing.style) }]);
+    expect(partsOf('g', 'ghost-feed').candles).toEqual(were);
   });
 });

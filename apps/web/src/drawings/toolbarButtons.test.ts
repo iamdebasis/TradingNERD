@@ -5,12 +5,12 @@ import {
   ELLIOTT_TOOLS,
   FIB_ROUND_TOOLS,
   FIB_TOOLS,
-  FORECASTING_TOOLS,
   GANN_TOOLS,
   MAX_TABLE_ROWS,
   newDrawing,
   newImageDrawing,
   PATTERN_TOOLS,
+  POSITION_TOOLS,
   TABLE_COLUMN_WIDTH,
   TOOL_POINTS,
 } from '@tradingnerd/core';
@@ -35,10 +35,13 @@ const shown = (drawings: readonly Drawing[], typing: string | null = null) => {
     buttons.table && 'Add column to right',
     buttons.table && 'Add row below',
     buttons.lineColor && 'Line color',
+    buttons.pattern && 'Color',
     buttons.fill && 'Background color',
     buttons.text && 'Text color',
     buttons.position && 'Target color',
     buttons.position && 'Stop color',
+    buttons.sector && 'Background color 1',
+    buttons.sector && 'Background color 2',
     buttons.size !== null && 'Font size',
     buttons.width && 'Line thickness',
     buttons.lineStyle && 'Line style',
@@ -251,7 +254,7 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     // TradingView's toolbar on one: its blog's GIF of 29 November 2024, its video of 28 August
     // 2026.
     const own = ['Templates', 'Text color', 'Target color', 'Stop color'];
-    for (const tool of FORECASTING_TOOLS) {
+    for (const tool of POSITION_TOOLS) {
       expect(shown([make('a', tool)]), tool).toEqual(own);
     }
     const [long, short] = [make('a', 'long-position'), make('b', 'short-position')];
@@ -266,6 +269,34 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     // With another tool among them, what the two share.
     expect(shown([long, make('c', 'rectangle')])).not.toContain('Target color');
     expect(toolbarButtons([make('c', 'rectangle')], null).position).toBeNull();
+  });
+
+  it('gives a Bars pattern its color, a Ghost feed nothing, a Sector two and its thickness (D9b)', () => {
+    // Its Help Center's images of 2025, a video's still, and videos' stills of 2023 and 2025; a
+    // Position forecast's isn't seen (provisional: SPEC §11).
+    const own = {
+      'position-forecast': ['Line color', 'Line thickness'],
+      'bars-pattern': ['Color'],
+      'ghost-feed': [],
+      sector: ['Background color 1', 'Background color 2', 'Line thickness'],
+    } as const;
+    for (const [tool, buttons] of Object.entries(own)) {
+      const names = shown([make('a', tool as DrawingTool)]);
+      expect(names, tool).toEqual(['Templates', ...buttons]);
+      expect(toolbarButtons([make('a', tool as DrawingTool)], null).alert, tool).toBe(false);
+    }
+  });
+
+  it('shows Sectors’ and patterns’ colors of their own only with one another (D9b)', () => {
+    const [a, b] = [make('a', 'sector'), make('b', 'sector')];
+    b.style.sector.to = '#FF000033';
+    expect(toolbarButtons([a, b], null).sector).toEqual({
+      from: { value: '#2962FF33', mixed: false },
+      to: { value: '#9C27B033', mixed: true },
+    });
+    // With a line among them, what they share: its border's color and thickness.
+    const mixed = [a, make('p', 'bars-pattern'), make('l', 'trend-line')];
+    expect(shown(mixed)).toEqual(['Line color', 'Text color', 'Line thickness', 'Line style']);
   });
 
   it('gives a polyline its background and its line style, a brush its thickness alone', () => {

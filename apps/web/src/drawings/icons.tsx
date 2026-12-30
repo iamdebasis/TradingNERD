@@ -708,6 +708,63 @@ export function ShortPositionIcon() {
 }
 
 /*
+ * The Position forecast's, Bars pattern's, Ghost feed's and Sector's icons (D9b), traced from the
+ * same screenshot to a fifth of a px: candles as thin as their wicks; an arrow down to a dot beside
+ * two of them; a line through three between its two rings; a quarter of a circle between three.
+ */
+export function PositionForecastIcon() {
+  return (
+    <Icon>
+      <path
+        d="M7.5 6v6.5M6.5 12.5h2v7h-2zM7.5 19.5V22M14.5 5v5.5M13.5 10.5h2v8h-2zM14.5 18.5V21M21.5 5v6.5"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <path d="M21.5 14l-2.3-3h4.6z" fill="currentColor" stroke="none" />
+      <circle cx="21.5" cy="16.5" r="1.5" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function BarsPatternIcon() {
+  return (
+    <Icon>
+      <path
+        d="M6.5 6v6.5M5.5 12.5h2v7h-2zM6.5 19.5V22M11.5 11v2.5M10.5 13.5h2v3h-2zM11.5 16.5V24M16.5 5v5.5M15.5 10.5h2v8h-2zM16.5 18.5V21M21.5 7v4.5M20.5 11.5h2v5h-2zM21.5 16.5V19"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+    </Icon>
+  );
+}
+
+export function GhostFeedIcon() {
+  return (
+    <Icon>
+      <path
+        d="M8.5 9v4.5M7.5 13.5h2v5h-2zM8.5 18.5V21M13.5 6v4.5M12.5 10.5h2v5h-2zM13.5 15.5V20M18.5 3v5.5M17.5 8.5h2v8h-2zM18.5 16.5V19"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <path d="M4.4 17.7l3.1-1.2M9.5 15.6l3-1.2M14.5 13.6l3-1.2M19.5 11.5l3.1-1.2" />
+      <Point x={2.5} y={18.5} />
+      <Point x={24.5} y={9.5} />
+    </Icon>
+  );
+}
+
+export function SectorIcon() {
+  return (
+    <Icon>
+      <path d="M5.5 7.5v14M7.5 23.5h14M7.5 5.6A18 18 0 0 1 23.4 21.5" strokeLinecap="butt" />
+      <Point x={5.5} y={5.5} />
+      <Point x={5.5} y={23.5} />
+      <Point x={23.5} y={23.5} />
+    </Icon>
+  );
+}
+
+/*
  * The measurers' icons (D6a). The Price range's is traced from TradingView's own image of its
  * left toolbar at 2× (Help Center, Drawing tools available on TradingView, image 4, June 2025):
  * two lines a range apart, each ending in a ring at opposite sides, a filled arrow up between
@@ -1333,6 +1390,10 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'inside-pitchfork': InsidePitchforkIcon,
   'long-position': LongPositionIcon,
   'short-position': ShortPositionIcon,
+  'position-forecast': PositionForecastIcon,
+  'bars-pattern': BarsPatternIcon,
+  'ghost-feed': GhostFeedIcon,
+  sector: SectorIcon,
   'price-range': PriceRangeIcon,
   'date-range': DateRangeIcon,
   'date-price-range': DatePriceRangeIcon,

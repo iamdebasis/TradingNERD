@@ -482,26 +482,21 @@ test('places a spiral with two clicks, its second point on its curve a whole tur
   ]);
 });
 
-test('is taken by its rings, never by a band between them, and moved by them', async ({
-  page,
-  market,
-}) => {
-  const made = await withDrawings(page, market, async (at) => [
-    await circles(page, at),
-    await arcs(page, at),
-    await wedge(page, at),
-  ]);
-  for (const id of ['circles', 'arcs', 'wedge']) {
-    // Each on its own: the others hidden.
-    market.drawings.set(
-      SYMBOL,
-      (market.drawings.get(SYMBOL) ?? []).map((d) => ({ ...d, hidden: d.id !== id })),
-    );
-    await page.reload();
-    await openChart(page);
-    await expect.poll(async () => (await debugOf(page)).shapes.map((s) => s.id)).toEqual([id]);
+// A test each, with its drawing alone. One test for the three set the next one up right after an edit:
+// when the answer to that edit's save hadn't reached the page yet, the page sent the edit again as it
+// closed (docs/SPEC.md §4.51), over what the test had just set (found 2026-12-30, §9).
+for (const [id, make] of [
+  ['circles', circles],
+  ['arcs', arcs],
+  ['wedge', wedge],
+] as const) {
+  test(`is taken by its rings, never by a band between them, and moved by them: ${id}`, async ({
+    page,
+    market,
+  }) => {
+    const { origin } = await withDrawings(page, market, async (at) => [await make(page, at)]);
     const shape = await shapeOf(page, id);
-    const onPage = (p: Pt): Pt => ({ x: made.origin.x + p.x, y: made.origin.y + p.y });
+    const onPage = (p: Pt): Pt => ({ x: origin.x + p.x, y: origin.y + p.y });
     const [inner, outer] = id === 'wedge' ? shape.arcs.slice(4) : shape.arcs.slice(5);
     if (!inner || !outer) throw new Error('No rings');
     // Off its trend line, its labels and its sides.
@@ -509,13 +504,13 @@ test('is taken by its rings, never by a band between them, and moved by them', a
     const [a, b] = [onArc(inner, turn), onArc(outer, turn)];
     await clickAt(page, onPage({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }));
     expect((await debugOf(page)).selection, `${id}'s band`).toEqual([]);
-    const before = (await drawingsOf(page)).find((drawing) => drawing.id === id)?.points;
+    const before = (await drawingsOf(page))[0]?.points;
     await clickAt(page, onPage(b));
     await expect.poll(async () => (await debugOf(page)).selection, id).toEqual([id]);
     const from = onPage(b);
     await drag(page, from, { x: from.x - 60, y: from.y });
     // Every point by the same bars, at its own price.
-    const after = (await drawingsOf(page)).find((drawing) => drawing.id === id)?.points ?? [];
+    const after = (await drawingsOf(page))[0]?.points ?? [];
     const steps = after.map((point, i) => point.time - (before?.[i]?.time ?? 0));
     expect(new Set(steps).size, `${id} moved whole`).toBe(1);
     expect(steps[0], id).toBeLessThan(0);
@@ -523,9 +518,8 @@ test('is taken by its rings, never by a band between them, and moved by them', a
       expect(point.price, id).toBeCloseTo(before?.[i]?.price ?? 0, 6);
     }
     await expect.poll(() => savedOf(market, id)?.points[0]?.time).toBe(after[0]?.time);
-    await page.keyboard.press('Escape');
-  }
-});
+  });
+}
 
 test('is taken by the spiral’s curve and its ray, and turned the other way in its dialog', async ({
   page,

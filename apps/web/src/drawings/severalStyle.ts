@@ -13,6 +13,7 @@ import {
   isNoteTool,
   isPositionTool,
   recolorDrawing,
+  type SectorColors,
   TOOL_OPTIONS,
   withLineStyle,
   withLineWidth,
@@ -47,7 +48,9 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * a note whose toolbar has Line color, its line, marker, border or flag (`toolbarLine`; D5b);
  * every Fib tool, its levels (D7a, D7c, D7d), and every Gann tool, all its lines (D7e); a chart
  * pattern, its border (`toolbarLine`; D8a), an Elliott wave, its lines and labels, shown or not
- * (D8b), and a cycle, its lines (D8c). Which have a line style too: `hasLineStyle`.
+ * (D8b), and a cycle, its lines (D8c); a Position forecast, its curve (`toolbarLine`), a Bars
+ * pattern, its bars' color, and a Sector, its border, though a toolbar on it alone has no color for
+ * that (D9b). Which have a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -60,7 +63,9 @@ export function hasLine(tool: DrawingTool): boolean {
     options.showPrice ||
     options.showTime ||
     options.stats ||
-    options.toolbarLine
+    options.toolbarLine ||
+    tool === 'bars-pattern' ||
+    tool === 'sector'
   );
 }
 
@@ -81,7 +86,8 @@ export const hasWidth = (tool: DrawingTool) =>
  * Its line has a style to choose too (TOOL_OPTIONS' styledLine): every line's with a thickness
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
  * item 292), a chart pattern's (its dialogs' Border and its toolbars have none; D8a), an Elliott
- * wave's (neither its dialog nor its toolbar has one; D8b), and those whose toolbars have the
+ * wave's (neither its dialog nor its toolbar has one; D8b), a Position forecast's and a Sector's
+ * (the same; D9b), and those whose toolbars have the
  * thickness without the style: Cyclic lines (D8c), most Fib tools (D7a, D7c, D7d: a time zone's and
  * a speed resistance fan's have both) and the Gann tools but a box (D7e).
  */
@@ -282,6 +288,19 @@ export function withPositionColor(
       ...drawing,
       style: { ...style, position: { ...style.position, [which]: color } },
     };
+  });
+}
+
+/** One of a Sector's two background colors, at its centre and at its arc, on each Sector (D9b). */
+export function withSectorColor(
+  drawings: readonly Drawing[],
+  which: keyof SectorColors,
+  color: string,
+): Drawing[] {
+  return drawings.map((drawing) => {
+    if (drawing.tool !== 'sector') return drawing;
+    const { style } = drawing;
+    return { ...drawing, style: { ...style, sector: { ...style.sector, [which]: color } } };
   });
 }
 

@@ -14,7 +14,11 @@ import {
   type FibRoundTool,
   type FibTimeTool,
   type FibTool,
+  type ForecastingTool,
   type GannTool,
+  type GhostSettings,
+  ghostAverage,
+  ghostSeed,
   hasAnyPoints,
   isBrushTool,
   isClickTool,
@@ -26,6 +30,7 @@ import {
   isFibRoundTool,
   isFibTimeTool,
   isFibTool,
+  isForecastingTool,
   isGannTool,
   isGeometricTool,
   isIcon,
@@ -38,6 +43,7 @@ import {
   isPitchforkTool,
   isPositionTool,
   MAX_DRAWING_POINTS,
+  MAX_PATTERN_BARS,
   MAX_WRAP_WIDTH,
   MIN_WRAP_WIDTH,
   type NoteTool,
@@ -45,15 +51,19 @@ import {
   newDrawing,
   newDrawingId,
   newGlyph,
+  newPatternDrawing,
   newTable,
   type PatternGroupTool,
   type PositionLevels,
   type PositionRun,
   type PositionTool,
+  patternBar,
+  placedPattern,
   positionLevels,
   positionRun,
   positionSums,
   type Resolution,
+  resolutionDurationMs,
   SIGNPOST_POSITION,
   sameCell,
   settledPoints,
@@ -64,6 +74,7 @@ import {
   toolClicks,
   visibleOn,
 } from '@tradingnerd/core';
+import { formatPrice } from '../format';
 import {
   ALERT_MARK_HIT,
   type AlertMark,
@@ -72,6 +83,7 @@ import {
   levelMarkPlace,
   markColor,
 } from './alertMark';
+import { patternParts as barsPatternParts, patternGuides } from './barsPattern';
 import {
   disjointChannel,
   dragChannelHandle,
@@ -93,6 +105,13 @@ import {
   type PriceScale,
 } from './fibs';
 import { fibTimeParts, timeLevelTexts } from './fibTime';
+import { forecastParts, forecastWords } from './forecast';
+import {
+  type ForecastingParts,
+  forecastingTouches,
+  insideForecasting,
+  onForecasting,
+} from './forecasting';
 import { gannBox } from './gannBox';
 import { gannFan } from './gannFan';
 import { type GannMetrics, gannRatio, gannSquare } from './gannSquare';
@@ -110,6 +129,7 @@ import {
   segmentTouchesRect,
   snap45,
 } from './geometry';
+import { ghostParts } from './ghostFeed';
 import { type GlyphParts, glyphHandled, glyphParts, glyphTouches, onGlyph } from './glyph';
 import { type ImageParts, imageParts, imageResized, onImage } from './image';
 import { type MagnetMode, magnetPrice } from './magnet';
@@ -139,6 +159,7 @@ import {
 } from './positions';
 import { cutAround, type Measures, rangeParts, volumeBetween } from './ranges';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
+import { sectorParts } from './sector';
 import {
   curveBends,
   dragShapeHandle,
@@ -315,6 +336,12 @@ export interface DrawingHost {
   tickSize?(pane: number): number;
   /** The symbol counts in whole shares, as a position's Qty then does (D9a). */
   wholeShares?(): boolean;
+  /**
+   * A time as a Position forecast's labels write it on the chart's interval (D9b): "2024-01-12", or
+   * intraday "2026-05-10 21:55", with this many spaces between; a fake host may leave it out (the
+   * time in seconds, then).
+   */
+  dateText?(time: number, spaces: number): string;
   /**
    * What one unit of a position's account currency is worth in the symbol's (null for the
    * symbol's own), or null while that isn't known (D9a).
@@ -524,6 +551,12 @@ export interface PlacedShape {
   cycle: CycleParts | null;
   /** A position's zones, its trade's run and its labels (D9a); null for any other drawing. */
   position: PositionParts | null;
+  /**
+   * A Position forecast's curve, labels and result, a Bars pattern's bars or line (or its guides
+   * while it's placed), a Ghost feed's candles and lines, a Sector's slice (D9b); null for any other
+   * drawing.
+   */
+  forecasting: ForecastingParts | null;
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -593,6 +626,11 @@ interface Placing {
    * goes from it for the next (STROKE_STEP, doubled at each thinning); null for every other tool.
    */
   stroke: { last: Pt; step: number } | null;
+  /**
+   * What a Ghost feed's candles come from (D9b): its seed and the chart's average range, taken at
+   * its first press, so it's kept with the candles it was placed with; null for every other tool.
+   */
+  ghost: { seed: number; averageHL: number } | null;
 }
 
 interface Drag {
@@ -1908,7 +1946,9 @@ export class DrawingEngine {
     // labels, which are all there is to take of one with its lines off, and its "0" while it shows
     // (D8b; ours, provisional §11). A cycle's lines and the one that joins Cyclic lines' points,
     // never Time cycles' background, which goes through as the Fib tools' (D8c; ours, §11). A
-    // position's labels while they show, its zones taking a click as a rectangle's do (D9a).
+    // position's labels while they show, its zones taking a click as a rectangle's do (D9a). A
+    // Position forecast's curve and labels, a Bars pattern's bars or line, a Ghost feed's lines and
+    // candles, and a Sector's border, its background as a shape's (D9b; ours, provisional §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1936,6 +1976,7 @@ export class DrawingEngine {
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
+        (shape.forecasting !== null && insideForecasting(shape.forecasting, at)) ||
         (shape.fillsTakeClicks && shape.fills.some((fill) => insidePolygon(at, fill.points))) ||
         (shape.image !== null && onImage(shape.image, at))
       ) {
@@ -2039,6 +2080,14 @@ export class DrawingEngine {
     return { ...drawing, style };
   }
 
+  /** A new Ghost feed with the candles it was placed with (D9b); any other drawing as it is. */
+  private ghosted(drawing: Drawing, { ghost }: Pick<Placing, 'ghost'>): Drawing {
+    if (drawing.tool !== 'ghost-feed' || !ghost) return drawing;
+    const { style } = drawing;
+    const settings: GhostSettings = { ...style.ghost, averageHL: ghost.averageHL };
+    return { ...drawing, seed: ghost.seed, style: { ...style, ghost: settings } };
+  }
+
   /** A new emoji's or icon's glyph: the one last picked, if the lists have it. */
   private pickedGlyph(tool: DrawingTool, glyph: DrawingGlyph): DrawingGlyph {
     const { emoji, icon } = this.settings;
@@ -2102,6 +2151,8 @@ export class DrawingEngine {
       (shape.cycle !== null && cycleTouches(shape.cycle, rect)) ||
       // A position's box (D9a).
       (shape.position !== null && rectsMeet(shape.position.box, rect)) ||
+      // A forecast's curve or labels, a pattern's bars, a feed's candles or lines, a Sector (D9b).
+      (shape.forecasting !== null && forecastingTouches(shape.forecasting, rect)) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -2434,7 +2485,10 @@ export class DrawingEngine {
     if (isPositionTool(tool)) {
       return this.newOf(PREVIEW_ID, tool, this.positionPlaced(placing, tool), key);
     }
-    if (index >= points.length - 1) return this.newOf(PREVIEW_ID, tool, points, key);
+    // A Bars pattern shows only where its bars will come from (D9b): it has none until it's placed.
+    if (index >= points.length - 1) {
+      return this.ghosted(this.newOf(PREVIEW_ID, tool, points, key), placing);
+    }
     // A Fib tool's first line in its own look (fibs.ts, fibTime.ts, pitchfan.ts, fibRound.ts). The
     // Gann tools have two points, so they show whole from their first click, as TradingView's do
     // (a video's stills of a square being placed, April 2026; D7e).
@@ -2488,6 +2542,7 @@ export class DrawingEngine {
       startLabel: null,
       cycle: null,
       position: null,
+      forecasting: null,
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2512,6 +2567,7 @@ export class DrawingEngine {
     if (isGannTool(tool)) return own ? this.gannShape(shape, tool) : null;
     if (isCycleTool(tool)) return own ? this.cycleShape(shape, tool) : null;
     if (isPositionTool(tool)) return own ? this.positionShape(shape, tool) : null;
+    if (isForecastingTool(tool)) return own ? this.forecastingShape(shape, tool) : null;
     if (isPatternGroupTool(tool)) return own ? this.patternShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -2868,6 +2924,124 @@ export class DrawingEngine {
         color: opaque(settings.stopColor),
       },
     ];
+    return shape;
+  }
+
+  /**
+   * A Position forecast, a Bars pattern, a Ghost feed or a Sector (D9b) on its own pane, each laid
+   * out by its own module. With its points still in one place as it's placed, only its handles.
+   */
+  private forecastingShape(
+    shape: PlacedShape,
+    tool: Exclude<ForecastingTool, PositionTool>,
+  ): PlacedShape | null {
+    if (shape.points.some((point) => point === null)) return null;
+    const points = shape.points as Pt[];
+    const { drawing, size } = shape;
+    shape.handles = points.map((at, point) => ({ ...at, point, square: false }));
+    // A Ghost feed's points show on the axes as the band they span (its Help Center's images).
+    if (tool === 'ghost-feed') shape.axisLabels = false;
+    const pattern = tool === 'bars-pattern';
+    if (!pattern && drawing.id === PREVIEW_ID && degenerate(tool, drawing.points)) return shape;
+    if (tool === 'position-forecast') return this.forecastShape(shape, points);
+    if (tool === 'ghost-feed') return this.ghostShape(shape, points);
+    if (pattern) return this.barsPatternShape(shape, points);
+    const [p1, p2, p3] = points;
+    if (!p1 || !p2 || !p3) return null;
+    const parts = sectorParts([p1, p2, p3], drawing.style, size, this.barSpacing());
+    shape.forecasting = parts;
+    shape.handles = parts.points.map((at, point) => ({ ...at, point, square: false }));
+    return shape;
+  }
+
+  /** A Position forecast (forecast.ts), with its result once its target date has a bar. */
+  private forecastShape(shape: PlacedShape, points: readonly Pt[]): PlacedShape | null {
+    const { drawing, pane, size } = shape;
+    const [from, to] = points;
+    const [source, target] = drawing.points;
+    if (!from || !to || !source || !target) return null;
+    const price = (value: number) => this.priceText(pane, value);
+    // A stock under a dollar has four decimals on TradingView, and a change of less than one too:
+    // "0.0694 (0.49%)" between 14.24 and 14.31 (INR, a video's still of January 2026; §4.59).
+    const stock = this.host.wholeShares?.() ?? false;
+    const changed = (value: number) =>
+      stock && Math.abs(value) < 1 ? formatPrice(value, 4) : price(value);
+    const date = (time: number, spaces: number) =>
+      this.host.dateText?.(time, spaces) ?? String(time);
+    shape.forecasting = forecastParts(
+      {
+        points: [from, to],
+        anchors: [source, target],
+        close: this.closeOn(target.time),
+        size,
+        style: drawing.style,
+        family: this.family(),
+        measure: this.measure,
+      },
+      forecastWords(source, target, price, changed, date),
+    );
+    return shape;
+  }
+
+  /**
+   * The close of the bar that holds a time, as a longer interval's holds a shorter one's; for a time
+   * in hours with no bar, as a stock's closed ones, the first bar after it, never one before its
+   * date. Null while there's no such bar, ahead of the last or before the first.
+   */
+  private closeOn(time: number): number | null {
+    const { times } = this.timeMap();
+    const first = times[0];
+    if (first === undefined || time < first) return null;
+    const bar = wholeBar(this.logicalOf(time), Math.floor);
+    const start = times[bar];
+    if (start === undefined) return null;
+    const resolution = this.host.resolution();
+    const long = resolution && resolutionDurationMs(resolution);
+    const past = long !== null && time >= start + long / 1000;
+    return this.host.bars()[past ? bar + 1 : bar]?.close ?? null;
+  }
+
+  /** A Bars pattern (barsPattern.ts), or the guides it's placed by while it has no bars yet. */
+  private barsPatternShape(shape: PlacedShape, points: readonly Pt[]): PlacedShape | null {
+    const { drawing, pane, size } = shape;
+    const { style, bars } = drawing;
+    const [from, to] = points;
+    const [first, last] = drawing.points;
+    if (!from || !to || !first || !last) return null;
+    shape.forecasting = bars
+      ? barsPatternParts({
+          bars,
+          settings: style.pattern,
+          x: [from.x, to.x],
+          prices: [first.price, last.price],
+          yOf: (price) => this.host.priceToY(pane, price),
+          log: this.host.isLog?.(pane) ?? false,
+          color: style.color,
+          size,
+        })
+      : patternGuides(points, style.color, size);
+    return shape;
+  }
+
+  /** A Ghost feed (ghostFeed.ts): its candles from its seed, along the lines between its points. */
+  private ghostShape(shape: PlacedShape, points: readonly Pt[]): PlacedShape {
+    const { drawing, pane, size } = shape;
+    const { style } = drawing;
+    shape.forecasting = ghostParts({
+      points,
+      bars: drawing.points.map((point) => this.logicalOf(point.time)),
+      seed: drawing.seed ?? 0,
+      settings: style.ghost,
+      transparency: style.transparency,
+      color: style.color,
+      width: style.width,
+      tick: this.tickOf(pane),
+      xOf: (bar) => this.host.logicalToX(bar),
+      yOf: (price) => this.host.priceToY(pane, price),
+      priceOf: (y) => this.host.yToPrice(pane, y),
+      spacing: this.barSpacing(),
+      size,
+    });
     return shape;
   }
 
@@ -3648,12 +3822,18 @@ export class DrawingEngine {
       return;
     }
     // A regression trend is worked out from the symbol's prices: only on the price pane (ours;
-    // TradingView doesn't say, §11). So are a position's trade and its account (D9a; ours, §11).
-    if ((tool === 'regression-trend' || isPositionTool(tool)) && key !== null) return;
+    // TradingView doesn't say, §11). So are a position's trade and its account (D9a; ours, §11), a
+    // forecast's result, a pattern's bars and a feed's candles, but not a Sector (D9b; ours, §11).
+    const priced = isForecastingTool(tool) && tool !== 'sector';
+    if ((tool === 'regression-trend' || priced) && key !== null) return;
     // A stroke starts where it's pressed, between bars too and with no magnet: it follows the
     // pointer's own path (D4b).
     const stroke = isBrushTool(tool);
-    const point = stroke ? this.strokeAt(input.pane, input.x, input.y) : this.anchorAt(input);
+    const point = stroke
+      ? this.strokeAt(input.pane, input.x, input.y)
+      : tool === 'bars-pattern'
+        ? this.patternPointAt(input)
+        : this.anchorAt(input);
     if (!point) return;
     // A curve is placed by its two ends, its bend points worked out from them (D4a); a Path and a
     // Polyline start with their first point and the next following the pointer (D4b).
@@ -3675,6 +3855,13 @@ export class DrawingEngine {
       lastAt: at,
       closed: false,
       stroke: stroke ? { last: at, step: STROKE_STEP } : null,
+      ghost:
+        tool === 'ghost-feed'
+          ? {
+              seed: ghostSeed(this.newId()),
+              averageHL: ghostAverage(this.host.bars(), this.tickOf(input.pane)),
+            }
+          : null,
     };
   }
 
@@ -3690,17 +3877,20 @@ export class DrawingEngine {
     // Shift keeps the second point at 45° steps from the first, where the tool has that rule; a
     // rectangle's makes a square (D4a), and the Fib circles' round ones of theirs (D7d). A
     // Signpost's second click sets its label's height alone, where the pointer is, no magnet
-    // (D5c); a Fib wedge's third point stays on its arc (D7d).
+    // (D5c); a Fib wedge's third point stays on its arc (D7d), and a Sector's (D9b); a Bars
+    // pattern's points stay on bars there are (D9b).
     const other = index === 1 && shift45(placing.tool) ? points[0] : undefined;
     const square = squares(placing.tool) && index === 1 && input.shift ? points[0] : null;
     const point =
       placing.tool === 'signpost' && index === 1
         ? this.pointAt(input.pane, input.x, input.y, null)
-        : placing.tool === 'fib-wedge' && index === 2
+        : sliced(placing.tool) && index === 2
           ? this.wedgeEndAt(input.pane, points, input)
-          : square
-            ? this.squareAt(input, square)
-            : this.anchorAt(input, other);
+          : placing.tool === 'bars-pattern'
+            ? this.patternPointAt(input, points[0])
+            : square
+              ? this.squareAt(input, square)
+              : this.anchorAt(input, other);
     if (point) {
       points[index] = point;
       // Time cycles' second point sets their width alone, at the first one's price (D8c).
@@ -3728,7 +3918,9 @@ export class DrawingEngine {
         ? null
         : placing.tool === 'signpost'
           ? this.signpostPlaced(placing, id)
-          : this.newOf(id, placing.tool, points, placing.key);
+          : placing.tool === 'bars-pattern'
+            ? this.patternPlaced(placing, id)
+            : this.ghosted(this.newOf(id, placing.tool, points, placing.key), placing);
     if (made) {
       // A polyline closed on its first point, with three corners or more (D4b).
       const drawing = placing.closed && points.length >= 3 ? { ...made, closed: true } : made;
@@ -3859,6 +4051,51 @@ export class DrawingEngine {
   }
 
   /**
+   * A Bars pattern's point for the pointer (D9b): on a bar there is, the first or the last beyond
+   * them (ours: no source shows a click past them; provisional §11), and no further from `from`,
+   * its first, than a pattern has bars.
+   */
+  private patternPointAt(input: PointerInput, from?: DrawingPoint): DrawingPoint | null {
+    const point = this.anchorAt(input);
+    const map = this.timeMap();
+    if (!point || map.length === 0) return null;
+    const barOf = ({ time }: DrawingPoint) => wholeBar(map.logicalOf(time), Math.round);
+    let least = 0;
+    let most = map.length - 1;
+    if (from) {
+      least = Math.max(least, barOf(from) - (MAX_PATTERN_BARS - 1));
+      most = Math.min(most, barOf(from) + (MAX_PATTERN_BARS - 1));
+    }
+    const bar = Math.min(most, Math.max(least, barOf(point)));
+    return { time: map.timeOf(bar), price: point.price };
+  }
+
+  /**
+   * A Bars pattern placed (D9b): the bars from the one clicked first to the other, copied, in the
+   * last one's look and Mode, the first click's bar where it was clicked. Null when both are one
+   * bar, or can't be placed now.
+   */
+  private patternPlaced(placing: Placing, id: string): Drawing | null {
+    const [clicked, other] = placing.points;
+    if (!clicked || !other || clicked.time === other.time) return null;
+    const { pane, key } = placing;
+    const forward = clicked.time < other.time;
+    const [from, to] = forward ? [clicked, other] : [other, clicked];
+    const map = this.timeMap();
+    const barOf = ({ time }: DrawingPoint) => wholeBar(map.logicalOf(time), Math.round);
+    const bars = this.host
+      .bars()
+      .slice(barOf(from), barOf(to) + 1)
+      .map(patternBar);
+    if (bars.length < 2) return null;
+    const { style } = this.newOf(id, 'bars-pattern', [from, to], key);
+    const log = this.host.isLog?.(pane) ?? false;
+    const at = forward ? 'first' : 'last';
+    const points = placedPattern(bars, style.pattern, [from, to], log, at);
+    return { ...newPatternDrawing(id, bars, points, key), style, points };
+  }
+
+  /**
    * An ellipse's second click with Shift held finishes it, a circle (the capture's account of
    * TradingView).
    */
@@ -3931,7 +4168,7 @@ export class DrawingEngine {
   /**
    * A Fib wedge's third point for the pointer: as far from its first as its second is, on the bar
    * nearest there, at that arc's own height, no magnet (D7d: in TradingView's image the third
-   * point is on a bar's middle, 1 px off the arc).
+   * point is on a bar's middle, 1 px off the arc). A Sector's too (D9b: 0.2 px off in its image).
    */
   private wedgeEndAt(
     pane: number,
@@ -3945,8 +4182,9 @@ export class DrawingEngine {
   }
 
   /**
-   * A Fib wedge's handle dragged (D7d): its third point round its arc; its first or second as any
-   * point goes, the third kept towards where it was, as far out as the second now is.
+   * A Fib wedge's handle dragged (D7d), or a Sector's (D9b): its third point round its arc; its
+   * first or second as any point goes, the third kept towards where it was, as far out as the second
+   * now is.
    */
   private dragWedge(base: Drawing, handle: number, input: PointerInput): DrawingPoint[] | null {
     const points = base.points.map((point) => ({ ...point }));
@@ -4090,7 +4328,7 @@ export class DrawingEngine {
         this.update();
         return;
       }
-      if (base.tool === 'fib-wedge') {
+      if (sliced(base.tool)) {
         const wedge = this.dragWedge(base, drag.handle, input);
         if (!wedge) return;
         drag.current = [{ ...base, points: wedge }];
@@ -4576,7 +4814,7 @@ function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
  * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
  * fewer than two of a drawing of any number of points, or all of them in one place (D4b), as a
  * chart pattern's (D8a) and an Elliott wave's (D8b); Time cycles' or a Sine line's on one bar, as
- * wide as nothing (D8c). Never a note's.
+ * wide as nothing (D8c), and a Bars pattern's, of one bar alone (D9b). Never a note's.
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
@@ -4587,7 +4825,12 @@ function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean
     return points.every((point) => samePoint(point, a));
   }
   if (points.length < 2) return false;
-  if (tool === 'regression-trend' || tool === 'time-cycles' || tool === 'sine-line') {
+  if (
+    tool === 'regression-trend' ||
+    tool === 'time-cycles' ||
+    tool === 'sine-line' ||
+    tool === 'bars-pattern'
+  ) {
     return a?.time === b?.time;
   }
   if (isPitchforkTool(tool) || tool === 'pitchfan' || tool === 'triangle') {
@@ -4624,10 +4867,10 @@ function shift45(tool: DrawingTool): boolean {
   // Shift makes them round, `squares`, but not the spiral, the arcs or the wedge), nor the Gann
   // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
   // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns, the Elliott
-  // waves and the cycles (D8a to D8c: that list has none either), nor the positions (D9a: nor
-  // them).
+  // waves and the cycles (D8a to D8c: that list has none either), nor the forecasting tools (D9a,
+  // D9b: nor them).
   if (
-    isPositionTool(tool) ||
+    isForecastingTool(tool) ||
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
     isPatternGroupTool(tool) ||
@@ -4644,6 +4887,11 @@ function shift45(tool: DrawingTool): boolean {
     tool === 'ellipse' ||
     tool === 'arrow-marker'
   );
+}
+
+/** The tools whose third point is on the arc their first two make: a Fib wedge, a Sector. */
+function sliced(tool: DrawingTool): boolean {
+  return tool === 'fib-wedge' || tool === 'sector';
 }
 
 /**
@@ -4689,8 +4937,9 @@ function segmentsOf(path: ShapePath): [Pt, Pt][] {
 }
 
 /**
- * A point on one of a shape's lines: its lines, its own-look lines, arcs or paths, or a cycle's
- * (D8c), within reach; or on one of its solid parts, inside it or within reach of its edge (D4c).
+ * A point on one of a shape's lines: its lines, its own-look lines, arcs or paths, a cycle's (D8c)
+ * or one of D9b's, within reach; or on one of its solid parts, inside it or within reach of its
+ * edge (D4c).
  */
 function onLineOf(shape: PlacedShape, at: Pt): boolean {
   const reach = LINE_HIT + shape.drawing.style.width / 2;
@@ -4710,6 +4959,7 @@ function onLineOf(shape: PlacedShape, at: Pt): boolean {
           ([a, b]) => distanceToSegment(at, a, b) <= LINE_HIT + body.edge / 2,
         ),
     ) ||
-    (shape.cycle !== null && distanceToCycle(shape.cycle, at) <= reach)
+    (shape.cycle !== null && distanceToCycle(shape.cycle, at) <= reach) ||
+    (shape.forecasting !== null && onForecasting(shape.forecasting, at, reach))
   );
 }

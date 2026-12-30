@@ -40,7 +40,11 @@ import { type SeveralStyle, type Shared, severalStyle, shared } from './severalS
  * cycles' and a Sine line's with the Line style too, and Time cycles' with Background (videos'
  * stills, SPEC §4.56; D8c). A Long or Short position's, Templates, Text color, then a bucket for
  * its target's color and one for its stop's (its blog's GIF of 29 November 2024 and its video of 28
- * August 2026, SPEC §4.58; D9a).
+ * August 2026, SPEC §4.58; D9a). A Bars pattern's, Templates, then a bucket for its color (its Help
+ * Center's images of 2025); a Ghost feed's, Templates and nothing of its look (a video's still); a
+ * Sector's, Templates, a bucket for each of its two colors, the thickness (videos' stills of 2023 and
+ * 2025); a Position forecast's, Templates, Line color and the thickness (its own isn't seen:
+ * provisional §11; SPEC §4.59, D9b).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */
@@ -65,6 +69,10 @@ export interface ToolbarButtons {
   text: Shared<string> | null;
   /** Positions' two zones' colors, while there's nothing else among them (D9a). */
   position: { profit: Shared<string>; stop: Shared<string> } | null;
+  /** Bars patterns' color, its bucket, while there's nothing else among them (D9b). */
+  pattern: Shared<string> | null;
+  /** Sectors' two background colors, while there's nothing else among them (D9b). */
+  sector: { from: Shared<string>; to: Shared<string> } | null;
   /** A Text's size, the first's (D5a). */
   size: number | null;
   /** The thickness, of those whose line has one (not a highlighter's or an arrow mark's). */
@@ -101,6 +109,10 @@ export function toolbarButtons(
   const positions = drawings.every((drawing) => isPositionTool(drawing.tool));
   const profit = positions ? shared(drawings.map((d) => d.style.position.profitColor)) : null;
   const stop = positions ? shared(drawings.map((d) => d.style.position.stopColor)) : null;
+  const patterns = oneTool && first.tool === 'bars-pattern';
+  const sectors = oneTool && first.tool === 'sector';
+  const from = sectors ? shared(drawings.map((d) => d.style.sector.from)) : null;
+  const to = sectors ? shared(drawings.map((d) => d.style.sector.to)) : null;
   return {
     templates: oneTool,
     table: table
@@ -109,10 +121,12 @@ export function toolbarButtons(
           row: editable && canAdd(table, 'row'),
         }
       : null,
-    lineColor: look.line?.color ?? null,
+    lineColor: patterns || sectors ? null : (look.line?.color ?? null),
     fill: oneTool && !options?.toolbarFill ? null : look.fill,
     text: oneTool && !showsText(drawings, typing) ? null : look.text,
     position: profit && stop ? { profit, stop } : null,
+    pattern: patterns ? (look.line?.color ?? null) : null,
+    sector: from && to ? { from, to } : null,
     size: oneTool && options?.toolbarSize && first ? first.style.text.size : null,
     width: look.line?.width ?? null,
     lineStyle: look.line?.lineStyle ?? null,

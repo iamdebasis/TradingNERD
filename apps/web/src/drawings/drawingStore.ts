@@ -69,6 +69,7 @@ import {
   withCellText,
 } from '@tradingnerd/core';
 import { useSyncExternalStore } from 'react';
+import { chartSettings } from '../chart/chartSettings';
 import { type DrawingsApi, drawingsApi, lastSaves } from '../data/api';
 import {
   chartSeries,
@@ -678,7 +679,9 @@ export class DrawingStore implements LastSaver {
         .map((drawing) => drawing.id),
     );
     if (chosen.size === 0) return;
-    this.updateMany([...chosen], (drawing) => applyDrawingStyle(drawing, style));
+    // A Bars pattern's second point goes with its Mode, on the price scale's own scale (D9b).
+    const { logScale } = chartSettings.get();
+    this.updateMany([...chosen], (drawing) => applyDrawingStyle(drawing, style, logScale));
     this.styles?.set(tool, style);
   }
 

@@ -4,10 +4,10 @@ import {
   type Drawing,
   type DrawingPoint,
   type DrawingStyle,
-  FORECASTING_TOOLS,
   newDrawing,
   POSITION_STAT_NAMES,
   POSITION_STATS,
+  POSITION_TOOLS,
   type PositionSettings,
   type PositionTool,
   TOOL_NAMES,
@@ -281,9 +281,7 @@ function find(
   throw new Error(`No trade ends at its ${end} there`);
 }
 
-test('lists the two under Forecasting, over the Measurers, as TradingView’s menu', async ({
-  page,
-}) => {
+test('lists Forecasting, then the Measurers, as TradingView’s menu', async ({ page }) => {
   await openChart(page);
   // The group's button starts on the Price range, as before.
   await expect(
@@ -296,6 +294,10 @@ test('lists the two under Forecasting, over the Measurers, as TradingView’s me
   await expect(rows).toHaveText([
     'Long position',
     'Short position',
+    'Position forecast',
+    'Bars pattern',
+    'Ghost feed',
+    'Sector',
     'Price range',
     'Date range',
     'Date and price range',
@@ -309,12 +311,14 @@ test('lists the two under Forecasting, over the Measurers, as TradingView’s me
   };
   const menuBox = await box(menu);
   expect(menuBox.width).toBe(294);
-  const [first, second, third] = [
+  const [first, second, sector, range] = [
     await box(rows.nth(0)),
     await box(rows.nth(1)),
-    await box(rows.nth(2)),
+    await box(rows.nth(5)),
+    await box(rows.nth(6)),
   ];
-  expect([first.height, second.y - first.y, third.y - second.y]).toEqual([40, 40, 77]);
+  expect([first.height, second.y - first.y]).toEqual([40, 40]);
+  expect([sector.y - first.y, range.y - sector.y]).toEqual([200, 77]);
   await rows.nth(0).hover();
   await menu.getByRole('button', { name: 'Add Long position to favorites' }).click();
   const star = await box(menu.getByRole('button', { name: 'Remove Long position from favorites' }));
@@ -368,7 +372,7 @@ test('draws the two’s icons as TradingView’s menu has them', async ({ page }
   const wrong: string[] = [];
   const png = PNG.sync.read(await page.screenshot());
   const scale = png.width / (page.viewportSize()?.width ?? png.width);
-  for (const tool of FORECASTING_TOOLS) {
+  for (const tool of POSITION_TOOLS) {
     const name = TOOL_NAMES[tool];
     const row = menu.getByRole('menuitemradio', { name, exact: true });
     const icon = await row.locator('svg').first().boundingBox();
@@ -420,7 +424,7 @@ test('places each with one click, 15% of the bars wide, its levels 20% of their 
     (Math.max(...seen.map((one) => one.high)) - Math.min(...seen.map((one) => one.low))) * 0.2;
   // The view's own range, a bar more or less than the last drawn one's.
   const wide = (range.to - range.from) * 0.15;
-  for (const [i, tool] of FORECASTING_TOOLS.entries()) {
+  for (const [i, tool] of POSITION_TOOLS.entries()) {
     const index = bar(0.25 + i * 0.3);
     await takeTool(page, tool);
     const spot = await at(index, 1.3);
@@ -1085,7 +1089,7 @@ test('panning and dragging a position among a hundred keeps every task short', {
   const { origin } = await withDrawings(page, market, (bars, { bar }) =>
     Array.from({ length: 100 }, (_, i) =>
       stored(bars, `p${i}`, {
-        tool: FORECASTING_TOOLS[i % 2] as PositionTool,
+        tool: POSITION_TOOLS[i % 2] as PositionTool,
         from: bar(0.02 + (i % 25) / 35),
         to: bar(0.2 + (i % 25) / 35),
         prices:

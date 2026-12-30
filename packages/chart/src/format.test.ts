@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatCountdown,
   formatCrosshairTime,
+  formatIsoTime,
   formatPrice,
   formatSignedPercent,
   formatSignedPrice,
@@ -116,6 +117,18 @@ describe('market caps in thousands to trillions', () => {
     expect(formatValue(1.2955, 4)).toBe('1.2955');
     expect(formatValue(60.734, 2, 'price')).toBe('60.73');
     expect(formatSignedValue(0.0106, 4)).toBe('+0.0106');
+  });
+});
+
+describe('formatIsoTime', () => {
+  it('writes a day alone on daily bars and longer, and its time too intraday (D9b)', () => {
+    const time = at('2026-05-10T21:55:07');
+    for (const interval of ['1D', '1W', '1M']) {
+      expect(formatIsoTime(time, res(interval), 2)).toBe('2026-05-10');
+    }
+    expect(formatIsoTime(time, res('5'), 1)).toBe('2026-05-10 21:55');
+    expect(formatIsoTime(time, res('240'), 2)).toBe('2026-05-10  21:55');
+    expect(formatIsoTime(time, res('1S'), 2)).toBe('2026-05-10  21:55:07');
   });
 });
 

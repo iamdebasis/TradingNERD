@@ -235,15 +235,44 @@ export function wedgeEnd(p1: Pt, p2: Pt, towards: Pt): Pt {
   };
 }
 
+/** Two sides from one point and the arc between them: a Fib wedge's (D7d), a Sector's (D9b). */
+export interface WedgeSides {
+  /** The third point where its side ends. */
+  p3: Pt;
+  /** The arc between the sides' ends, round the first point. */
+  arc: Arc;
+  /** The part of the pane between the two sides: its corners, clockwise on screen. */
+  area: Pt[];
+}
+
 /**
- * The Fib wedge: a side from point 1 to point 2 and one as long towards point 3, and between them
- * an arc round point 1 for each level, level 1's at the sides' ends; each label at its arc's
- * middle. Always the narrower side of the two, at most half a turn (ours: no picture shows a
- * wider one, provisional §11).
+ * The sides from `p1` to `p2` and, as long, towards `stored`: always the narrower side of the two,
+ * at most half a turn (ours: no picture shows a wider one, provisional §11).
  *
- * Point 3 is stored on a whole bar, so up to half a bar off that arc, and TradingView's side runs
- * to it as it's stored (its image: 1 px past the arc). Once a scale has moved it further off, as
- * the two points' distances stretch each their own way, the side ends on the arc (ours).
+ * The third point is stored on a whole bar, so up to half a bar off that arc, and TradingView's
+ * side runs to it as it's stored (its image of a Fib wedge: 1 px past the arc). Once a scale has
+ * moved it further off, as the two points' distances stretch each their own way, the side ends on
+ * the arc (ours).
+ */
+export function wedgeSides(p1: Pt, p2: Pt, stored: Pt, size: Size, barWidth: number): WedgeSides {
+  const r = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  const onArc = wedgeEnd(p1, p2, stored);
+  const off = Math.abs(Math.hypot(stored.x - p1.x, stored.y - p1.y) - r);
+  const p3 = off <= barWidth / 2 + 1 ? stored : onArc;
+  const first = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+  let turn = Math.atan2(onArc.y - p1.y, onArc.x - p1.x) - first;
+  if (turn > Math.PI) turn -= FULL_TURN;
+  else if (turn < -Math.PI) turn += FULL_TURN;
+  const from = turn < 0 ? first + turn : first;
+  const arc: Arc = { centre: p1, rx: r, ry: r, from, to: from + Math.abs(turn) };
+  const [start, end] = turn < 0 ? [onArc, p2] : [p2, onArc];
+  return { p3, arc, area: onRightOf(onRightOf(paneCorners(size), p1, start), end, p1) };
+}
+
+/**
+ * The Fib wedge: a side from point 1 to point 2 and one as long towards point 3 (`wedgeSides`), and
+ * between them an arc round point 1 for each level, level 1's at the sides' ends; each label at its
+ * arc's middle.
  *
  * Until its third point is down it's the line between the two, as the Pitchfan is.
  */
@@ -255,23 +284,12 @@ export function fibWedge(points: readonly Pt[], pane: Pane, barWidth: number): S
     mainLine(parts, p1, p2, false, pane);
     return parts;
   }
-  const r = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-  const onArc = wedgeEnd(p1, p2, stored);
-  const off = Math.abs(Math.hypot(stored.x - p1.x, stored.y - p1.y) - r);
-  const p3 = off <= barWidth / 2 + 1 ? stored : onArc;
+  const { p3, arc: whole, area } = wedgeSides(p1, p2, stored, pane.size, barWidth);
   const parts = partsOf([p1, p2, p3]);
   if (pane.style.lineVisible) {
     mainLine(parts, p1, p2, false, pane);
     mainLine(parts, p1, p3, false, pane);
   }
-  const first = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-  let turn = Math.atan2(onArc.y - p1.y, onArc.x - p1.x) - first;
-  if (turn > Math.PI) turn -= FULL_TURN;
-  else if (turn < -Math.PI) turn += FULL_TURN;
-  const from = turn < 0 ? first + turn : first;
-  const whole: Arc = { centre: p1, rx: r, ry: r, from, to: from + Math.abs(turn) };
-  const [start, end] = turn < 0 ? [onArc, p2] : [p2, onArc];
-  const area = onRightOf(onRightOf(paneCorners(pane.size), p1, start), end, p1);
   const rings = ringsOf(pane.style.levels);
   for (const ring of rings) band(parts, ring, whole, area, pane);
   for (const ring of rings) curve(parts, ring, whole, (whole.from + whole.to) / 2, pane);
