@@ -281,7 +281,9 @@ function find(
   throw new Error(`No trade ends at its ${end} there`);
 }
 
-test('lists Forecasting, then the Measurers, as TradingView’s menu', async ({ page }) => {
+test('lists Forecasting, Volume-based, then the Measurers, as TradingView’s menu', async ({
+  page,
+}) => {
   await openChart(page);
   // The group's button starts on the Price range, as before.
   await expect(
@@ -289,7 +291,7 @@ test('lists Forecasting, then the Measurers, as TradingView’s menu', async ({ 
   ).toBeVisible();
   const menu = await openGroup(page);
   await page.mouse.move(900, 900);
-  await expect(menu.getByRole('heading')).toHaveText(['Forecasting', 'Measurers']);
+  await expect(menu.getByRole('heading')).toHaveText(['Forecasting', 'Volume-based', 'Measurers']);
   const rows = menu.getByRole('menuitemradio');
   await expect(rows).toHaveText([
     'Long position',
@@ -298,6 +300,9 @@ test('lists Forecasting, then the Measurers, as TradingView’s menu', async ({ 
     'Bars pattern',
     'Ghost feed',
     'Sector',
+    'Anchored VWAP',
+    'Fixed range volume profile',
+    'Anchored volume profile',
     'Price range',
     'Date range',
     'Date and price range',
@@ -311,14 +316,16 @@ test('lists Forecasting, then the Measurers, as TradingView’s menu', async ({ 
   };
   const menuBox = await box(menu);
   expect(menuBox.width).toBe(294);
-  const [first, second, sector, range] = [
+  const [first, second, sector, vwap, range] = [
     await box(rows.nth(0)),
     await box(rows.nth(1)),
     await box(rows.nth(5)),
     await box(rows.nth(6)),
+    await box(rows.nth(9)),
   ];
   expect([first.height, second.y - first.y]).toEqual([40, 40]);
-  expect([sector.y - first.y, range.y - sector.y]).toEqual([200, 77]);
+  // A section's line and its name between two: 157 px from Sector's row to the next but two.
+  expect([sector.y - first.y, vwap.y - sector.y, range.y - vwap.y]).toEqual([200, 77, 157]);
   await rows.nth(0).hover();
   await menu.getByRole('button', { name: 'Add Long position to favorites' }).click();
   const star = await box(menu.getByRole('button', { name: 'Remove Long position from favorites' }));

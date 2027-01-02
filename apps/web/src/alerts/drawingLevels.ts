@@ -1,5 +1,12 @@
 import { TimeMap } from '@tradingnerd/chart';
-import { type Bar, type BarClock, type DrawingPoint, parseResolution } from '@tradingnerd/core';
+import {
+  type Bar,
+  type BarClock,
+  type DrawingPoint,
+  parseResolution,
+  type VwapRun,
+  vwapRun,
+} from '@tradingnerd/core';
 import {
   crossedDown,
   crossedUp,
@@ -42,21 +49,51 @@ export const isSloped = (tool: DrawingCondition['tool']): boolean =>
  * rectangle is its two prices at any time, a horizontal line its price, and a Fib retracement's
  * or Trend-based fib extension's level its price, past its ends too, as a horizontal ray's
  * (provisional, §11). A vertical line has no price: its alert is a time (verticalCrossed), and so
- * has a line whose two points share a bar's place, which stands on end (null).
+ * has a line whose two points share a bar's place, which stands on end (null). An Anchored VWAP is
+ * its own line, worked out from every bar since its anchor's, as on the chart: never from a part of
+ * them (null), and again as the last one trades (moved; D9c).
  */
 export class DrawingLevels {
   private readonly map: TimeMap;
   private readonly band: (logical: number) => Band | null;
+  private readonly condition: DrawingCondition;
+  /** An Anchored VWAP as last worked out, and its anchor's bar; null before its anchor's here. */
+  private vwap: VwapRun | null = null;
+  private readonly anchor: number | null = null;
 
+  /** `ended`: whether the symbol has no bars older than the first of these. */
   constructor(
     condition: DrawingCondition,
     bars: readonly Bar[],
     timeframe: string,
     clock?: BarClock,
+    ended = false,
   ) {
+    this.condition = condition;
     this.map = TimeMap.fromBars(bars, parseResolution(timeframe), clock);
-    this.band =
-      bars.length === 0 ? () => null : bandOf(condition, (time) => this.map.logicalOf(time));
+    if (condition.tool === 'anchored-vwap') {
+      const at = this.map.logicalOf(condition.points[0]?.time ?? Number.NaN);
+      // The bar that holds it, as the chart's (DrawingEngine's volumeBar).
+      const bar = Math.floor(at + 1e-6);
+      this.anchor = bar >= 0 ? bar : ended ? 0 : null;
+      this.moved(bars);
+      this.band = (logical) => this.vwapAt(Math.floor(logical + 1e-6));
+    } else {
+      this.band =
+        bars.length === 0 ? () => null : bandOf(condition, (time) => this.map.logicalOf(time));
+    }
+  }
+
+  /** The last bar traded: an Anchored VWAP moves with it. */
+  moved(bars: readonly Bar[]): void {
+    const { source } = this.condition;
+    if (this.anchor === null || !source) return;
+    this.vwap = vwapRun(bars, this.anchor, source, this.vwap);
+  }
+
+  private vwapAt(bar: number): Band | null {
+    const price = this.vwap?.mean[bar - (this.anchor ?? 0)];
+    return price === undefined || Number.isNaN(price) ? null : { lower: price, upper: price };
   }
 
   /** The drawing's band at a time, UTC seconds (a bar's, as barTime gives it). */
@@ -87,10 +124,11 @@ function bandOf(
       const band = { lower: a.price, upper: a.price };
       return () => band;
     }
-    // A time, and three prices of its own (positionWatch.ts).
+    // A time, and three prices of its own (positionWatch.ts), and one worked out from the bars.
     case 'vertical-line':
     case 'long-position':
     case 'short-position':
+    case 'anchored-vwap':
       return () => null;
     case 'rectangle': {
       const band = { lower: Math.min(a.price, b.price), upper: Math.max(a.price, b.price) };

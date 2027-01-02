@@ -210,6 +210,7 @@ describe("RequestLoader: the data scripts' requests ask for (docs/SPEC.md §6.18
     loader.want([], [ETH], deeper);
     await settle();
     expect(loader.settling(ETH)).toBe(true);
+    expect(loader.ended(ETH)).toBe(false);
     loader.want([], [ETH], deeper);
     await settle();
     expect(loader.settling(ETH)).toBe(false);

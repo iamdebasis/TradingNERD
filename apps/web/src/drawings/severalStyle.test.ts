@@ -9,6 +9,7 @@ import {
   newDrawing,
   POSITION_TOOLS,
   TOOL_POINTS,
+  VOLUME_TOOLS,
 } from '@tradingnerd/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -411,6 +412,27 @@ describe('the looks of a Position forecast, a Bars pattern, a Ghost feed and a S
     expect(same).toBe(line);
     const to = withSectorColor([sector], 'to', '#FF000033')[0];
     expect(to?.style.sector).toEqual({ from: sector.style.sector.from, to: '#FF000033' });
+  });
+});
+
+describe('the looks of an Anchored VWAP and a volume profile (D9c)', () => {
+  it('have a line and a thickness on the VWAP alone, and no style, background or text', () => {
+    for (const tool of VOLUME_TOOLS) {
+      const lined = tool === 'anchored-vwap';
+      expect([hasLine(tool), hasWidth(tool)], tool).toEqual([lined, lined]);
+      const rest = [hasLineStyle(tool), hasFill(tool), hasText(tool), hasTextColor(tool)];
+      expect(rest, tool).toEqual([false, false, false, false]);
+    }
+  });
+
+  it('take a color and a thickness on the VWAP’s own line, its bands as they were', () => {
+    const all = [make('v', 'anchored-vwap'), make('p', 'anchored-profile')];
+    const [vwap, profile] = withLineColor(all, '#FF0000');
+    expect(vwap?.style).toEqual({ ...all[0]?.style, color: '#FF0000' });
+    expect(profile).toBe(all[1]);
+    const [thick, same] = withLine(all, { width: 4 });
+    expect(thick?.style).toEqual({ ...all[0]?.style, width: 4 });
+    expect(same).toBe(all[1]);
   });
 });
 

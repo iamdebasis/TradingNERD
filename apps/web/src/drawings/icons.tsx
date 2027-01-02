@@ -765,6 +765,52 @@ export function SectorIcon() {
 }
 
 /*
+ * The Volume-based tools' icons (D9c), traced from the same screenshot to a tenth of a px: a line
+ * from a small ring over two candles; rows from a line down to a ring, beside a line down from
+ * one; rows to the left of a line, one of them out to a ring.
+ */
+export function AnchoredVwapIcon() {
+  return (
+    <Icon>
+      <path
+        d="M10.5 5v4.5M8.5 9.5h4v12h-4zM10.5 21.5V25M17.5 2v5.5M15.5 7.5h4v10h-4zM17.5 17.5V23"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <path d="M5.2 15.9 7 14.5l5 1 2 .5 10.7-6.8" />
+      <circle cx="4" cy="17" r="1.5" />
+    </Icon>
+  );
+}
+
+export function FixedRangeProfileIcon() {
+  return (
+    <Icon>
+      <path
+        d="M3.5 3v16.5M3.5 6.5h6v3M3.5 9.5h9v3h-9M7.5 12.5v3h-4M23.5 7.5V24"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <Point x={3.5} y={21.5} />
+      <Point x={23.5} y={5.5} />
+    </Icon>
+  );
+}
+
+export function AnchoredProfileIcon() {
+  return (
+    <Icon>
+      <path
+        d="M23.5 3v21M23.5 7.5h-6v3M23.5 10.5h-11v3M8.5 13.5h15M15.5 13.5v3h8M20.5 16.5v3h3"
+        strokeLinecap="butt"
+        strokeLinejoin="miter"
+      />
+      <Point x={6.5} y={13.5} />
+    </Icon>
+  );
+}
+
+/*
  * The measurers' icons (D6a). The Price range's is traced from TradingView's own image of its
  * left toolbar at 2× (Help Center, Drawing tools available on TradingView, image 4, June 2025):
  * two lines a range apart, each ending in a ring at opposite sides, a filled arrow up between
@@ -1394,6 +1440,9 @@ export const TOOL_ICONS: Record<DrawingTool, () => JSX.Element> = {
   'bars-pattern': BarsPatternIcon,
   'ghost-feed': GhostFeedIcon,
   sector: SectorIcon,
+  'anchored-vwap': AnchoredVwapIcon,
+  'fixed-range-profile': FixedRangeProfileIcon,
+  'anchored-profile': AnchoredProfileIcon,
   'price-range': PriceRangeIcon,
   'date-range': DateRangeIcon,
   'date-price-range': DatePriceRangeIcon,

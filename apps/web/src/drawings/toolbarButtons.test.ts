@@ -287,6 +287,21 @@ describe('the floating toolbar’s buttons, as TradingView’s', () => {
     }
   });
 
+  it('gives an Anchored VWAP its color, its thickness and Add alert, a volume profile nothing (D9c)', () => {
+    // Its blog's image of 2022 and videos' stills of 2025 and 2026; the profiles', its Help
+    // Center's images of 2025 (SPEC §4.60).
+    const vwap = make('a', 'anchored-vwap');
+    expect(shown([vwap])).toEqual(['Templates', 'Line color', 'Line thickness']);
+    expect(toolbarButtons([vwap], null).alert).toBe(true);
+    for (const tool of ['fixed-range-profile', 'anchored-profile'] as const) {
+      expect(shown([make('a', tool)]), tool).toEqual(['Templates']);
+      expect(toolbarButtons([make('a', tool)], null).alert, tool).toBe(false);
+    }
+    // Its own color with a line's, not its bands'.
+    const both = toolbarButtons([vwap, make('b', 'trend-line')], null);
+    expect(both.lineColor).toEqual({ value: '#1E88E5', mixed: true });
+  });
+
   it('shows Sectors’ and patterns’ colors of their own only with one another (D9b)', () => {
     const [a, b] = [make('a', 'sector'), make('b', 'sector')];
     b.style.sector.to = '#FF000033';

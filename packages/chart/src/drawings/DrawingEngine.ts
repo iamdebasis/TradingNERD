@@ -42,6 +42,8 @@ import {
   isPatternTool,
   isPitchforkTool,
   isPositionTool,
+  isProfileTool,
+  isVolumeTool,
   MAX_DRAWING_POINTS,
   MAX_PATTERN_BARS,
   MAX_WRAP_WIDTH,
@@ -72,7 +74,10 @@ import {
   TOOL_OPTIONS,
   TOOL_POINTS,
   toolClicks,
+  type VolumeTool,
+  type VwapRun,
   visibleOn,
+  vwapRun,
 } from '@tradingnerd/core';
 import { formatPrice } from '../format';
 import {
@@ -82,6 +87,7 @@ import {
   alertMarkPlace,
   levelMarkPlace,
   markColor,
+  vwapMarkPlace,
 } from './alertMark';
 import { patternParts as barsPatternParts, patternGuides } from './barsPattern';
 import {
@@ -157,6 +163,9 @@ import {
   positionParts,
   positionTexts,
 } from './positions';
+import type { ProfileFeed, ProfileRange } from './profileFeed';
+import { profileParts } from './profileRows';
+import { ProfileRuns } from './profileRuns';
 import { cutAround, type Measures, rangeParts, volumeBetween } from './ranges';
 import { barRange, fitRegression, type RegressionFit, regressionParts } from './regression';
 import { sectorParts } from './sector';
@@ -209,6 +218,8 @@ import {
   verticalLineTextField,
 } from './textBox';
 import { TimeMap } from './timeMap';
+import { onVolume, type VolumeParts, volumeTouches, waitingParts } from './volume';
+import { vwapParts } from './vwapLines';
 import { waveParts } from './waves';
 
 /**
@@ -369,6 +380,10 @@ export interface DrawingHost {
    * it out (it does, then).
    */
   hasVolume?(): boolean;
+  /** Where the volume profiles' bars come from (D9c); none without an app to load them. */
+  profileFeed?(): ProfileFeed | null;
+  /** The bars with a ring between two, by index, as the selected candles have them (§4.52). */
+  ringBars?(from: number, to: number): readonly number[];
 }
 
 export interface DrawingEvents {
@@ -557,6 +572,16 @@ export interface PlacedShape {
    * drawing.
    */
   forecasting: ForecastingParts | null;
+  /**
+   * An Anchored VWAP's lines, a volume profile's rows and lines, or the lines of one that can't be
+   * worked out yet (D9c); null for any other drawing.
+   */
+  volume: VolumeParts | null;
+  /**
+   * Prices it always has on the price scale, each in a color of its own: an Anchored VWAP's now,
+   * and an Anchored profile's lines' (D9c).
+   */
+  ownPrices: { y: number; price: number; color: string }[];
   /** What it marks on the axes while selected, or always with its price labels on. */
   axis: AxisPoint[];
   /**
@@ -755,6 +780,14 @@ export class DrawingEngine {
   /** How the positions' trades ran on these bars, by their box and prices (D9a). */
   private runs = new Map<string, PositionRun | null>();
   private fitsOn: { bars: readonly Bar[]; length: number; last: Bar | undefined } | null = null;
+  /** Each Anchored VWAP as last worked out, by its drawing's id: a live bar goes on from it (D9c). */
+  private readonly vwaps = new Map<string, VwapRun>();
+  /** The volume profiles as last worked out (D9c). */
+  private readonly profiles = new ProfileRuns();
+  /** The stretches the profiles' feed was asked for last, as text. */
+  private profilesAsked = '';
+  /** Counts the changes to the chart's bars that aren't its last one's trades. */
+  private barsVersion = 0;
   /** The drawing whose text is typed on the chart now (D5a): the app's field shows it, not the canvas. */
   private typing: string | null = null;
   /** Which of its levels, typing in a Fib tool (D7a): one of its style's levels; null otherwise. */
@@ -839,6 +872,8 @@ export class DrawingEngine {
     const kept = this.selected.filter((id) => shown.has(id));
     if (kept.length !== this.selected.length) this.setSelection(kept);
     if (this.hover && !ids.has(this.hover)) this.setHover(null, null);
+    for (const id of this.vwaps.keys()) if (!ids.has(id)) this.vwaps.delete(id);
+    this.profiles.keep(ids);
     this.askHistory();
     this.update();
   }
@@ -896,8 +931,34 @@ export class DrawingEngine {
     this.map = null;
     this.drawnCache.clear();
     this.version++;
+    this.barsVersion++;
     this.askHistory();
+    this.askProfiles();
     this.host.requestUpdate();
+  }
+
+  /**
+   * A bar before the last was corrected: what was worked out from it is worked out again, from its
+   * first bar on.
+   */
+  barCorrected(): void {
+    this.vwaps.clear();
+    this.fitsOn = null;
+    this.barsChanged();
+  }
+
+  /** The profiles' bars came in, or one changed: they're worked out again (D9c). */
+  profilesChanged(): void {
+    this.drawnCache.clear();
+    this.version++;
+    this.host.requestUpdate();
+  }
+
+  /** The profiles have another feed, another symbol's or interval's: it's asked afresh (D9c). */
+  profileFeedChanged(): void {
+    this.profilesAsked = '';
+    this.askProfiles();
+    this.profilesChanged();
   }
 
   /** The currencies' rates came or changed: the positions' amounts are worked out again (D9a). */
@@ -1692,15 +1753,16 @@ export class DrawingEngine {
       if (!shape.own) continue;
       for (const { drawing: id, level, state, title } of this.alertMarks) {
         if (id !== drawing.id) continue;
-        const place =
-          level === null
-            ? alertMarkPlace({
-                tool: drawing.tool,
-                lines: shape.lines,
-                paths: shape.paths,
-                size: shape.size,
-              })
-            : this.levelMark(shape, level);
+        const { volume, size } = shape;
+        let place: Pt | null;
+        if (level !== null) place = this.levelMark(shape, level);
+        else if (volume?.tool === 'anchored-vwap') {
+          // Its own line, the last of them (D9c).
+          place = vwapMarkPlace(volume.lines.at(-1)?.chains ?? [], size);
+        } else {
+          const { lines, paths } = shape;
+          place = alertMarkPlace({ tool: drawing.tool, lines, paths, size });
+        }
         if (!place) continue;
         // A position's is red, as its stop (D9a: TradingView's video of 28 August 2026).
         const own =
@@ -1948,7 +2010,8 @@ export class DrawingEngine {
     // never Time cycles' background, which goes through as the Fib tools' (D8c; ours, §11). A
     // position's labels while they show, its zones taking a click as a rectangle's do (D9a). A
     // Position forecast's curve and labels, a Bars pattern's bars or line, a Ghost feed's lines and
-    // candles, and a Sector's border, its background as a shape's (D9b; ours, provisional §11).
+    // candles, and a Sector's border, its background as a shape's (D9b; ours, provisional §11). An
+    // Anchored VWAP's lines and a volume profile's rows and lines (D9c; ours, provisional §11).
     for (let i = shapes.length - 1; i >= 0; i--) {
       const shape = shapes[i] as PlacedShape;
       if (
@@ -1966,7 +2029,8 @@ export class DrawingEngine {
           onField(shape.startLabel, at)) ||
         (shape.position !== null &&
           this.showsStats(shape.drawing) &&
-          shape.position.labels.some(({ box }) => insideRect(at, box)))
+          shape.position.labels.some(({ box }) => insideRect(at, box))) ||
+        (shape.volume !== null && onVolume(shape.volume, at))
       ) {
         return { id: shape.drawing.id, handle: null };
       }
@@ -2153,6 +2217,8 @@ export class DrawingEngine {
       (shape.position !== null && rectsMeet(shape.position.box, rect)) ||
       // A forecast's curve or labels, a pattern's bars, a feed's candles or lines, a Sector (D9b).
       (shape.forecasting !== null && forecastingTouches(shape.forecasting, rect)) ||
+      // A VWAP's lines, a profile's rows or lines (D9c).
+      (shape.volume !== null && volumeTouches(shape.volume, rect)) ||
       (shape.fillsTakeClicks &&
         shape.fills.some((fill) => corners.some((corner) => insidePolygon(corner, fill.points))));
     return this.shapes(box.pane)
@@ -2543,6 +2609,8 @@ export class DrawingEngine {
       cycle: null,
       position: null,
       forecasting: null,
+      volume: null,
+      ownPrices: [],
       axis: drawing.points.map((point, i) => ({
         x: points[i]?.x ?? null,
         y: own ? (points[i]?.y ?? null) : null,
@@ -2568,6 +2636,7 @@ export class DrawingEngine {
     if (isCycleTool(tool)) return own ? this.cycleShape(shape, tool) : null;
     if (isPositionTool(tool)) return own ? this.positionShape(shape, tool) : null;
     if (isForecastingTool(tool)) return own ? this.forecastingShape(shape, tool) : null;
+    if (isVolumeTool(tool)) return own ? this.volumeShape(shape, tool) : null;
     if (isPatternGroupTool(tool)) return own ? this.patternShape(shape, tool) : null;
     if (isGeometricTool(tool) && !isLineTool(tool)) {
       return own ? this.shapeToolShape(shape, tool) : null;
@@ -3043,6 +3112,200 @@ export class DrawingEngine {
       size,
     });
     return shape;
+  }
+
+  /**
+   * An Anchored VWAP or a volume profile (D9c), worked out from every bar of its stretch, or the
+   * lines of one that can't be: while it's placed, while bars of it are still to come, past the
+   * last bar, and on a symbol with no volume.
+   */
+  private volumeShape(shape: PlacedShape, tool: VolumeTool): PlacedShape | null {
+    const { drawing, size } = shape;
+    if (drawing.id !== PREVIEW_ID && (this.host.hasVolume?.() ?? true)) {
+      const made = tool === 'anchored-vwap' ? this.vwapShape(shape) : this.profileShape(shape);
+      if (made) return made;
+    }
+    const points = shape.points.filter((point): point is Pt => point !== null);
+    if (points.length === 0) return null;
+    shape.volume = waitingParts(points, size);
+    shape.points.forEach((at, point) => {
+      if (at) shape.handles.push({ ...at, point, square: false });
+    });
+    return shape;
+  }
+
+  /** An Anchored VWAP (vwapLines.ts), from its anchor's bar on. */
+  private vwapShape(shape: PlacedShape): PlacedShape | null {
+    const { drawing, pane } = shape;
+    const { style } = drawing;
+    const [point] = drawing.points;
+    const from = point ? this.volumeBar(point.time) : null;
+    if (from === null || !style.vwap) return null;
+    const { source, priceLabel } = style.vwap;
+    const bars = this.host.bars();
+    const run = vwapRun(bars, from, source, this.vwaps.get(drawing.id) ?? null);
+    if (!run) return null;
+    this.vwaps.set(drawing.id, run);
+    const parts = vwapParts({
+      run,
+      settings: style.vwap,
+      style,
+      view: this.barsInView(shape.size),
+      xOf: (bar) => this.host.logicalToX(bar),
+      yOf: (price) => this.host.priceToY(pane, price),
+      ringBars: (first, last) => this.host.ringBars?.(first, last) ?? [],
+    });
+    if (!parts) return null;
+    shape.volume = parts;
+    const { anchor, last } = parts;
+    shape.handles = [{ ...anchor, point: 0, square: false }];
+    const time = this.timeMap().times[from] as number;
+    shape.axis = [{ ...anchor, price: run.mean[0] as number, time }];
+    if (priceLabel && last) shape.ownPrices = [{ ...last, color: style.color }];
+    return shape;
+  }
+
+  /** A volume profile (profileRows.ts), once its stretch's bars are in. */
+  private profileShape(shape: PlacedShape): PlacedShape | null {
+    const { drawing, pane, size } = shape;
+    const { id, tool, style } = drawing;
+    const settings = style.profile;
+    const ends = this.profileEnds(drawing);
+    const feed = ends && this.host.profileFeed?.()?.bars(id);
+    if (!settings || !ends || !feed) return null;
+    const stretch = {
+      id,
+      own: this.host.bars().slice(ends.from, ends.to + 1),
+      feed,
+      chart: this.barsVersion,
+      settings,
+      tick: this.tickOf(pane),
+    };
+    const profile = this.profiles.profile(stretch);
+    const xOf = (bar: number) => this.host.logicalToX(bar);
+    const first = xOf(Math.min(...ends.points, ends.from));
+    const last = xOf(ends.right);
+    if (!profile || first === null || last === null) return null;
+    const developed = settings.developingPoc.visible || settings.developingArea.visible;
+    const lines = developed ? this.profiles.developing(stretch) : null;
+    const anchored = tool === 'anchored-profile';
+    const points = ends.points.map(xOf).filter((x) => x !== null);
+    const parts = profileParts({
+      profile,
+      developing: lines && { lines, from: ends.from },
+      settings,
+      anchored,
+      ends: [first, last],
+      points,
+      spacing: this.barSpacing(),
+      size,
+      view: this.barsInView(size),
+      xOf,
+      yOf: (price) => this.host.priceToY(pane, price),
+      ringBars: (from, to) => this.host.ringBars?.(from, to) ?? [],
+    });
+    if (!parts) return null;
+    shape.volume = parts;
+    shape.handles = parts.handles.map((at, point) => ({ ...at, point, square: false }));
+    // An Anchored one marks its bar alone, a Fixed range one its prices too, as it's drawn.
+    const map = this.timeMap();
+    const { start, size: row, count } = profile;
+    shape.axis = parts.handles.map(({ x, y }, i) => ({
+      x,
+      y: anchored ? null : y,
+      price: i === 0 ? start + count * row : start,
+      time: map.timeOf(ends.points[i] as number),
+    }));
+    if (anchored && settings.priceLabels) {
+      const { developingArea: area, developingPoc: poc } = settings;
+      const prices = [
+        ...parts.lines.map(({ price, look }) => ({ price, color: look.color })),
+        ...(area.visible ? [lines?.high, lines?.low] : []).map((values) => ({
+          price: values?.at(-1) ?? Number.NaN,
+          color: area.color,
+        })),
+        ...(poc.visible ? [{ price: lines?.poc.at(-1) ?? Number.NaN, color: poc.color }] : []),
+      ];
+      for (const { price, color } of prices) {
+        const y = this.host.priceToY(pane, price);
+        if (y !== null) shape.ownPrices.push({ y, price, color });
+      }
+    }
+    return shape;
+  }
+
+  /**
+   * The chart's bar that holds a volume tool's point, by index; past the last, its place ahead.
+   * Null while bars as old may still come: nothing is worked out from a part of its bars.
+   */
+  private volumeBar(time: number): number | null {
+    const bar = wholeBar(this.logicalOf(time), Math.floor);
+    if (!Number.isFinite(bar)) return null;
+    if (bar >= 0) return bar;
+    return (this.host.historyEnded?.() ?? false) ? 0 : null;
+  }
+
+  /**
+   * A profile's first and last bars, where its box ends, and its points' bars. A point past the
+   * chart's last bar keeps its place, its bars those there are (charts published on TradingView,
+   * §4.60); null with none of them there, or with older ones still to come.
+   */
+  private profileEnds(
+    drawing: Drawing,
+  ): { from: number; to: number; right: number; points: number[] } | null {
+    const last = this.host.bars().length - 1;
+    const points: number[] = [];
+    for (const { time } of drawing.points) {
+      const bar = this.volumeBar(time);
+      if (bar === null) return null;
+      points.push(bar);
+    }
+    const from = Math.min(...points);
+    if (points.length === 0 || from > last) return null;
+    const on = drawing.tool === 'anchored-profile' || drawing.style.profile?.extendRight === true;
+    const end = Math.max(...points);
+    const right = on ? Math.max(last, end) : end;
+    return { from, to: Math.min(right, last), right, points };
+  }
+
+  /**
+   * Tells the profiles' feed which stretches are wanted: those of the profiles shown, the one being
+   * dragged where it is now, once each time that changes.
+   */
+  private askProfiles(): void {
+    const feed = this.host.profileFeed?.();
+    if (!feed) return;
+    const ranges: ProfileRange[] = [];
+    const some =
+      this.drawings.some(({ tool }) => isProfileTool(tool)) ||
+      this.drag?.current.some(({ tool }) => isProfileTool(tool));
+    if (some && (this.host.hasVolume?.() ?? true)) {
+      const bars = this.host.bars();
+      for (const drawing of this.shown()) {
+        if (!isProfileTool(drawing.tool) || drawing.id === PREVIEW_ID) continue;
+        const ends = this.profileEnds(drawing);
+        if (!ends) continue;
+        const { from, to } = ends;
+        ranges.push({
+          id: drawing.id,
+          from: (bars[from] as Bar).time,
+          last: (bars[to] as Bar).time,
+          live: to === bars.length - 1,
+          own: () => bars.slice(from, to + 1),
+        });
+      }
+    }
+    const asked = ranges.map(({ id, from, last, live }) => `${id}:${from}-${last}${live}`).join();
+    if (asked === this.profilesAsked) return;
+    this.profilesAsked = asked;
+    feed.want(ranges);
+  }
+
+  /** The bars in view, by index, and one past each edge. */
+  private barsInView({ width }: Size): [number, number] {
+    const left = this.host.xToLogical(0) ?? 0;
+    const right = this.host.xToLogical(width) ?? 0;
+    return [Math.max(0, Math.floor(left) - 1), Math.ceil(right) + 1];
   }
 
   /**
@@ -3685,8 +3948,9 @@ export class DrawingEngine {
 
   /**
    * The history a regression trend shown on this interval needs, or a position (D9a: whether its
-   * trade was entered, and how it ended): the chart is asked for the bars between its first point
-   * and the chart's first bar, up to REGRESSION_HISTORY_BARS in all.
+   * trade was entered, and how it ended), an Anchored VWAP or a volume profile (D9c: every bar from
+   * its first on): the chart is asked for the bars between its first point and the chart's first
+   * bar, up to REGRESSION_HISTORY_BARS in all.
    */
   private askHistory(): void {
     const need = this.host.needHistory;
@@ -3698,7 +3962,8 @@ export class DrawingEngine {
     let earliest = Number.POSITIVE_INFINITY;
     for (const drawing of this.drawings) {
       if (drawing.hidden) continue;
-      if (drawing.tool !== 'regression-trend' && !isPositionTool(drawing.tool)) continue;
+      const { tool } = drawing;
+      if (tool !== 'regression-trend' && !isPositionTool(tool) && !isVolumeTool(tool)) continue;
       if (resolution && !visibleOn(drawing.visibility, resolution)) continue;
       for (const point of drawing.points) earliest = Math.min(earliest, point.time);
     }
@@ -3823,8 +4088,9 @@ export class DrawingEngine {
     }
     // A regression trend is worked out from the symbol's prices: only on the price pane (ours;
     // TradingView doesn't say, §11). So are a position's trade and its account (D9a; ours, §11), a
-    // forecast's result, a pattern's bars and a feed's candles, but not a Sector (D9b; ours, §11).
-    const priced = isForecastingTool(tool) && tool !== 'sector';
+    // forecast's result, a pattern's bars and a feed's candles, but not a Sector (D9b; ours, §11),
+    // and a volume tool's bars (D9c; ours, §11).
+    const priced = (isForecastingTool(tool) && tool !== 'sector') || isVolumeTool(tool);
     if ((tool === 'regression-trend' || priced) && key !== null) return;
     // A stroke starts where it's pressed, between bars too and with no magnet: it follows the
     // pointer's own path (D4b).
@@ -4722,6 +4988,7 @@ export class DrawingEngine {
   }
 
   private update(): void {
+    this.askProfiles();
     this.version++;
     this.updateCursor();
     this.tellMeasure();
@@ -4814,12 +5081,13 @@ function withoutRepeats(points: readonly DrawingPoint[]): DrawingPoint[] {
  * first line's, in one place; a regression trend's on one bar; a pitchfork's three in one place;
  * fewer than two of a drawing of any number of points, or all of them in one place (D4b), as a
  * chart pattern's (D8a) and an Elliott wave's (D8b); Time cycles' or a Sine line's on one bar, as
- * wide as nothing (D8c), and a Bars pattern's, of one bar alone (D9b). Never a note's.
+ * wide as nothing (D8c), and a Bars pattern's, of one bar alone (D9b). Never a note's, nor a Fixed
+ * range profile's, which one bar has too (D9c).
  */
 function degenerate(tool: DrawingTool, points: readonly DrawingPoint[]): boolean {
   const [a, b, c] = points;
   // A note shows its box, label or balloon wherever its points are, in one place too (D5b).
-  if (isNoteTool(tool)) return false;
+  if (isNoteTool(tool) || isVolumeTool(tool)) return false;
   if (hasAnyPoints(tool)) return points.length < 2 || points.every((point) => samePoint(point, a));
   if (isPatternTool(tool) || isElliottTool(tool)) {
     return points.every((point) => samePoint(point, a));
@@ -4868,9 +5136,10 @@ function shift45(tool: DrawingTool): boolean {
   // tools (D7e: that list has none; its shortcuts page's "Enable Gann box fixed increments | Hold
   // Shift" doesn't say what those are, so it's left out: §11), nor the chart patterns, the Elliott
   // waves and the cycles (D8a to D8c: that list has none either), nor the forecasting tools (D9a,
-  // D9b: nor them).
+  // D9b: nor them) and the volume-based ones (D9c: nor them).
   if (
     isForecastingTool(tool) ||
+    isVolumeTool(tool) ||
     isNoteTool(tool) ||
     isMeasurerTool(tool) ||
     isPatternGroupTool(tool) ||

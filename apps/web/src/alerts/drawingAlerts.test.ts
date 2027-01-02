@@ -8,6 +8,7 @@ import {
   MarketSchedule,
   newDrawing,
   type PositionSettings,
+  type PriceSource,
   sessionClock,
 } from '@tradingnerd/core';
 import { NYSE_2026 } from '@tradingnerd/core/testing';
@@ -86,6 +87,7 @@ function fakeFeed(bars: Bar[], key: RequestKey = BTC, clock = DEFAULT_SYMBOL.clo
   };
   let loaded = true;
   let settling = false;
+  let ended = false;
   let callbacks: { onHistory(): void; onLive(): void } = { onHistory() {}, onLive() {} };
   const wants: { used: string[]; reaches: Map<string, number> }[] = [];
   const asked: RequestKey[] = [];
@@ -96,6 +98,7 @@ function fakeFeed(bars: Bar[], key: RequestKey = BTC, clock = DEFAULT_SYMBOL.clo
       return requestKeyText(k) === requestKeyText(key) ? data : null;
     },
     settling: () => settling,
+    ended: () => ended,
     want: (_missing, used, _reach, reaches) => {
       wants.push({ used: used.map(requestKeyText), reaches: new Map(reaches) });
     },
@@ -117,6 +120,17 @@ function fakeFeed(bars: Bar[], key: RequestKey = BTC, clock = DEFAULT_SYMBOL.clo
     },
     invalid() {
       data = 'invalid';
+      callbacks.onHistory();
+    },
+    /** No older bars are to come. */
+    end() {
+      ended = true;
+      data = { ...live(), version: live().version + 1, history: live().history + 1 };
+      callbacks.onHistory();
+    },
+    /** Whether the symbol trades volume. */
+    volume(hasVolume: boolean) {
+      data = { ...live(), symbol: { ...live().symbol, hasVolume } };
       callbacks.onHistory();
     },
     /** The live bar trades between `low` and `high`, ending at `close`. */
@@ -490,7 +504,7 @@ it('keeps older bars that came in while it ran, the line still on the same bars'
 });
 
 describe('a drawing alert’s words', () => {
-  it('takes the twelve tools TradingView takes, each with its operators', () => {
+  it('takes the thirteen tools TradingView takes, each with its operators', () => {
     expect(ALERT_TOOLS).toEqual([
       'trend-line',
       'ray',
@@ -504,8 +518,11 @@ describe('a drawing alert’s words', () => {
       'trend-based-fib-extension',
       'long-position',
       'short-position',
+      'anchored-vwap',
     ]);
     expect(isAlertTool('fib-channel')).toBe(false);
+    expect(isAlertTool('fixed-range-profile')).toBe(false);
+    expect(isAlertTool('anchored-profile')).toBe(false);
     const labels = (tool: AlertTool) => drawingOperators(tool).map((op) => op.label);
     expect(labels('trend-line')).toEqual([
       'Crossing',
@@ -556,7 +573,7 @@ describe('the drawings an alert can be on', () => {
   const line = newDrawing('line-1', 'trend-line', [pt(0, 100), pt(2, 102)]);
   const level = newDrawing('level-1', 'horizontal-line', [pt(1, 101)]);
 
-  it('are the twelve tools on the price pane, their points whole', () => {
+  it('are the thirteen tools on the price pane, their points whole', () => {
     expect(takesAlert(line)).toBe(true);
     expect(takesAlert(level)).toBe(true);
     expect(takesAlert({ ...line, pane: 'rsi-2' })).toBe(false);
@@ -755,6 +772,125 @@ describe('an alert on a Long or Short position (D9a)', () => {
     const { r } = runner(feed);
     r.setAlerts([def(hits(positionOn('long-position', [100, 110, 95], {}, -40)))]);
     expect([...(feed.wants.at(-1)?.reaches.values() ?? [])]).toEqual([T0 - 40 * DAY]);
+  });
+});
+
+describe('an alert on an Anchored VWAP (D9c)', () => {
+  const vwap = (operator: DrawingOperator, day = 0, source: PriceSource = 'hlc3') => ({
+    ...condition('anchored-vwap', operator, [pt(day, 0)]),
+    source,
+  });
+
+  it('crosses its line as it is at each trade, which moves it', () => {
+    // Four days at 100 and today at 90: 98. Each day has the same volume, and each price is its
+    // high's, low's and close's average.
+    const feed = fakeFeed(daily([100, 100, 100, 100, 90]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(vwap('crossing'))]);
+    // 99 is over the 98 it was, and under the 99.2 this trade makes it.
+    feed.tick(99);
+    expect(fired).toEqual([]);
+    // 101 makes it 99.47.
+    feed.tick(101);
+    expect(fired).toEqual([{ alert: 'a1', message: 'BTCUSDT, 1D Crossing Anchored VWAP' }]);
+    expect(r.isRunning('a1')).toBe(false);
+  });
+
+  it('measures the price before from where the line was then', () => {
+    // At 99.5 today, under its hl2's average of 99.9. Then a dip to 80 and back: today's hl2 is
+    // 89.75, the average 97.95, and 99.5 is over it.
+    const feed = fakeFeed(daily([100, 100, 100, 100, 99.5]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(vwap('crossing_up', 0, 'hl2')), def(vwap('crossing_down'), { id: 'a2' })]);
+    feed.move(80, 99.5, 99.5);
+    expect(fired.map(({ alert }) => alert)).toEqual(['a1']);
+  });
+
+  it('goes on to the next bar, whose own volume moves it', () => {
+    const feed = fakeFeed(daily([100, 100, 100, 100, 90]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(vwap('greater_than'), { trigger: 'bar' })]);
+    // 98, then (490 + 97) / 6.
+    feed.open(97);
+    expect(fired).toEqual([]);
+    feed.tick(99);
+    expect(fired).toHaveLength(1);
+  });
+
+  it('on a bar’s close, takes its close against the line there, as the next one opens', () => {
+    const feed = fakeFeed(daily([100, 100, 100, 100, 90]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(vwap('crossing_down', 1), { trigger: 'close' })]);
+    feed.tick(120);
+    feed.tick(95);
+    expect(fired).toEqual([]);
+    // Today closed at 95, under it; yesterday at 100, on it.
+    feed.open(200);
+    expect(fired).toEqual([]);
+    feed.tick(60);
+    // Day 5 closes at 60, and day 4 closed under it already: no crossing.
+    feed.open(60);
+    expect(fired).toEqual([]);
+    feed.tick(300);
+    feed.open(10);
+    feed.open(10);
+    expect(fired).toHaveLength(1);
+  });
+
+  it('asks for its bars back to its anchor, and never starts from a part of them', () => {
+    const feed = fakeFeed(daily([100, 100, 100, 100, 90]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(vwap('greater_than', -3))]);
+    expect([...(feed.wants.at(-1)?.reaches ?? [])]).toEqual([[requestKeyText(BTC), T0 - 3 * DAY]]);
+    // Three days of its bars aren't here: a page of them couldn't be had yet.
+    feed.tick(500);
+    expect(fired).toEqual([]);
+    // There are none older after all: it starts at the first there is.
+    feed.end();
+    expect(fired).toHaveLength(1);
+  });
+
+  it('starts at the bar that holds its anchor, and waits for one still to come', () => {
+    const feed = fakeFeed(daily([100, 100, 100, 50, 90]));
+    const { r, fired } = runner(feed);
+    r.setAlerts([
+      def(vwap('greater_than', 3.5)),
+      def(vwap('less_than', 7), { id: 'a2' }),
+      def(vwap('less_than', 1), { id: 'a3' }),
+    ]);
+    // 90 is over 70, the average from day 3 on; from day 1 it's 85.
+    expect(fired.map(({ alert }) => alert)).toEqual(['a1']);
+  });
+
+  it('says why it can’t run on a symbol with no volume, and runs once there is some', () => {
+    const feed = fakeFeed(daily([100, 100, 100, 100, 90]));
+    feed.volume(false);
+    const { r, fired, errors } = runner(feed);
+    r.setAlerts([def(vwap('less_than'))]);
+    expect(errors.at(-1)).toBe("The data vendor doesn't provide volume data for this symbol.");
+    expect(r.isRunning('a1')).toBe(false);
+    expect(fired).toEqual([]);
+    feed.volume(true);
+    expect(errors.at(-1)).toBeNull();
+    expect(fired).toHaveLength(1);
+  });
+
+  it('keeps its drawing’s Source, and starts afresh with another', () => {
+    const drawing = newDrawing('d1', 'anchored-vwap', [pt(0, 105)], null);
+    expect(takesAlert(drawing)).toBe(true);
+    expect(drawingConditionOf(drawing, 'crossing')).toEqual({
+      ...condition('anchored-vwap', 'crossing', [pt(0, 105)]),
+      source: 'hlc3',
+    });
+    expect(drawingTitle(drawing)).toBe('Anchored VWAP');
+    // Today's bar from 90 to 110, at 101: its close averages 100.2, its high 102.
+    const feed = fakeFeed(daily([100, 100, 100, 100, 101]));
+    feed.move(90, 110, 101);
+    const { r, fired } = runner(feed);
+    r.setAlerts([def(vwap('greater_than', 0, 'high'))]);
+    expect(fired).toEqual([]);
+    r.setAlerts([def(vwap('greater_than', 0, 'close'))]);
+    expect(fired).toHaveLength(1);
   });
 });
 
@@ -1235,6 +1371,20 @@ describe('drawing alerts in the store', () => {
     const old = { ...alert, condition: { ...alert.condition, name: 'Neckline' } };
     stored.set(ALERTS_KEY, JSON.stringify([old]));
     expect(new AlertStore().get().alerts).toEqual([alert]);
+  });
+
+  it('keep an Anchored VWAP’s Source, and leave out one without it (D9c)', () => {
+    const store = new AlertStore();
+    const on = { ...condition('anchored-vwap', 'crossing', [pt(1, 10)]), source: 'ohlc4' as const };
+    const { id: _, status: _status, created: _created, ...alert } = def(on);
+    store.create(alert, 1);
+    const kept = JSON.parse(stored.get(ALERTS_KEY) ?? '[]') as { condition: object }[];
+    expect(new AlertStore().get().alerts.map((alert) => alert.condition)).toEqual([on]);
+    for (const source of [undefined, 'volume']) {
+      const damaged = kept.map((alert) => ({ ...alert, condition: { ...on, source } }));
+      stored.set(ALERTS_KEY, JSON.stringify(damaged));
+      expect(new AlertStore().get().alerts).toEqual([]);
+    }
   });
 
   it('leave out a damaged one: an unknown tool, an operator not its own, a shape that doesn’t fit', () => {

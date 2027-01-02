@@ -42,6 +42,21 @@ import {
   toTick,
 } from './positions.ts';
 import type { Resolution } from './resolution.ts';
+import {
+  copyProfile,
+  copyVwap,
+  DEFAULT_PROFILE,
+  DEFAULT_VWAP,
+  MAX_ROW_SIZE,
+  MAX_VWAP_MULTIPLIER,
+  MIN_ROW_SIZE,
+  PROFILE_PLACEMENTS,
+  PROFILE_VOLUMES,
+  type ProfileSettings,
+  ROWS_LAYOUTS,
+  VWAP_BAND_MODES,
+  type VwapSettings,
+} from './volumeTools.ts';
 
 /**
  * The user's drawings on the chart (docs/SPEC.md §5.27, milestone D1): TradingView's drawing
@@ -201,6 +216,14 @@ export const FORECASTING_TOOLS = [
 ] as const;
 
 /**
+ * The Volume-based section of the same menu, between the two ("VOLUME-BASED": the user's screenshot
+ * of 28 December 2026; docs/SPEC.md §4.60, D9c): the average price weighted by volume from a bar
+ * on; the volume traded at each price between two bars, and from one bar on (volumeTools.ts,
+ * vwap.ts, volumeProfile.ts).
+ */
+export const VOLUME_TOOLS = ['anchored-vwap', 'fixed-range-profile', 'anchored-profile'] as const;
+
+/**
  * The Measurers section of the same menu, its last ("With measurers, you can gauge time and date":
  * its Help Center, Drawing tools available on TradingView; D6a). The Volume-based one between the
  * two is D9c's (docs/SPEC.md §8).
@@ -319,6 +342,7 @@ export const DRAWING_TOOLS = [
   ...ELLIOTT_TOOLS,
   ...CYCLE_TOOLS,
   ...FORECASTING_TOOLS,
+  ...VOLUME_TOOLS,
   ...MEASURER_TOOLS,
   ...GEOMETRIC_TOOLS,
   ...ANNOTATION_TOOLS,
@@ -340,9 +364,12 @@ export type GeometricTool = (typeof GEOMETRIC_TOOLS)[number];
 export type ClickTool = (typeof CLICK_TOOLS)[number];
 export type PositionTool = (typeof POSITION_TOOLS)[number];
 export type ForecastingTool = (typeof FORECASTING_TOOLS)[number];
+export type VolumeTool = (typeof VOLUME_TOOLS)[number];
+/** A Fixed range volume profile or an Anchored one (D9c). */
+export type ProfileTool = Exclude<VolumeTool, 'anchored-vwap'>;
 export type MeasurerTool = (typeof MEASURER_TOOLS)[number];
 /** A tool of the "Forecasting and measurement tools" group, whichever its section. */
-export type ForecastGroupTool = ForecastingTool | MeasurerTool;
+export type ForecastGroupTool = ForecastingTool | VolumeTool | MeasurerTool;
 export type FibTool = (typeof FIB_TOOLS)[number];
 export type FibPriceTool = (typeof FIB_PRICE_TOOLS)[number];
 export type FibTimeTool = (typeof FIB_TIME_TOOLS)[number];
@@ -428,9 +455,19 @@ export function isForecastingTool(value: unknown): value is ForecastingTool {
   return (FORECASTING_TOOLS as readonly unknown[]).includes(value);
 }
 
+/** An Anchored VWAP or a volume profile (D9c). */
+export function isVolumeTool(value: unknown): value is VolumeTool {
+  return (VOLUME_TOOLS as readonly unknown[]).includes(value);
+}
+
+/** A Fixed range volume profile or an Anchored one (D9c). */
+export function isProfileTool(value: unknown): value is ProfileTool {
+  return isVolumeTool(value) && value !== 'anchored-vwap';
+}
+
 /** In the "Forecasting and measurement tools" group, whichever its section. */
 export function isForecastGroupTool(value: unknown): value is ForecastGroupTool {
-  return isForecastingTool(value) || isMeasurerTool(value);
+  return isForecastingTool(value) || isVolumeTool(value) || isMeasurerTool(value);
 }
 
 /** A measurer: the Price range, the Date range, or the Date and price range (D6a). */
@@ -588,6 +625,10 @@ export const TOOL_NAMES: Record<DrawingTool, string> = {
   'bars-pattern': 'Bars pattern',
   'ghost-feed': 'Ghost feed',
   sector: 'Sector',
+  // The same screenshot's (D9c; the profiles' dialogs say "FRVP" and "AVP").
+  'anchored-vwap': 'Anchored VWAP',
+  'fixed-range-profile': 'Fixed range volume profile',
+  'anchored-profile': 'Anchored volume profile',
   'price-range': 'Price range',
   'date-range': 'Date range',
   'date-price-range': 'Date and price range',
@@ -697,6 +738,8 @@ export const PITCHFORK_KIND_NAMES: Record<PitchforkTool, string> = {
  * and its last, each at its own high, low, open or close as its Mode says; a Ghost feed's every
  * point clicked, two or more; a Sector's origin, then a point that sets its radius and its first
  * side, then one on its arc for the other side (their Help Center's images, measured: §4.59; D9b).
+ * An Anchored VWAP's and an Anchored profile's first bar; a Fixed range profile's two end bars, in
+ * either order (§4.60; D9c): their prices are only where they were clicked.
  */
 export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'trend-line': 2,
@@ -751,6 +794,9 @@ export const TOOL_POINTS: Record<DrawingTool, 1 | 2 | 3 | 4 | 5 | 6 | 7> = {
   'bars-pattern': 2,
   'ghost-feed': 2,
   sector: 3,
+  'anchored-vwap': 1,
+  'fixed-range-profile': 2,
+  'anchored-profile': 1,
   'price-range': 2,
   'date-range': 2,
   'date-price-range': 2,
@@ -1256,6 +1302,31 @@ const SECTOR_OPTIONS: ToolOptions = {
 };
 
 /**
+ * An Anchored VWAP (D9c): Inputs, its Source and its bands; Style, its line, each band's two and the
+ * first one's background, Price label; Visibility, and no Coordinates (its Help Center's image of
+ * 2025). Its floating toolbar: Templates, Line color, the thickness, Settings, Add alert, Lock,
+ * Remove, More (its blog's image of January 2022, videos' stills of 2025 and 2026).
+ */
+const VWAP_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  coordinates: false,
+  toolbarLine: true,
+  toolbarLineStyle: false,
+};
+/**
+ * The volume profiles (D9c): Inputs, Style, Coordinates with each point's bar alone, Visibility
+ * (their Help Center's images of 2025). Their floating toolbar has nothing of their look, and no
+ * alert (the same images).
+ */
+const PROFILE_OPTIONS: ToolOptions = {
+  ...NO_OPTIONS,
+  colorOnly: true,
+  styledLine: false,
+  toolbarWidth: false,
+  toolbarLineStyle: false,
+};
+
+/**
  * A Fib retracement and a Trend-based fib extension (D7a): one dialog between them, Trend line,
  * Levels line, Extend, the levels, Use one color, Background, Reverse, Prices, Levels, Labels,
  * Text, Font size, Fib levels based on log scale (TradingView's Help Center: their text, and
@@ -1464,6 +1535,9 @@ export const TOOL_OPTIONS: Record<DrawingTool, ToolOptions> = {
   'bars-pattern': BARS_PATTERN_OPTIONS,
   'ghost-feed': GHOST_OPTIONS,
   sector: SECTOR_OPTIONS,
+  'anchored-vwap': VWAP_OPTIONS,
+  'fixed-range-profile': PROFILE_OPTIONS,
+  'anchored-profile': PROFILE_OPTIONS,
   'price-range': { ...MEASURER_OPTIONS, measures: 'price' },
   'date-range': { ...MEASURER_OPTIONS, measures: 'time' },
   'date-price-range': { ...MEASURER_OPTIONS, measures: 'both' },
@@ -2131,6 +2205,12 @@ export interface DrawingStyle {
   pattern: PatternSettings;
   ghost: GhostSettings;
   sector: SectorColors;
+  /**
+   * D9c's, protocol 42: an Anchored VWAP's Inputs, bands and labels, and a volume profile's
+   * settings (volumeTools.ts). Null for every other tool, so its drawings keep their size.
+   */
+  vwap: VwapSettings | null;
+  profile: ProfileSettings | null;
 }
 
 /** TradingView's blue, its line tools' color (provisional, §11). */
@@ -2572,6 +2652,8 @@ const BASE_STYLE: DrawingStyle = {
   pattern: DEFAULT_PATTERN,
   ghost: DEFAULT_GHOST,
   sector: DEFAULT_SECTOR,
+  vwap: null,
+  profile: null,
 };
 
 /** A style of one's own, nothing shared with the one it came from. */
@@ -2611,6 +2693,8 @@ export function copyStyle(style: DrawingStyle): DrawingStyle {
     pattern: { ...style.pattern },
     ghost: { ...style.ghost },
     sector: { ...style.sector },
+    vwap: style.vwap && copyVwap(style.vwap),
+    profile: style.profile && copyProfile(style.profile),
   };
 }
 
@@ -2884,6 +2968,19 @@ export function defaultDrawingStyle(tool: DrawingTool): DrawingStyle {
       break;
     case 'sector':
       style.color = '#9C9C9C';
+      break;
+    // D9c's three, as TradingView's published charts save them (volumeTools.ts). The VWAP's own
+    // line: the Charting Library docs' #1e88e5, 1 px.
+    case 'anchored-vwap':
+      style.color = '#1E88E5';
+      style.width = 1;
+      style.vwap = copyVwap(DEFAULT_VWAP);
+      break;
+    case 'fixed-range-profile':
+      style.profile = copyProfile(DEFAULT_PROFILE);
+      break;
+    case 'anchored-profile':
+      style.profile = { ...copyProfile(DEFAULT_PROFILE), placement: 'right' };
       break;
     // The measurers (D6a), as TradingView's images of August 2026 show them (its Help Center,
     // Date and price range drawing tools; measured 2026-12-23): 2 px lines in its blue, the box
@@ -3159,13 +3256,15 @@ export function recolorDrawing(drawing: Drawing, color: string): Drawing {
   // A measurer's too (its toolbar's pencil and bucket: TradingView's images of August 2026; D6a),
   // and a chart pattern's (its toolbar's, in videos' stills of 2024 to 2026; D8a), and Time cycles'
   // (its toolbar's of 2023; D8c), and a Position forecast's and a Sector's (their labels' and
-  // their background's colors are their settings' alone; provisional §11; D9b).
+  // their background's colors are their settings' alone; provisional §11; D9b), and an Anchored
+  // VWAP's (its toolbar's pencil is its own line's alone; its bands' are their rows'; D9c).
   const { tool } = drawing;
   const apart =
     isMeasurerTool(tool) ||
     isPatternTool(tool) ||
     isCycleTool(tool) ||
     isForecastingTool(tool) ||
+    isVolumeTool(tool) ||
     tool === 'table';
   if (isGeometricTool(tool) || apart) return { ...drawing, style };
   if (options.levels) {
@@ -3866,6 +3965,9 @@ export function parseDrawingStyle(value: unknown, tool: DrawingTool): DrawingSty
     pattern: parsePattern(value.pattern, base.pattern),
     ghost: parseGhost(value.ghost, base.ghost),
     sector: parseSector(value.sector, base.sector),
+    // Protocol 42: null but for a volume tool.
+    vwap: base.vwap && parseVwap(value.vwap, base.vwap),
+    profile: base.profile && parseProfile(value.profile, base.profile),
   };
 }
 
@@ -3905,6 +4007,54 @@ function parseGhost(value: unknown, base: GhostSettings): GhostSettings {
 function parseSector(value: unknown, base: SectorColors): SectorColors {
   const stored = isRecord(value) ? value : {};
   return { from: color(stored.from, base.from), to: color(stored.to, base.to) };
+}
+
+function parseVwap(value: unknown, base: VwapSettings): VwapSettings {
+  const stored = isRecord(value) ? value : {};
+  const bands = Array.isArray(stored.bands) ? stored.bands : [];
+  return {
+    source: oneOf(PRICE_SOURCES, stored.source, base.source),
+    mode: oneOf(VWAP_BAND_MODES, stored.mode, base.mode),
+    bands: base.bands.map((item, i) => {
+      const band: unknown = bands[i];
+      if (!isRecord(band)) return { ...item, lower: { ...item.lower }, upper: { ...item.upper } };
+      return {
+        on: bool(band.on, item.on),
+        multiplier: number(band.multiplier, 0, MAX_VWAP_MULTIPLIER, item.multiplier),
+        lower: parseLine(band.lower, item.lower),
+        upper: parseLine(band.upper, item.upper),
+      };
+    }),
+    background: parseSwitch(stored.background, base.background),
+    priceLabel: bool(stored.priceLabel, base.priceLabel),
+  };
+}
+
+function parseProfile(value: unknown, base: ProfileSettings): ProfileSettings {
+  const stored = isRecord(value) ? value : {};
+  return {
+    layout: oneOf(ROWS_LAYOUTS, stored.layout, base.layout),
+    rowSize: Math.round(number(stored.rowSize, MIN_ROW_SIZE, MAX_ROW_SIZE, base.rowSize)),
+    volume: oneOf(PROFILE_VOLUMES, stored.volume, base.volume),
+    valueArea: number(stored.valueArea, 0, 100, base.valueArea),
+    extendRight: bool(stored.extendRight, base.extendRight),
+    histogram: bool(stored.histogram, base.histogram),
+    values: bool(stored.values, base.values),
+    valuesColor: color(stored.valuesColor, base.valuesColor),
+    width: number(stored.width, 0, 100, base.width),
+    placement: oneOf(PROFILE_PLACEMENTS, stored.placement, base.placement),
+    up: color(stored.up, base.up),
+    down: color(stored.down, base.down),
+    areaUp: color(stored.areaUp, base.areaUp),
+    areaDown: color(stored.areaDown, base.areaDown),
+    vah: parseLine(stored.vah, base.vah),
+    val: parseLine(stored.val, base.val),
+    poc: parseLine(stored.poc, base.poc),
+    developingPoc: parseLine(stored.developingPoc, base.developingPoc),
+    developingArea: parseLine(stored.developingArea, base.developingArea),
+    box: color(stored.box, base.box),
+    priceLabels: bool(stored.priceLabels, base.priceLabels),
+  };
 }
 
 /** A position's settings as stored (protocol 40: an older file's take the defaults). */

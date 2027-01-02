@@ -83,8 +83,11 @@ import { isSessionHours, parseMarketSchedule, type SessionHours } from './schedu
  *     and the Sector, with their settings (`forecast`, `pattern`, `ghost` and `sector` in every
  *     drawing's style), a pattern's copied bars (`bars`) and what a feed's candles are made from
  *     (`seed`).
+ * 42: the volume-based tools (D9c): the Anchored VWAP, the Fixed range volume profile and the
+ *     Anchored volume profile, with their settings (`vwap` and `profile` in their own drawings'
+ *     styles, null in every other's).
  */
-export const PROTOCOL_VERSION = 41;
+export const PROTOCOL_VERSION = 42;
 
 /** Body of GET /api/health. */
 export interface HealthResponse {

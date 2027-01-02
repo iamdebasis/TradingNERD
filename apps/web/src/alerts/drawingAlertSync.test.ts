@@ -411,6 +411,39 @@ describe('the alerts on drawings, kept in step with them', () => {
     stop();
   });
 
+  it('follow an Anchored VWAP’s anchor and its Source, and nothing else of it (D9c)', async () => {
+    const { gateway, drawings, alerts, list } = await setup();
+    const vwap = newDrawing('vwap-1', 'anchored-vwap', [{ time: T, price: 90 }], null);
+    gateway.held.set('BINANCE:SOLUSDT', [vwap]);
+    drawings.setSymbol('BINANCE:SOLUSDT');
+    await settle();
+    const condition = drawingConditionOf(vwap, 'crossing_up') as DrawingCondition;
+    const { created: _, ...alert } = on('BINANCE:SOLUSDT', vwap, 9);
+    const { id } = alerts.create({ ...alert, condition }, 9);
+    const now = () => list().find((item) => item.id === id)?.condition as DrawingCondition;
+    const edit = (change: (next: Drawing) => void) =>
+      drawings.update('vwap-1', (drawing) => {
+        const next = structuredClone(drawing);
+        change(next);
+        return next;
+      });
+    const before = now();
+    edit(({ style }) => {
+      style.color = '#FFFFFF';
+      if (style.vwap) style.vwap.mode = 'percent';
+    });
+    expect(now()).toBe(before);
+    edit(({ style }) => {
+      if (style.vwap) style.vwap.source = 'close';
+    });
+    expect(now()).toEqual({ ...condition, source: 'close' });
+    edit((next) => {
+      next.points = [{ time: T + 7_200, price: 91 }];
+    });
+    expect(now().points).toEqual([{ time: T + 7_200, price: 91 }]);
+    expect(now().source).toBe('close');
+  });
+
   it('let go of an alert whose drawing can no longer take it', async () => {
     const { drawings, ids, second, eth } = await setup();
     drawings.update('line-1', (d) => ({ ...d, points: [{ time: T, price: 1 }] }));

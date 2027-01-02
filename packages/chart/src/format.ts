@@ -49,6 +49,17 @@ export function formatVolume(value: number, decimals = 2): string {
   return value < 0 && !showsZero(text) ? `${MINUS}${text}` : text;
 }
 
+/**
+ * A volume as a volume profile's rows write it (D9c; docs/SPEC.md §4.60): "5.46 K", "56.2 M", at most
+ * two decimals, a thin space before its unit; a whole number under a thousand, "613".
+ */
+export function formatRowVolume(value: number): string {
+  const whole = Math.round(value);
+  if (whole < 1_000) return String(whole);
+  const text = formatVolume(value < 1_000 ? whole : value);
+  return `${text.slice(0, -1)}\u2009${text.slice(-1)}`;
+}
+
 /** A price in the symbol's format: its decimals, or thousands to trillions for market caps. */
 export function formatValue(value: number, precision: number, format?: PriceFormat): string {
   return format === 'volume' ? formatVolume(value) : formatPrice(value, precision);

@@ -44,7 +44,10 @@ import { type SeveralStyle, type Shared, severalStyle, shared } from './severalS
  * Center's images of 2025); a Ghost feed's, Templates and nothing of its look (a video's still); a
  * Sector's, Templates, a bucket for each of its two colors, the thickness (videos' stills of 2023 and
  * 2025); a Position forecast's, Templates, Line color and the thickness (its own isn't seen:
- * provisional §11; SPEC §4.59, D9b).
+ * provisional §11; SPEC §4.59, D9b). An Anchored VWAP's, Templates, Line color and the thickness,
+ * then Add alert after Settings (its blog's image of 2022, videos' stills of 2025 and 2026); a
+ * volume profile's, Templates and nothing of its look, and no alert (its Help Center's images, 2025;
+ * SPEC §4.60, D9c).
  */
 export interface ToolbarButtons {
   /** Templates: while they're all of one tool (D3b). */
@@ -86,8 +89,8 @@ export interface ToolbarButtons {
   anchor: { pressed: boolean } | null;
   /**
    * Add alert, between Settings and Lock (D6b): one drawing selected alone that can take an alert,
-   * a line, a parallel channel, a rectangle, a Fib retracement or a Trend-based fib extension on
-   * the price pane (alertModel's takesAlert; D7b).
+   * a line, a parallel channel, a rectangle, a Fib retracement, a Trend-based fib extension, a
+   * position or an Anchored VWAP on the price pane (alertModel's takesAlert; D7b, D9a, D9c).
    */
   alert: boolean;
 }

@@ -81,6 +81,7 @@ import {
   PLACEHOLDER_ALPHA,
   type TextField,
 } from './textBox';
+import { drawVolume } from './volumePaint';
 
 /** What a pane's drawing layer needs of the chart around it. */
 export interface DrawingLayerHost {
@@ -456,6 +457,11 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     for (const shape of shapes) {
       if (!engine.showsHandles(shape.drawing)) continue;
       const selected = engine.isSelected(shape.drawing.id);
+      // An Anchored VWAP's rings along its lines, and a profile's along its developing ones, under
+      // its own handles, while it's selected (TradingView's images: docs/SPEC.md §4.60; D9c).
+      if (selected && shape.volume && shape.volume.tool !== 'waiting') {
+        for (const ring of shape.volume.rings) drawRing(ctx, ring, this.host.background);
+      }
       for (const handle of engine.handlesOf(shape)) {
         drawHandle(ctx, handle, {
           square: handle.square,
@@ -555,6 +561,10 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
     }
     if (shape.forecasting) {
       drawForecasting(ctx, shape.forecasting, this.host.background);
+      return;
+    }
+    if (shape.volume) {
+      drawVolume(ctx, shape.volume, this.host.fontFamily);
       return;
     }
     if (shape.steps) {
@@ -958,6 +968,7 @@ export class DrawingLayer implements ISeriesPrimitive<Time>, GapPainter {
         const { style } = drawing;
         const selected = engine.isSelected(drawing.id);
         if (drawing.tool === 'vertical-line') continue;
+        labels.push(...shape.ownPrices);
         // A selected drawing's span between its lowest and highest marked prices.
         const span = selected ? spanOf(shape.axis, 'y') : null;
         if (span) {

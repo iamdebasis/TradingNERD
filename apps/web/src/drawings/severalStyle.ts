@@ -50,7 +50,8 @@ export function shared<T>(values: readonly T[]): Shared<T> | null {
  * pattern, its border (`toolbarLine`; D8a), an Elliott wave, its lines and labels, shown or not
  * (D8b), and a cycle, its lines (D8c); a Position forecast, its curve (`toolbarLine`), a Bars
  * pattern, its bars' color, and a Sector, its border, though a toolbar on it alone has no color for
- * that (D9b). Which have a line style too: `hasLineStyle`.
+ * that (D9b); an Anchored VWAP, its own line, not its bands, but no volume profile (D9c). Which have
+ * a line style too: `hasLineStyle`.
  */
 export function hasLine(tool: DrawingTool): boolean {
   const options = TOOL_OPTIONS[tool];
@@ -87,9 +88,9 @@ export const hasWidth = (tool: DrawingTool) =>
  * but a circle's, ellipse's, triangle's, arc's and brush's, as TradingView's (docs/SPEC.md §11
  * item 292), a chart pattern's (its dialogs' Border and its toolbars have none; D8a), an Elliott
  * wave's (neither its dialog nor its toolbar has one; D8b), a Position forecast's and a Sector's
- * (the same; D9b), and those whose toolbars have the
- * thickness without the style: Cyclic lines (D8c), most Fib tools (D7a, D7c, D7d: a time zone's and
- * a speed resistance fan's have both) and the Gann tools but a box (D7e).
+ * (the same; D9b), and those whose toolbars have the thickness without the style: Cyclic lines (D8c),
+ * an Anchored VWAP (D9c), most Fib tools (D7a, D7c, D7d: a time zone's and a speed resistance fan's
+ * have both) and the Gann tools but a box (D7e).
  */
 export const hasLineStyle = (tool: DrawingTool) =>
   hasWidth(tool) && TOOL_OPTIONS[tool].styledLine && TOOL_OPTIONS[tool].toolbarLineStyle;

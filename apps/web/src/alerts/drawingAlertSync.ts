@@ -39,7 +39,8 @@ const onDrawing = (alert: AlertDef): alert is OnDrawing => alert.condition.kind 
  *   tool with "Fib levels based on log scale" (scaleChanged, D7f). The runner starts each afresh
  *   on its new shape. A position's follows its levels and its account ("Move the drawing or edit
  *   its levels — the alert automatically restarts with the updated values", its blog, 28 August
- *   2026; D9a), and goes on as the other tool's when it's reversed (ours: no source says);
+ *   2026; D9a), and goes on as the other tool's when it's reversed (ours: no source says). An
+ *   Anchored VWAP's follows its anchor and its Source (D9c);
  * - a removed drawing's go with it: "Alerts set on the drawings will be removed too" (Help
  *   Center, How can I remove all drawings & indicators from the chart?). Removed on the chart,
  *   they're held while it shows the symbol, so undo brings them back with their drawing;
@@ -234,13 +235,15 @@ function follow(
     c.points.every((p, i) => p.time === points[i]?.time && p.price === points[i]?.price);
   const fib = c.fib && followLevels(c.fib, drawing, logScale);
   const position = c.position && followPosition(c.position, drawing, still, rates);
-  if (still && fib === c.fib && position === c.position) return alert;
+  const source = c.source && (drawing.style.vwap?.source ?? c.source);
+  if (still && fib === c.fib && position === c.position && source === c.source) return alert;
   return withCondition(alert, {
     ...c,
     tool,
     points,
     ...(fib ? { fib } : {}),
     ...(position ? { position } : {}),
+    ...(source ? { source } : {}),
   });
 }
 

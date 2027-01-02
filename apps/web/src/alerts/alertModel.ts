@@ -16,6 +16,7 @@ import {
   isPositionTool,
   type PositionAccount,
   type PositionInput,
+  type PriceSource,
   parseResolution,
   positionAccount,
   positionLevels,
@@ -116,7 +117,8 @@ export interface PriceCondition {
  * an Alert section), and since 27 May 2026 its Fib retracement and Trend-based fib extension
  * (TradingView's blog, Introducing alerts on Fibonacci drawings; D7b). Its Fib channel takes none.
  * Since 28 August 2026 its Long position and Short position too (its blog, Alerts come to long and
- * short position drawings; D9a). The Anchored VWAP isn't drawn here yet.
+ * short position drawings; D9a). An Anchored VWAP's is on its own line, as its blog's GIF of 13
+ * October 2021 has it: no source shows one on its bands (provisional, docs/SPEC.md §11; D9c).
  */
 export const ALERT_TOOLS = [
   'trend-line',
@@ -131,6 +133,7 @@ export const ALERT_TOOLS = [
   'trend-based-fib-extension',
   'long-position',
   'short-position',
+  'anchored-vwap',
 ] as const satisfies readonly DrawingTool[];
 
 export type AlertTool = (typeof ALERT_TOOLS)[number];
@@ -259,6 +262,12 @@ export interface FibAlert {
   log?: true;
 }
 
+/**
+ * Why an Anchored VWAP or a volume profile can't be worked out on a symbol with no volume, in
+ * TradingView's words (charts published there with such a study: docs/SPEC.md §4.60; D9c).
+ */
+export const NO_VOLUME = "The data vendor doesn't provide volume data for this symbol.";
+
 /** What a position's alert keeps of its symbol: what its prices are in, and what its Qty counts. */
 export interface PositionSymbol {
   /** The smallest price move. */
@@ -368,6 +377,8 @@ export interface DrawingCondition {
   fib?: FibAlert;
   /** A position's account and symbol (D9a); absent for every other tool. */
   position?: PositionAlert;
+  /** The price an Anchored VWAP averages (D9c); absent for every other tool. */
+  source?: PriceSource;
 }
 
 /**
@@ -383,11 +394,12 @@ export const drawingTitle = (drawing: { tool: DrawingTool }): string => TOOL_NAM
  * item "Add alert on trendline…" does (Help Center, How to create nested groups of drawings?, its
  * image of October 2026). A name that starts with "Fib" keeps its capital: "Add alert on Fib
  * retracement…", and "Add alert on trend-based fib extension…" (Help Center, Fib retracement and
- * Trend-based fib extension, their images of May 2026).
+ * Trend-based fib extension, their images of May 2026). An Anchored VWAP keeps both: "Crossing
+ * Anchored VWAP" (its blog's GIF of 13 October 2021; D9c).
  */
 export const drawingWord = (drawing: { tool: DrawingTool }): string => {
   const name = TOOL_NAMES[drawing.tool];
-  return name.startsWith('Fib') ? name : name.toLowerCase();
+  return name.startsWith('Fib') || name.endsWith('VWAP') ? name : name.toLowerCase();
 };
 
 /** Whether points fit a tool: as many as it has, each finite. */
@@ -554,6 +566,8 @@ export function drawingConditionOf(
   if (isPositionTool(drawing.tool)) {
     return on && { ...condition, position: positionAlert(drawing, drawing.style.position, on) };
   }
+  const { vwap } = drawing.style;
+  if (drawing.tool === 'anchored-vwap') return vwap && { ...condition, source: vwap.source };
   if (!isFibAlertTool(drawing.tool)) return condition;
   const levels = (rows ?? firstLevels(drawing, operator)).flatMap(
     (row) => alertLevel(drawing, row) ?? [],

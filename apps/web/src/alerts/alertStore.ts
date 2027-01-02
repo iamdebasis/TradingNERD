@@ -3,6 +3,7 @@ import {
   isPositionTool,
   isSessionHours,
   levelText,
+  PRICE_SOURCES,
   parsePosition,
   positionAccount,
 } from '@tradingnerd/core';
@@ -128,7 +129,7 @@ function startedAfresh(alert: AlertDef): AlertDef {
 
 /**
  * A drawing alert's condition read back: a known tool and one of its operators, as many finite
- * points as the tool has, a Fib tool's levels and a position's account. Alerts saved before D7b
+ * points as the tool has, a Fib tool's levels, a position's account and an Anchored VWAP's Source. Alerts saved before D7b
  * kept the drawing's own name too, which their words no longer use.
  */
 function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition | null {
@@ -151,6 +152,10 @@ function readDrawingCondition(raw: Partial<DrawingCondition>): DrawingCondition 
   if (isPositionTool(tool)) {
     const position = readPosition(raw.position);
     return position && { ...condition, position };
+  }
+  if (tool === 'anchored-vwap') {
+    const source = PRICE_SOURCES.find((known) => known === raw.source);
+    return source ? { ...condition, source } : null;
   }
   if (!isFibAlertTool(tool)) return condition;
   const fib = readFib(raw.fib, isZoneOperator(operator) ? 2 : 1);
