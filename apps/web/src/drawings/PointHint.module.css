@@ -1,0 +1,47 @@
+/*
+ * Measured from two videos' stills (docs/SPEC.md §4.60; D9c): 168 × 45 px, 4 px over the time
+ * scale, in the middle of the chart with its price scale, in TradingView's blue; its words 16 px
+ * from its left, its cross 9 px wide, 16 px from its right edge and 17 px from its top.
+ */
+.hint {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  box-sizing: border-box;
+  height: 45px;
+  padding: 0 32px 0 16px;
+  border-radius: 4px;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 45px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.close {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.close:hover {
+  background: rgb(255 255 255 / 20%);
+}
+
+.close:focus-visible {
+  outline: 1px solid #fff;
+  outline-offset: -1px;
+}

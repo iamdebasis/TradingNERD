@@ -61,7 +61,9 @@ import { EmojiPictures, type EmojiUrl } from './drawings/emojiPictures';
 import { type ForecastingView, forecastingView } from './drawings/forecasting';
 import type { Pt } from './drawings/geometry';
 import { ImagePictures, type ImageUrl } from './drawings/imagePictures';
+import type { ProfileFeed } from './drawings/profileFeed';
 import { moveField, type TextField } from './drawings/textBox';
+import { type VolumeView, volumeView } from './drawings/volume';
 import {
   formatCountdown,
   formatCrosshairTime,
@@ -400,6 +402,8 @@ export class ChartController {
   private autoCheck = false;
   /** The candles' place in the paint order (setBarsPlace). */
   private barsPlace: number = BARS_PLACE;
+  /** Where the volume profiles' bars come from (D9c). */
+  private profileFeed: ProfileFeed | null = null;
   private readonly sessionShade: SessionShadePrimitive;
   private readonly crosshair: CrosshairPrimitive;
   private readonly cleanups: (() => void)[] = [];
@@ -960,6 +964,7 @@ export class ChartController {
       if (index < 0) return;
       this.bars[index] = bar;
       this.series.update(toCandle(bar, this.displayTimes[index] ?? bar.time), true);
+      this.drawings.barCorrected();
       change = 'correction';
     }
     this.indicators.update(this.bars, this.displayTimes, change, index);
@@ -1243,6 +1248,20 @@ export class ChartController {
     if (rates === this.exchangeRates) return;
     this.exchangeRates = rates;
     this.drawings.ratesChanged();
+  }
+
+  /**
+   * Where the volume profiles get their bars, for this symbol and interval (docs/SPEC.md §6.38,
+   * D9c), or null for none: until they're in, a profile is two lines where it was placed.
+   */
+  setProfileFeed(feed: ProfileFeed | null): void {
+    this.profileFeed = feed;
+    this.drawings.profileFeedChanged();
+  }
+
+  /** Some of the profiles' bars came in, or the live one of them changed. */
+  profilesChanged(): void {
+    this.drawings.profilesChanged();
   }
 
   /**
@@ -1670,6 +1689,10 @@ export class ChartController {
        * for any other drawing.
        */
       forecasting: ForecastingView | null;
+      /** An Anchored VWAP or a volume profile as painted now (D9c); null for any other drawing. */
+      volume: VolumeView | null;
+      /** The prices it has on the price scale of its own accord (D9c). */
+      ownPrices: { price: number; color: string }[];
     }[];
   } {
     const tops = this.paneTops();
@@ -1823,6 +1846,8 @@ export class ChartController {
             shown: this.drawings.showsStats(shape.drawing),
           },
           forecasting: shape.forecasting && forecastingView(shape.forecasting, top),
+          volume: shape.volume && volumeView(shape.volume, top),
+          ownPrices: shape.ownPrices.map(({ price, color }) => ({ price, color })),
           steps:
             shape.steps?.map((step) => {
               if ('fill' in step) {
@@ -2093,6 +2118,11 @@ export class ChartController {
       formatPrice: (pane, price) => this.drawingPrice(pane, price),
       // A measurer's Vol row only where the bars carry real volume (D6a; §6.16).
       hasVolume: () => this.instrument?.hasVolume ?? true,
+      profileFeed: () => this.profileFeed,
+      ringBars: (from, to) => {
+        const { barSpacing } = this.chart.timeScale().options();
+        return ringBars(from, to, barSpacing, this.firstBarNumber);
+      },
       // A position's prices keep to the symbol's ticks; its Qty and its amounts (D9a).
       tickSize: (pane) => (pane === 0 ? (this.instrument?.tickSize ?? 0.01) : 0.01),
       wholeShares: () => this.instrument?.wholeShares ?? false,

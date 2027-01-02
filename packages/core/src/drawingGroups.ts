@@ -2,10 +2,11 @@ import {
   type Drawing,
   type DrawingGroup,
   drawingName,
+  isProfileTool,
   MAX_GROUP_DEPTH,
   newDrawingId,
 } from './drawings.ts';
-import { type StackSeries, seriesUnder, settlePlaces } from './paintOrder.ts';
+import { BARS_ID, type StackSeries, seriesUnder, settlePlaces } from './paintOrder.ts';
 
 /**
  * Groups of drawings (docs/SPEC.md §5.27, D3c2), as TradingView's Object tree makes them. Each
@@ -406,7 +407,9 @@ export function joinPath(
  * - any other goes just in front of its pane's frontmost drawing ("every new drawing is in front
  *   of the old ones (though still behind the data series)", and over the candles too once a
  *   drawing is: TradingView, May 2015), or to the very back when the pane has none (measured,
- *   docs/SPEC.md §4.46).
+ *   docs/SPEC.md §4.46). A volume profile goes in front of the candles as well (TradingView's own
+ *   since its Charting Library's v25, and its Help Center's images), and the drawings after it
+ *   stay where they'd go without it (charts published with both: §4.60; D9c).
  */
 export function placeNewDrawings(
   previous: readonly Drawing[],
@@ -428,7 +431,15 @@ export function placeNewDrawings(
     if (isDrawing(host) && host.pane === drawing.pane) {
       groups = host.groups.slice(0, host.groups.findIndex((group) => group.id === inner) + 1);
     } else {
-      at = things.findLastIndex((t) => isDrawing(t) && t.pane === drawing.pane);
+      const profile = isProfileTool(drawing.tool);
+      at = things.findLastIndex(
+        (t) => isDrawing(t) && t.pane === drawing.pane && (profile || !isProfileTool(t.tool)),
+      );
+      if (profile)
+        at = Math.max(
+          at,
+          things.findLastIndex((t) => t.id === BARS_ID),
+        );
     }
     things.splice(at + 1, 0, sameGroups(groups, drawing.groups) ? drawing : { ...drawing, groups });
   }

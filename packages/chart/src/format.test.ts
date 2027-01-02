@@ -5,6 +5,7 @@ import {
   formatCrosshairTime,
   formatIsoTime,
   formatPrice,
+  formatRowVolume,
   formatSignedPercent,
   formatSignedPrice,
   formatSignedValue,
@@ -170,5 +171,31 @@ describe('formatTickMark', () => {
   it("shows a tick bar's first trade as a UTC clock time", () => {
     expect(formatTickMark(Date.UTC(2026, 9, 18, 16, 9, 54, 321))).toBe('16:09:54');
     expect(formatTickMark(Date.UTC(2026, 9, 18, 0, 0, 5))).toBe('00:00:05');
+  });
+});
+
+describe('a volume profile’s volumes', () => {
+  it('have two decimals at most and a thin space before their unit; whole under a thousand', () => {
+    // As TradingView's published charts write them (SPEC §4.60).
+    expect(
+      [5_460, 56_228_976, 56_196_249, 347_746, 756_386, 1_203_979].map(formatRowVolume),
+    ).toEqual([
+      '5.46\u2009K',
+      '56.23\u2009M',
+      '56.2\u2009M',
+      '347.75\u2009K',
+      '756.39\u2009K',
+      '1.2\u2009M',
+    ]);
+    expect([0, 0.3, 7.8, 46.7, 603.1, 999.4].map(formatRowVolume)).toEqual([
+      '0',
+      '0',
+      '8',
+      '47',
+      '603',
+      '999',
+    ]);
+    expect(formatRowVolume(999.6)).toBe('1\u2009K');
+    expect(formatRowVolume(3.3e12)).toBe('3.3\u2009T');
   });
 });

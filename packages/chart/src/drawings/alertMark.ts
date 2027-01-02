@@ -58,6 +58,7 @@ export const LEVEL_MARK_GAP = 14;
 export const LEVEL_MARK_INSET = 18;
 /** Off a rectangle's top left corner: 14.1 px left and 13.3 above (its video, 21 August 2026). */
 const RECTANGLE_MARK_OFFSET: Pt = { x: -14, y: -13 };
+const VWAP_MARK_OFFSET: Pt = { x: -8, y: 19 };
 /** It keeps this far inside the pane's edges, where a corner is off it or too near them. */
 const EDGE = 9;
 /** How far the disc's middle sits off its line, CSS px: TradingView's 16.5 off a vertical line. */
@@ -203,6 +204,19 @@ export function alertMarkPlace(shape: MarkShape): Pt | null {
     return null;
   }
   return offLine(line[0], line[1], size);
+}
+
+/**
+ * An Anchored VWAP's mark: under the end of its line that shows, 8 px left of its last bar and 19
+ * below it (D9c: TradingView's blog's GIF of 13 October 2021), or as far over it where that's off
+ * the pane. Null while none of the line shows.
+ */
+export function vwapMarkPlace(line: readonly (readonly Pt[])[], size: Size): Pt | null {
+  const end = line.flat().findLast(({ x }) => x >= 0 && x <= size.width);
+  if (!end || end.y < 0 || end.y > size.height) return null;
+  const x = between(end.x + VWAP_MARK_OFFSET.x, EDGE, size.width - EDGE);
+  const y = end.y + VWAP_MARK_OFFSET.y;
+  return { x, y: y <= size.height - EDGE ? y : end.y - VWAP_MARK_OFFSET.y };
 }
 
 /** The mark's box at a place, a little room round it. */

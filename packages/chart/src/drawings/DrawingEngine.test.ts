@@ -24,8 +24,11 @@ import {
   type PatternBar,
   POSITION_TOOLS,
   type PositionTool,
+  type ProfileSettings,
   type Resolution,
   removedFrom,
+  VOLUME_TOOLS,
+  type VwapSettings,
   withCellText,
 } from '@tradingnerd/core';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -41,8 +44,12 @@ import {
 } from './DrawingEngine';
 import type { ForecastParts } from './forecast';
 import type { GhostParts } from './ghostFeed';
+import type { ProfileBars, ProfileFeed, ProfileRange } from './profileFeed';
+import type { ProfileParts } from './profileRows';
 import type { SectorParts } from './sector';
 import { edgeHandle } from './table';
+import type { WaitingParts } from './volume';
+import type { VwapParts } from './vwapLines';
 
 const T0 = 1_700_000_000;
 const STEP = 60;
@@ -143,6 +150,30 @@ class FakeHost implements DrawingHost {
   tooltip: string | null = null;
   setTooltip(text: string | null) {
     this.tooltip = text;
+  }
+  /** Whether the symbol trades volume, and the volume profiles' feed (D9c). */
+  volume = true;
+  hasVolume() {
+    return this.volume;
+  }
+  feed: FakeFeed | null = null;
+  profileFeed() {
+    return this.feed;
+  }
+  ringBars(from: number, to: number) {
+    return [from, to];
+  }
+}
+
+/** The volume profiles' bars: each ask written down, and whatever a test says is in. */
+class FakeFeed implements ProfileFeed {
+  asks: ProfileRange[][] = [];
+  ready = new Map<string, ProfileBars>();
+  want(ranges: readonly ProfileRange[]) {
+    this.asks.push([...ranges]);
+  }
+  bars(id: string) {
+    return this.ready.get(id) ?? null;
   }
 }
 
@@ -6978,5 +7009,405 @@ describe('the Position forecast, the Bars pattern, the Ghost feed and the Sector
     const were = partsOf('g', 'ghost-feed').candles;
     engine.setDrawings([{ ...drawing, style: copyStyle(drawing.style) }]);
     expect(partsOf('g', 'ghost-feed').candles).toEqual(were);
+  });
+});
+
+describe('the Anchored VWAP and the volume profiles (D9c)', () => {
+  type Parts = { waiting: WaitingParts; 'anchored-vwap': VwapParts; profile: ProfileParts };
+  const shapeOn = (id: string) => {
+    const shape = engine.shapes(0).find((item) => item.drawing.id === id);
+    if (!shape) throw new Error(`${id} isn’t shown`);
+    return shape;
+  };
+  const partsOf = <T extends keyof Parts>(id: string, tool: T): Parts[T] => {
+    const { volume } = shapeOn(id);
+    if (volume?.tool !== tool) throw new Error(`${volume?.tool}, not ${tool}`);
+    return volume as Parts[T];
+  };
+  const inBars = (drawing?: Drawing) =>
+    drawing?.points.map(({ time, price }) => [(time - T0) / STEP, price]);
+  const placed = () => lastEdit().at(-1) as Drawing;
+  const choose = (tool: DrawingTool) => engine.setSettings({ tool });
+  type Change<T> = (settings: T) => void;
+  const vwap = (bar: number, change: Change<VwapSettings> = () => {}) => {
+    const drawing = given('v', 'anchored-vwap', [[bar, 200]]);
+    change(drawing.style.vwap as VwapSettings);
+    return drawing;
+  };
+  const fixed = (from: number, to: number, change: Change<ProfileSettings> = () => {}) => {
+    const drawing = given('p', 'fixed-range-profile', [
+      [from, 200],
+      [to, 180],
+    ]);
+    change(drawing.style.profile as ProfileSettings);
+    return drawing;
+  };
+  const anchored = (bar: number, change: Change<ProfileSettings> = () => {}) => {
+    const drawing = given('a', 'anchored-profile', [[bar, 200]]);
+    change(drawing.style.profile as ProfileSettings);
+    return drawing;
+  };
+  /** The chart's own bars are in for these drawings. */
+  const ready = (...ids: string[]) => {
+    for (const id of ids) host.feed?.ready.set(id, { bars: null, version: 1, history: 1 });
+    engine.profilesChanged();
+  };
+  const asked = () =>
+    host.feed?.asks.at(-1)?.map(({ id, from, last, live, own }) => ({
+      id,
+      bars: [(from - T0) / STEP, (last - T0) / STEP],
+      live,
+      own: own().length,
+    }));
+
+  beforeEach(() => {
+    host.feed = new FakeFeed();
+    // The bars of this chart that can move: each test has its own.
+    host.series = [...BARS];
+    engine.barsChanged();
+  });
+
+  it('are on the price pane alone, as they’re the symbol’s volume', () => {
+    for (const tool of VOLUME_TOOLS) {
+      choose(tool);
+      click(105, 100, { pane: 1 });
+      expect(engine.debug().placing).toBeNull();
+    }
+    expect(edits).toHaveLength(0);
+  });
+
+  it('take one click, or two: a line down the pane at each, and one between them', () => {
+    for (const tool of ['anchored-vwap', 'anchored-profile'] as const) {
+      choose(tool);
+      engine.pointerDown(input(105, 300));
+      expect(partsOf('preview', 'waiting').points).toEqual([{ x: 105, y: 300 }]);
+      expect(edits).toHaveLength(tool === 'anchored-vwap' ? 0 : 1);
+      engine.pointerUp(input(105, 300));
+      expect(inBars(placed())).toEqual([[10, 200]]);
+    }
+    choose('fixed-range-profile');
+    click(405, 250);
+    engine.pointerMove(input(203, 320), false);
+    // On whole bars, in the order clicked: the second may be to the left.
+    expect(partsOf('preview', 'waiting').points).toEqual([
+      { x: 405, y: 250 },
+      { x: 205, y: 320 },
+    ]);
+    click(203, 320);
+    expect(inBars(placed())).toEqual([
+      [40, 250],
+      [20, 180],
+    ]);
+    // One bar makes a profile too, its two clicks in one place.
+    choose('fixed-range-profile');
+    click(405, 250);
+    click(405, 250);
+    expect(inBars(placed())).toEqual([
+      [40, 250],
+      [40, 250],
+    ]);
+  });
+
+  describe('an Anchored VWAP', () => {
+    it('runs from its anchor’s bar to the last, its one handle on it there', () => {
+      engine.setDrawings([vwap(20)]);
+      const { anchor, lines, last } = partsOf('v', 'anchored-vwap');
+      // Bar 20's high, low and close are 130, 110 and 125.
+      const first = (130 + 110 + 125) / 3;
+      expect(anchor.x).toBe(205);
+      expect(anchor.y).toBeCloseTo(500 - first, 9);
+      // On past the pane's right edge, not to the last bar, at 995.
+      expect(lines.at(-1)?.chains[0]?.at(-1)?.x).toBe(815);
+      // Each bar a price higher than the one before, of 80 bars.
+      expect(last?.price).toBeCloseTo(first + 79 / 2, 9);
+      expect(shapeOn('v').handles).toMatchObject([{ x: 205, point: 0 }]);
+      expect(shapeOn('v').axis).toMatchObject([{ x: 205, price: first, time: at(20) }]);
+    });
+
+    it('has its value on the price scale in its color, unless its Price label is off', () => {
+      engine.setDrawings([vwap(20)]);
+      const { last } = partsOf('v', 'anchored-vwap');
+      expect(shapeOn('v').ownPrices).toEqual([{ ...last, color: '#1E88E5' }]);
+      engine.setDrawings([
+        vwap(20, (set) => {
+          set.priceLabel = false;
+        }),
+      ]);
+      expect(shapeOn('v').ownPrices).toEqual([]);
+    });
+
+    it('moves with each trade of the last bar, and on to the next one', () => {
+      engine.setDrawings([vwap(97)]);
+      const now = () => partsOf('v', 'anchored-vwap').last?.price;
+      const before = now() as number;
+      host.series[99] = { ...(BARS[99] as Bar), high: 300, low: 300, close: 300 };
+      expect(now()).toBeGreaterThan(before);
+      const mean = (bars: Bar[]) =>
+        bars.reduce((sum, { high, low, close }) => sum + (high + low + close) / 3, 0) / bars.length;
+      expect(now()).toBeCloseTo(mean(host.series.slice(97)), 9);
+      host.series.push({ ...(BARS[99] as Bar), time: at(100) });
+      engine.barsChanged();
+      expect(now()).toBeCloseTo(mean(host.series.slice(97)), 9);
+    });
+
+    it('is worked out again from its anchor when a bar before the last is corrected', () => {
+      engine.setDrawings([vwap(50)]);
+      const before = partsOf('v', 'anchored-vwap').last?.price as number;
+      host.series[60] = { ...(BARS[60] as Bar), high: 660, low: 640, close: 665 };
+      engine.barCorrected();
+      const after = partsOf('v', 'anchored-vwap').last?.price as number;
+      // (660 + 640 + 665) / 3 for (170 + 150 + 165) / 3, one bar of fifty.
+      expect(after - before).toBeCloseTo((655 - 485 / 3) / 50, 9);
+    });
+
+    it('waits for the whole of its history: never from the first bar there is', () => {
+      engine.setDrawings([vwap(-5)]);
+      expect(partsOf('v', 'waiting').points).toMatchObject([{ x: -45 }]);
+      expect(host.asked.at(-1)).toBe(5);
+      // No older bar will come: it starts at the first.
+      host.ended = true;
+      engine.barsChanged();
+      expect(partsOf('v', 'anchored-vwap').anchor.x).toBe(5);
+    });
+
+    it('starts on the bar that holds its point, on a longer interval too', () => {
+      engine.setDrawings([given('v', 'anchored-vwap', [[20.5, 200]])]);
+      expect(partsOf('v', 'anchored-vwap').anchor.x).toBe(205);
+    });
+
+    it('waits at its place with its anchor past the last bar, and on a symbol with no volume', () => {
+      engine.setDrawings([vwap(103)]);
+      expect(partsOf('v', 'waiting').points).toEqual([{ x: 1035, y: 300 }]);
+      host.volume = false;
+      engine.setDrawings([vwap(20)]);
+      expect(partsOf('v', 'waiting').points).toEqual([{ x: 205, y: 300 }]);
+      expect(shapeOn('v').handles).toHaveLength(1);
+    });
+
+    it('is taken by any of its lines, never by its background', () => {
+      engine.setDrawings([vwap(20)]);
+      const { lines } = partsOf('v', 'anchored-vwap');
+      // Bar 75, where its bands are 16 px away.
+      const on = (i: number) => lines[i]?.chains[0]?.[55] as { x: number; y: number };
+      for (const i of [0, 1, 2]) {
+        const { x, y } = on(i);
+        engine.select([]);
+        click(x, y + 3);
+        expect(engine.selection(), `line ${i}`).toEqual(['v']);
+      }
+      engine.select([]);
+      const middle = (on(1).y + on(2).y) / 2;
+      click(on(1).x, middle);
+      expect(engine.selection()).toEqual([]);
+    });
+
+    it('moves its anchor by whole bars, by its handle or its line', () => {
+      engine.setDrawings([vwap(20)]);
+      const { anchor } = partsOf('v', 'anchored-vwap');
+      engine.select(['v']);
+      drag([anchor.x, anchor.y], [307, 200]);
+      expect(inBars(placed())?.[0]?.[0]).toBe(30);
+    });
+  });
+
+  describe('a volume profile', () => {
+    it('asks for its stretch’s bars once, as it’s placed, moved and let go', () => {
+      engine.setDrawings([fixed(40, 20), anchored(60)]);
+      expect(asked()).toEqual([
+        { id: 'p', bars: [20, 40], live: false, own: 21 },
+        { id: 'a', bars: [60, 99], live: true, own: 40 },
+      ]);
+      const asks = host.feed?.asks.length;
+      // A color, a scroll, a trade: the same bars.
+      engine.setDrawings([
+        fixed(40, 20, (set) => {
+          set.up = '#FFFFFF';
+        }),
+        anchored(60),
+      ]);
+      host.series[99] = { ...(BARS[99] as Bar), close: 200 };
+      engine.shapes(0);
+      expect(host.feed?.asks).toHaveLength(asks as number);
+      // A new bar: the Anchored one's stretch goes on to it.
+      host.series.push({ ...(BARS[99] as Bar), time: at(100) });
+      engine.barsChanged();
+      expect(asked()?.[1]).toMatchObject({ bars: [60, 100], live: true });
+      engine.setDrawings([]);
+      expect(asked()).toEqual([]);
+    });
+
+    it('asks for none with no volume, hidden, or off on this interval', () => {
+      host.volume = false;
+      engine.setDrawings([anchored(60)]);
+      expect(asked() ?? []).toEqual([]);
+      host.volume = true;
+      engine.setDrawings([{ ...anchored(60), hidden: true }]);
+      expect(asked() ?? []).toEqual([]);
+      engine.setDrawings([anchored(60)]);
+      expect(asked()).toHaveLength(1);
+      engine.setSettings({ hideAll: true });
+      expect(asked()).toEqual([]);
+    });
+
+    it('asks another symbol’s or interval’s feed afresh', () => {
+      engine.setDrawings([anchored(60)]);
+      host.feed = new FakeFeed();
+      engine.profileFeedChanged();
+      expect(asked()).toHaveLength(1);
+    });
+
+    it('waits until its bars are in, then shows them', () => {
+      engine.setDrawings([fixed(20, 40)]);
+      expect(partsOf('p', 'waiting').points).toEqual([
+        { x: 205, y: 300 },
+        { x: 405, y: 320 },
+      ]);
+      ready('p');
+      const { box, rows } = partsOf('p', 'profile');
+      // Bars 20 to 40: their lowest low 110, their highest high 150.
+      expect(box).toEqual({ left: 200, right: 410, top: 350, bottom: 390 });
+      expect(rows.length).toBeGreaterThan(20);
+      expect(shapeOn('p').handles).toMatchObject([
+        { x: 205, point: 0 },
+        { x: 405, y: 390, point: 1 },
+      ]);
+      expect(shapeOn('p').axis).toMatchObject([
+        { x: 205, time: at(20) },
+        { x: 405, price: 110, time: at(40) },
+      ]);
+      expect(shapeOn('p').ownPrices).toEqual([]);
+    });
+
+    it('is worked out from the bars it’s given, not the chart’s', () => {
+      engine.setDrawings([fixed(20, 40)]);
+      const minute = (price: number, volume: number): Bar => ({
+        time: at(20),
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+        volume,
+      });
+      const bars = [minute(120, 5), minute(140, 50)];
+      host.feed?.ready.set('p', { bars, version: 1, history: 1 });
+      engine.profilesChanged();
+      const poc = () => partsOf('p', 'profile').lines[0]?.price as number;
+      expect(partsOf('p', 'profile').box).toMatchObject({ top: 360, bottom: 380 });
+      expect(poc()).toBeGreaterThan(139);
+      // The live one of them changed.
+      const now = [minute(120, 500), minute(140, 50)];
+      host.feed?.ready.set('p', { bars: now, version: 2, history: 1 });
+      engine.profilesChanged();
+      expect(poc()).toBeLessThan(121);
+    });
+
+    it('goes on past the last bar to its point, with the bars there are', () => {
+      engine.setDrawings([fixed(90, 101)]);
+      expect(asked()).toEqual([{ id: 'p', bars: [90, 99], live: true, own: 10 }]);
+      ready('p');
+      expect(partsOf('p', 'profile').box).toMatchObject({ left: 900, right: 1020 });
+      expect(shapeOn('p').handles[1]).toMatchObject({ x: 1015 });
+      // Both of them ahead: nothing to work it out from.
+      engine.setDrawings([fixed(101, 103)]);
+      ready('p');
+      expect(partsOf('p', 'waiting').points).toHaveLength(2);
+    });
+
+    it('goes on to the last bar with Extend right, its second point staying', () => {
+      const extended = fixed(20, 40, (set) => {
+        set.extendRight = true;
+      });
+      engine.setDrawings([extended]);
+      expect(asked()).toEqual([{ id: 'p', bars: [20, 99], live: true, own: 80 }]);
+      ready('p');
+      expect(partsOf('p', 'profile').box).toMatchObject({ left: 200, right: 1000 });
+      expect(shapeOn('p').handles[1]).toMatchObject({ x: 405, point: 1 });
+    });
+
+    it('has an Anchored one’s lines on the price scale, each in its color, and its bar alone marked', () => {
+      const shown = (set: ProfileSettings) => {
+        set.vah.visible = true;
+        set.developingPoc.visible = true;
+        set.developingPoc.color = '#ABCDEF';
+      };
+      engine.setDrawings([anchored(60, shown)]);
+      ready('a');
+      const { lines } = partsOf('a', 'profile');
+      expect(shapeOn('a').ownPrices.map(({ price, color }) => [price, color])).toEqual([
+        [lines[0]?.price, '#DBDBDB'],
+        [lines[1]?.price, '#DBDBDB'],
+        [lines[1]?.price, '#ABCDEF'],
+      ]);
+      expect(shapeOn('a').axis).toMatchObject([{ x: 605, y: null, time: at(60) }]);
+      engine.setDrawings([
+        anchored(60, (set) => {
+          set.priceLabels = false;
+        }),
+      ]);
+      ready('a');
+      expect(shapeOn('a').ownPrices).toEqual([]);
+    });
+
+    it('is taken by its rows and its lines, never by its box', () => {
+      engine.setDrawings([fixed(20, 40)]);
+      ready('p');
+      const { box, rows, lines } = partsOf('p', 'profile');
+      const row = rows[3] as (typeof rows)[number];
+      click((row.left + row.right) / 2, (row.top + row.bottom) / 2);
+      expect(engine.selection()).toEqual(['p']);
+      engine.select([]);
+      const poc = lines[0]?.y as number;
+      click(box.right - 30, poc + 2);
+      expect(engine.selection()).toEqual(['p']);
+      engine.select([]);
+      click(box.right - 30, box.top + 2);
+      expect(engine.selection()).toEqual([]);
+    });
+
+    it('asks for its stretch as an end of it is dragged, waiting till its bars are in', () => {
+      engine.setDrawings([fixed(20, 40)]);
+      ready('p');
+      engine.select(['p']);
+      const [, second] = shapeOn('p').handles;
+      engine.pointerDown(input(second?.x ?? 0, second?.y ?? 0));
+      engine.pointerMove(input(455, 380), true);
+      engine.pointerMove(input(505, 380), true);
+      expect(asked()).toEqual([{ id: 'p', bars: [20, 50], live: false, own: 31 }]);
+      engine.pointerUp(input(505, 380));
+      expect(inBars(placed())?.[1]?.[0]).toBe(50);
+    });
+
+    it('works nothing out again as the chart is scrolled or a color changes', () => {
+      let read = 0;
+      const bars = new Proxy(BARS.slice(20, 41), {
+        get: (target, key, receiver) => {
+          if (key !== 'length' && typeof key === 'string') read++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      engine.setDrawings([fixed(20, 40)]);
+      host.feed?.ready.set('p', { bars, version: 1, history: 1 });
+      engine.profilesChanged();
+      partsOf('p', 'profile');
+      const first = read;
+      expect(first).toBeGreaterThan(0);
+      host.shift = -50;
+      expect(partsOf('p', 'profile').box.left).toBe(150);
+      engine.setDrawings([
+        fixed(20, 40, (set) => {
+          set.up = '#FFFFFF';
+        }),
+      ]);
+      partsOf('p', 'profile');
+      expect(read).toBe(first);
+      // More rows are worked out.
+      engine.setDrawings([
+        fixed(20, 40, (set) => {
+          set.rowSize = 10;
+        }),
+      ]);
+      partsOf('p', 'profile');
+      expect(read).toBeGreaterThan(first);
+    });
   });
 });

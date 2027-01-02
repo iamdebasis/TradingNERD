@@ -29,6 +29,7 @@ import {
   type SymbolDrawings,
   stackOf,
   TOOL_POINTS,
+  VOLUME_TOOLS,
 } from '@tradingnerd/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chartSettings } from '../chart/chartSettings';
@@ -1921,15 +1922,15 @@ describe('the left toolbar’s state', () => {
     expect(sanitizeToolbar({ lineTool: 'cyclic-lines' }).lineTool).toBe('trend-line');
   });
 
-  it('remembers a forecasting tool as the measurers’ group’s choice (D9a, D9b)', () => {
+  it('remembers a forecasting or volume tool as the measurers’ group’s choice (D9a to D9c)', () => {
     const store = new DrawingStore(new FakeGateway());
     expect(store.get().prefs.measurerTool).toBe('price-range');
-    for (const tool of FORECASTING_TOOLS) {
+    for (const tool of [...FORECASTING_TOOLS, ...VOLUME_TOOLS]) {
       store.setTool(tool);
       expect(store.get().prefs.measurerTool).toBe(tool);
       expect(sanitizeToolbar({ measurerTool: tool }).measurerTool).toBe(tool);
     }
-    expect(new DrawingStore(new FakeGateway()).get().prefs.measurerTool).toBe('sector');
+    expect(new DrawingStore(new FakeGateway()).get().prefs.measurerTool).toBe('anchored-profile');
     // It isn't another group's.
     expect(sanitizeToolbar({ lineTool: 'long-position' }).lineTool).toBe('trend-line');
   });

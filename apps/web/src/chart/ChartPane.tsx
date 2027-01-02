@@ -3,9 +3,15 @@ import {
   BARS_ID,
   isEmoji,
   isImageFile,
+  isIntraday,
+  isVolumeTool,
+  MarketSchedule,
   parseResolution,
   type SymbolInfo,
+  sessionClock,
   type TableCell,
+  UTC_CLOCK,
+  visibleOn,
 } from '@tradingnerd/core';
 import type { SymbolContext } from '@tradingnerd/indicators';
 import {
@@ -19,6 +25,7 @@ import {
 import { drawingAlertMarks, markAlert } from '../alerts/alertModel';
 import { alertStore } from '../alerts/alertStore';
 import { backgroundMarketApi, imageSrc, marketApi, searchApi } from '../data/api';
+import type { LiveFeed } from '../data/GatewayConnection';
 import { useGateway } from '../data/GatewayContext';
 import { needsRate, ratesStore } from '../data/ratesStore';
 import { type ChartProblem, installChartClipboard } from '../drawings/chartClipboard';
@@ -38,9 +45,11 @@ import { FloatingToolbar } from '../drawings/FloatingToolbar';
 import { ImageDialog } from '../drawings/ImageDialog';
 import { emojiSrc } from '../drawings/icons';
 import { useObjectTree } from '../drawings/objectTreeStore';
+import { PointHint } from '../drawings/PointHint';
 import { TemplateDialogsHost } from '../drawings/TemplateMenu';
 import { templateStore } from '../drawings/templateStore';
 import { toolStyles } from '../drawings/toolStyles';
+import { type VolumeRowActions, VolumeToolRows } from '../drawings/VolumeToolRows';
 import { gestureSettings } from '../gestures/gestureSettings';
 import { definitionOf } from '../indicators/definitions';
 import {
@@ -69,6 +78,7 @@ import { PriceScaleControls, type ScaleMenuPlace, toggleLogScale } from './Price
 import { RequestLoader } from './requestLoader';
 import { hideIndicator, SeriesMenu } from './SeriesMenu';
 import { workerScripts } from './scriptRunner';
+import { VolumeLoader } from './volumeLoader';
 
 const chartTheme = toChartTheme(darkTheme);
 
@@ -100,6 +110,30 @@ async function findSymbol(ticker: string, signal: AbortSignal): Promise<string |
   const { matches } = await searchApi.search({ query: ticker, exchange: null, offset: 0 }, signal);
   const exact = matches.find((match) => match.ticker.toUpperCase() === ticker.toUpperCase());
   return exact?.listings[0]?.id ?? null;
+}
+
+/** The volume profiles' loader for a symbol on an interval, as the chart's own session has them. */
+function volumeLoaderOf(
+  chart: ChartController,
+  feed: LiveFeed,
+  info: SymbolInfo,
+  interval: string,
+): VolumeLoader | null {
+  const resolution = parseResolution(interval);
+  if (!resolution) return null;
+  const schedule = info.schedule ? new MarketSchedule(info.schedule) : null;
+  const extended =
+    schedule !== null && isIntraday(resolution) && chartSettings.get().session === 'extended';
+  const hours = extended ? 'extended' : 'regular';
+  return new VolumeLoader({
+    api: backgroundMarketApi,
+    feed,
+    info,
+    resolution,
+    clock: schedule ? sessionClock(schedule, hours) : UTC_CLOCK,
+    hours,
+    onChange: () => chart.profilesChanged(),
+  });
 }
 
 /**
@@ -459,6 +493,7 @@ export function ChartPane({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new key, session or time zone restarts the session
   useEffect(() => {
     if (!chart) return;
+    let volumes: VolumeLoader | null = null;
     const current = new ChartSession({
       chart,
       api: marketApi,
@@ -473,6 +508,10 @@ export function ChartPane({
         setSymbolContext({ base: volumeUnit(info), hasVolume: hasRealVolume(info) });
         setQuote(info.quote);
         logsStore.setZone(info.timezone);
+        // The volume profiles' bars, this symbol's by its exchange (D9c).
+        volumes?.dispose();
+        volumes = volumeLoaderOf(chart, gateway, info, resolution);
+        chart.setProfileFeed(volumes);
         onInfoRef.current?.(info);
       },
       onError: (code) => {
@@ -483,6 +522,8 @@ export function ChartPane({
     void current.start();
     return () => {
       current.dispose();
+      chart.setProfileFeed(null);
+      volumes?.dispose();
       if (session.current === current) session.current = null;
     };
   }, [
@@ -696,6 +737,23 @@ export function ChartPane({
   // Volume and overlays sit in the price pane: their rows join the legend's; the others' panes
   // have their own.
   const inPricePane = shownIndicators.filter((item) => definitionOf(item).placement !== 'pane');
+  // The Anchored VWAPs and volume profiles a symbol with no volume can't work out (D9c).
+  const unworked =
+    symbolContext.hasVolume || interval === null || drawingsHidden(prefs)
+      ? []
+      : drawings.drawings.filter(
+          ({ tool, visibility }) => isVolumeTool(tool) && visibleOn(visibility, interval),
+        );
+  const volumeActions = useMemo(
+    (): VolumeRowActions => ({
+      onSelect: (id) => chart?.selectDrawings([id]),
+      onHide: (id, hidden) => drawingStore.setHidden([id], hidden),
+      onSettings: (id) => setDrawingSettings({ ids: [id], group: null }),
+      onRemove: (id) => drawingStore.removeUnlocked([id]),
+      onMore: (_id, x, y) => setDrawingMenu({ x, y }),
+    }),
+    [chart],
+  );
   // The floating toolbar shows for the drawings selected, one or several.
   const selected = drawingsHidden(prefs)
     ? []
@@ -770,7 +828,16 @@ export function ChartPane({
             waiting={waiting}
             menuFor={menuFor}
             selected={drawings.selectedSeries}
-          />
+          >
+            {unworked.length > 0 && (
+              <VolumeToolRows
+                drawings={unworked}
+                selection={drawings.selection}
+                lockAll={prefs.lockAll}
+                actions={volumeActions}
+              />
+            )}
+          </PriceLegendRows>
         </Legend>
         <PaneLegends
           panes={panes}
@@ -784,6 +851,7 @@ export function ChartPane({
           selected={drawings.selectedSeries}
         />
       </div>
+      {chart && isVolumeTool(tool) && <PointHint bottom={chart.priceScaleBox().corner.height} />}
       {chart && (
         <PriceScaleControls
           chart={chart}

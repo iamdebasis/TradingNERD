@@ -5,7 +5,12 @@ import {
   NO_VALUE,
 } from '@tradingnerd/chart';
 import { displayFormat, type PlotSpec, type SymbolContext, styleOf } from '@tradingnerd/indicators';
-import { type CSSProperties, type MouseEvent as ReactMouseEvent, useLayoutEffect } from 'react';
+import {
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useLayoutEffect,
+} from 'react';
 import { BUILTIN_CODE, definitionOf } from './definitions';
 import styles from './IndicatorLegend.module.css';
 import {
@@ -300,16 +305,21 @@ export function IndicatorRow({
   );
 }
 
-/** The price pane's indicator rows, under Sell and Buy, and the arrow that folds them. */
+/**
+ * The price pane's indicator rows, under Sell and Buy, and the arrow that folds them; after them any
+ * rows of drawings that can't be worked out (`children`; VolumeToolRows, D9c).
+ */
 export function PriceLegendRows({
   indicators,
   folded,
   onFold,
   errors,
   waiting = NONE,
+  children,
   ...row
 }: {
   indicators: readonly ChartIndicator[];
+  children?: ReactNode;
   folded: boolean;
   onFold(folded: boolean): void;
   symbol: SymbolContext;
@@ -321,7 +331,7 @@ export function PriceLegendRows({
   menuFor?: string | null;
   selected?: string | null;
 }) {
-  if (indicators.length === 0) return null;
+  if (indicators.length === 0 && !children) return null;
   return (
     <div className={styles.rows} data-field="indicators">
       {!folded &&
@@ -334,6 +344,7 @@ export function PriceLegendRows({
             {...row}
           />
         ))}
+      {!folded && children}
       <button
         type="button"
         className={styles.fold}

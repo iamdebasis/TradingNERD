@@ -78,7 +78,9 @@ import {
   isPatternGroupTool,
   isPatternTool,
   isPositionTool,
+  isProfileTool,
   isShapeTool,
+  isVolumeTool,
   layoutDrawingOf,
   levelName,
   levelText,
@@ -125,6 +127,8 @@ import {
   TREND_FIB_TIME_LEVELS,
   TREND_LINE_TOOLS,
   toolClicks,
+  VOLUME_TOOLS,
+  type VolumeTool,
   visibilityRowOf,
   visibleOn,
   withChange,
@@ -145,6 +149,12 @@ import { BARS, OLDER } from './paintOrder.ts';
 import { DEFAULT_POSITION, MIN_POSITION_NUMBER } from './positions.ts';
 import { PROTOCOL_VERSION } from './protocol.ts';
 import { parseResolution } from './resolution.ts';
+import {
+  DEFAULT_PROFILE,
+  DEFAULT_VWAP,
+  type ProfileSettings,
+  type VwapSettings,
+} from './volumeTools.ts';
 
 const res = (text: string) => {
   const parsed = parseResolution(text);
@@ -870,6 +880,7 @@ describe('the geometric shapes (D4a)', () => {
       ...ELLIOTT_TOOLS,
       ...CYCLE_TOOLS,
       ...FORECASTING_TOOLS,
+      ...VOLUME_TOOLS,
       ...MEASURER_TOOLS,
       ...GEOMETRIC_TOOLS,
       ...ANNOTATION_TOOLS,
@@ -1391,13 +1402,16 @@ describe('the Text (D5a)', () => {
     // squares (the Charting Library's properties: a color and a width for each of their lines),
     // and D8a's chart patterns (the same properties, their dialogs' images and videos' stills),
     // nor D8b's Elliott waves (the same), nor D9a's positions ("the color and thickness of the
-    // line": its Help Center, Long position) and D9b's four (no property has one).
+    // line": its Help Center, Long position) and D9b's four (no property has one), nor D9c's
+    // volume profiles, whose lines have looks of their own.
     expect(DRAWING_TOOLS.filter((tool) => !TOOL_OPTIONS[tool].styledLine)).toEqual([
       'gann-square-fixed',
       'gann-square',
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
       ...FORECASTING_TOOLS,
+      'fixed-range-profile',
+      'anchored-profile',
       ...MEASURER_TOOLS,
       'brush',
       'circle',
@@ -1651,12 +1665,14 @@ describe('the notes (D5b)', () => {
     // icon's color (provisional §11), D6a's measurers' lines (its images of August 2026) and
     // D8a's chart patterns' borders (videos' stills of 2024 to 2026), D8b's Elliott waves
     // (a video's stills), and D8c's cycles (videos' stills of 2023 to 2026); D9b's Position
-    // forecast's line (provisional §11), never a Sector's border's.
+    // forecast's line (provisional §11), never a Sector's border's; D9c's Anchored VWAP's (its
+    // blog's image of January 2022).
     expect(DRAWING_TOOLS.filter((tool) => TOOL_OPTIONS[tool].toolbarLine)).toEqual([
       ...PATTERN_TOOLS,
       ...ELLIOTT_TOOLS,
       ...CYCLE_TOOLS,
       'position-forecast',
+      'anchored-vwap',
       ...MEASURER_TOOLS,
       'note',
       'price-note',
@@ -2293,6 +2309,7 @@ describe('the Long position and the Short position (D9a)', () => {
     expect(DRAWING_TOOLS.filter(isForecastingTool)).toEqual([...FORECASTING_TOOLS]);
     expect(DRAWING_TOOLS.filter(isForecastGroupTool)).toEqual([
       ...FORECASTING_TOOLS,
+      ...VOLUME_TOOLS,
       ...MEASURER_TOOLS,
     ]);
   });
@@ -2439,7 +2456,7 @@ describe('the Position forecast, Bars pattern, Ghost feed and Sector (D9b)', () 
       'Sector',
     ]);
     expect(FOUR.some(isPositionTool)).toBe(false);
-    expect(PROTOCOL_VERSION).toBe(41);
+    expect(PROTOCOL_VERSION).toBeGreaterThanOrEqual(41);
   });
 
   it('take two, two, any number of and three points, a click each', () => {
@@ -2570,13 +2587,143 @@ describe('the Position forecast, Bars pattern, Ghost feed and Sector (D9b)', () 
   });
 });
 
+describe('the Anchored VWAP and the volume profiles (D9c)', () => {
+  const at = (time: number, price: number) => ({ time, price });
+  const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
+  const placed = (tool: VolumeTool) => newDrawing('v1', tool, two.slice(0, TOOL_POINTS[tool]));
+
+  it('come after the forecasting tools, in the menu’s order, with TradingView’s names', () => {
+    const from = DRAWING_TOOLS.indexOf('sector');
+    expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...VOLUME_TOOLS]);
+    expect(VOLUME_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
+      'Anchored VWAP',
+      'Fixed range volume profile',
+      'Anchored volume profile',
+    ]);
+    expect(VOLUME_TOOLS.map((tool) => TOOL_POINTS[tool])).toEqual([1, 2, 1]);
+    expect(VOLUME_TOOLS.map(toolClicks)).toEqual([1, 2, 1]);
+    expect(DRAWING_TOOLS.filter(isVolumeTool)).toEqual([...VOLUME_TOOLS]);
+    expect(DRAWING_TOOLS.filter(isProfileTool)).toEqual(VOLUME_TOOLS.slice(1));
+    expect(PROTOCOL_VERSION).toBe(42);
+  });
+
+  it('start as TradingView’s do on its dark theme', () => {
+    const { color, width, lineStyle, vwap } = defaultDrawingStyle('anchored-vwap');
+    expect([color, width, lineStyle]).toEqual(['#1E88E5', 1, 'solid']);
+    expect(vwap?.source).toBe('hlc3');
+    expect(vwap?.bands.map(({ on, multiplier, lower }) => [on, multiplier, lower.color])).toEqual([
+      [true, 1, '#4CAF50'],
+      [false, 2, '#808000'],
+      [false, 3, '#00897B'],
+    ]);
+    const fixed = defaultDrawingStyle('fixed-range-profile').profile;
+    expect(fixed).toMatchObject({
+      layout: 'rows',
+      rowSize: 24,
+      volume: 'updown',
+      valueArea: 70,
+      extendRight: false,
+      histogram: true,
+      values: false,
+      width: 30,
+      placement: 'left',
+      poc: { visible: true, color: '#DBDBDB', width: 2, lineStyle: 'solid' },
+    });
+    // Half see-through outside the value area, a quarter inside it, the box next to nothing.
+    expect([fixed?.up, fixed?.areaDown, fixed?.box]).toEqual([
+      '#26C6DA80',
+      '#EC407ABF',
+      '#26C6DA0D',
+    ]);
+    const others = [fixed?.vah, fixed?.val, fixed?.developingPoc, fixed?.developingArea];
+    expect(others.map((line) => line?.visible)).toEqual([false, false, false, false]);
+    // An Anchored one stands at the price scale; the rest is the same.
+    expect(defaultDrawingStyle('anchored-profile').profile).toEqual({
+      ...fixed,
+      placement: 'right',
+    });
+  });
+
+  it('keep their settings to themselves: every other tool has none, and stays as small', () => {
+    for (const tool of DRAWING_TOOLS) {
+      const { vwap, profile } = defaultDrawingStyle(tool);
+      expect(vwap !== null, tool).toBe(tool === 'anchored-vwap');
+      expect(profile !== null, tool).toBe(isProfileTool(tool));
+    }
+  });
+
+  it('read back as written, with every setting', () => {
+    for (const tool of VOLUME_TOOLS) {
+      const drawing = placed(tool);
+      expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+    }
+    const drawing = placed('anchored-vwap');
+    const vwap = drawing.style.vwap as VwapSettings;
+    Object.assign(vwap, { source: 'hlcc4', mode: 'percent', priceLabel: false });
+    Object.assign(vwap.bands[2] as object, { on: true, multiplier: 2.5 });
+    (vwap.bands[2] as VwapSettings['bands'][number]).upper.lineStyle = 'dotted';
+    expect(parseDrawing(JSON.parse(JSON.stringify(drawing)))).toEqual(drawing);
+    const profile = placed('fixed-range-profile');
+    Object.assign(profile.style.profile as object, {
+      layout: 'ticks',
+      rowSize: 1_000_000,
+      volume: 'delta',
+      valueArea: 100,
+      extendRight: true,
+      values: true,
+      width: 75,
+      placement: 'right',
+      box: '#112233',
+    });
+    expect(parseDrawing(JSON.parse(JSON.stringify(profile)))).toEqual(profile);
+  });
+
+  it('take the default for a setting that’s wrong, and keep numbers within their limits', () => {
+    const { vwap } = parseDrawingStyle(
+      { vwap: { source: 'volume', bands: [{ multiplier: -3 }, 'no'], background: 1 } },
+      'anchored-vwap',
+    );
+    expect(vwap).toEqual({
+      ...DEFAULT_VWAP,
+      bands: [{ ...DEFAULT_VWAP.bands[0], multiplier: 0 }, ...DEFAULT_VWAP.bands.slice(1)],
+    });
+    const { profile } = parseDrawingStyle(
+      { profile: { rowSize: 0, valueArea: 140, width: -1, volume: 'sideways', poc: null } },
+      'fixed-range-profile',
+    );
+    expect(profile).toEqual({ ...DEFAULT_PROFILE, rowSize: 1, valueArea: 100, width: 0 });
+    expect(parseDrawingStyle({ vwap: {}, profile: {} }, 'trend-line')).toMatchObject({
+      vwap: null,
+      profile: null,
+    });
+  });
+
+  it('copy without sharing a thing, as a template and a clone do', () => {
+    const style = defaultDrawingStyle('anchored-vwap');
+    const copy = copyStyle(style);
+    const { background, bands } = copy.vwap as VwapSettings;
+    background.on = false;
+    (bands[0] as VwapSettings['bands'][number]).lower.width = 4;
+    expect(style.vwap).toEqual(DEFAULT_VWAP);
+    const other = defaultDrawingStyle('anchored-profile');
+    (copyStyle(other).profile as ProfileSettings).poc.width = 4;
+    expect(other.profile?.poc.width).toBe(2);
+  });
+
+  it('take the toolbar’s color on the VWAP’s own line alone', () => {
+    const red = recolorDrawing(placed('anchored-vwap'), '#FF0000');
+    expect(red.style.color).toBe('#FF0000');
+    expect(red.style.vwap).toEqual(DEFAULT_VWAP);
+  });
+});
+
 describe('the measurers: the Price range, the Date range and the Date and price range (D6a)', () => {
   const at = (time: number, price: number) => ({ time, price });
   const two = [at(1_700_000_000, 2.5), at(1_700_604_800, 2.7)];
 
-  it('come after the forecasting tools, in the menu’s order, with TradingView’s names', () => {
+  it('come after the volume-based tools, in the menu’s order, with TradingView’s names', () => {
     expect([...MEASURER_TOOLS]).toEqual(['price-range', 'date-range', 'date-price-range']);
-    const from = DRAWING_TOOLS.indexOf('sector');
+    const from = DRAWING_TOOLS.indexOf('anchored-profile');
     expect(DRAWING_TOOLS.slice(from + 1, from + 4)).toEqual([...MEASURER_TOOLS]);
     expect(MEASURER_TOOLS.map((tool) => TOOL_NAMES[tool])).toEqual([
       'Price range',
@@ -2816,16 +2963,21 @@ describe('the Fib retracement, the Trend-based fib extension and the Fib channel
   it('leave every other tool’s toolbar lines, levels’ texts and settings as they were', () => {
     // A position's toolbar has neither, in TradingView's video of August 2026 (D9a), nor a Bars
     // pattern's and a Ghost feed's (its images of 2025 and a video's still); a Sector's has the
-    // thickness (videos' stills), and a Position forecast's (provisional §11; D9b).
+    // thickness (videos' stills), and a Position forecast's (provisional §11; D9b). A volume
+    // profile's neither, and an Anchored VWAP's the thickness (D9c).
     const bare = (tool: DrawingTool) =>
-      isPositionTool(tool) || tool === 'bars-pattern' || tool === 'ghost-feed';
+      isPositionTool(tool) ||
+      tool === 'bars-pattern' ||
+      tool === 'ghost-feed' ||
+      isProfileTool(tool);
     for (const tool of DRAWING_TOOLS.filter((each) => !isFibOrGannTool(each))) {
       expect(TOOL_OPTIONS[tool]).toMatchObject({
         reverse: false,
         levelText: false,
         toolbarWidth: !bare(tool),
         // Cyclic lines' has none, in a video's still of December 2025 (D8c).
-        toolbarLineStyle: tool !== 'cyclic-lines' && !isForecastingTool(tool),
+        toolbarLineStyle:
+          tool !== 'cyclic-lines' && !isForecastingTool(tool) && !isVolumeTool(tool),
       });
       expect(defaultDrawingStyle(tool).levels.every((level) => level.text === '')).toBe(true);
     }

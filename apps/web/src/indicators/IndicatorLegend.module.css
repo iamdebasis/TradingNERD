@@ -139,8 +139,14 @@
   display: flex;
 }
 
-.button:hover {
+.button:hover:not(:disabled) {
   background: var(--color-gutter);
+}
+
+/* A locked drawing's Remove (D9c). */
+.button:disabled {
+  color: #575757;
+  cursor: default;
 }
 
 .button:focus-visible,

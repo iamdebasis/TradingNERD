@@ -161,6 +161,12 @@ export class RequestLoader implements RequestFeed {
     return this.short(data.bars, entry.key);
   }
 
+  /** Whether a context has every bar there is: none older are to come (an Anchored VWAP's alert). */
+  ended(key: RequestKey): boolean {
+    const entry = this.entries.get(requestKeyText(key));
+    return entry?.state === 'ready' && !entry.hasMore;
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const [text, entry] of this.entries) this.drop(text, entry);

@@ -10,6 +10,7 @@ import {
   markColor,
   STOPPED_MARK_COLOR,
   visiblePart,
+  vwapMarkPlace,
 } from './alertMark';
 
 const size = { width: 400, height: 300 };
@@ -236,6 +237,28 @@ describe('where a drawing’s alert mark sits', () => {
     expect(alertMarkPlace(position(410, 500, 150, 100, 180))).toBeNull();
     expect(alertMarkPlace(position(100, 200, -40, -80, -10))).toBeNull();
     expect(alertMarkPlace(position(100, 200, 340, 310, 360))).toBeNull();
+  });
+});
+
+describe('where an Anchored VWAP’s alert mark sits (D9c)', () => {
+  const line = (...points: [number, number][]) => [points.map(([x, y]) => ({ x, y }))];
+
+  it('is 8 px left of its last bar and 19 under it', () => {
+    near(vwapMarkPlace(line([100, 90], [200, 110], [300, 100]), size), 292, 119);
+  });
+
+  it('is at the end of the part that shows, and over it near the pane’s foot', () => {
+    near(vwapMarkPlace(line([200, 110], [390, 120], [410, 130]), size), 382, 139);
+    near(vwapMarkPlace(line([200, 110], [300, 285]), size), 292, 266);
+    // In two stretches, a bar between them not placed: the second's end.
+    near(vwapMarkPlace([...line([50, 50]), ...line([80, 60])], size), 72, 79);
+  });
+
+  it('is null with its line off the pane, and keeps inside the pane’s left edge', () => {
+    expect(vwapMarkPlace([], size)).toBeNull();
+    expect(vwapMarkPlace(line([-50, 50], [-10, 50]), size)).toBeNull();
+    expect(vwapMarkPlace(line([100, 50], [200, -5]), size)).toBeNull();
+    near(vwapMarkPlace(line([-10, 50], [4, 50]), size), 9, 69);
   });
 });
 

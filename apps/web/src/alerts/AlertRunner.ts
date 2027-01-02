@@ -21,6 +21,7 @@ import {
   type AlertDef,
   type DrawingCondition,
   drawingMessage,
+  NO_VOLUME,
   ORDER_FILL_MESSAGE,
   type PriceCondition,
   type PriceMove,
@@ -33,6 +34,7 @@ import {
   takesFills,
 } from './alertModel';
 import {
+  type Band,
   barTime,
   DrawingLevels,
   drawingConditionMet,
@@ -49,6 +51,8 @@ export interface AlertFeed extends RequestFeed {
     reach: ChartReach,
     reaches?: ReadonlyMap<string, number>,
   ): void;
+  /** Whether there are no bars older than those a context has (RequestLoader.ended). */
+  ended?(key: RequestKey): boolean;
   dispose(): void;
 }
 
@@ -118,6 +122,8 @@ interface DrawingWatching {
   watch: PriceWatch;
   /** The time of the bar the update before was on (barTime): where its price was measured. */
   lastBar: number | null;
+  /** Where the drawing was at the update before: an Anchored VWAP moves with each trade (D9c). */
+  lastBand: Band | null;
   /** When it last looked, ms: a vertical line's crossing. */
   lastNow: number | null;
   /** A vertical line's look at its time, when that's still ahead. */
@@ -145,6 +151,7 @@ const drawingRunKey = (def: AlertDef): string => {
     // A Fib tool's levels: their prices are what it runs on, their texts aren't (D7b).
     // A position's three are its points; its account only counts in its messages (D9a).
     c.fib ? [c.fib.reverse, c.fib.log, c.fib.levels.map((level) => level.coeff)] : null,
+    c.source ?? null,
     def.trigger,
   ]);
 };
@@ -406,6 +413,7 @@ export class AlertRunner {
       position: null,
       watch: new PriceWatch(),
       lastBar: null,
+      lastBand: null,
       lastNow: null,
       timer: null,
       state: new TriggerState(),
@@ -476,8 +484,9 @@ export class AlertRunner {
     // A bar opened on a live update; a reload's lengths say nothing (older pages came in).
     const opened = !fresh && !reloaded && bars.length === w.length + 1;
     if (fresh || reloaded || bars.length !== w.length) {
-      w.levels = new DrawingLevels(condition, bars, def.interval, data.symbol.clock);
-    }
+      const ended = this.feed.ended?.(w.key) ?? false;
+      w.levels = new DrawingLevels(condition, bars, def.interval, data.symbol.clock, ended);
+    } else w.levels?.moved(bars);
     w.history = data.history;
     w.version = data.version;
     w.length = bars.length;
@@ -514,9 +523,13 @@ export class AlertRunner {
   ): void {
     const levels = w.levels as DrawingLevels;
     const time = barTime(bar);
-    const before = w.lastBar === null ? null : levels.at(w.lastBar);
+    // A line stays where it is as the last bar trades; an Anchored VWAP doesn't, and the price is
+    // measured from where it was. At a bar's close, from where it was at the close before.
+    const moves = w.condition.tool === 'anchored-vwap' && !final;
+    const before = moves ? w.lastBand : w.lastBar === null ? null : levels.at(w.lastBar);
     w.lastBar = time;
     const band = levels.at(time);
+    w.lastBand = band;
     if (!band) return;
     const met = drawingConditionMet(w.condition.operator, move, before, band);
     if (!w.state.conditionFires(w.def.trigger, met, final, time, now)) return;
@@ -624,7 +637,8 @@ export class AlertRunner {
 
   /**
    * Its loader keeps each alert's symbol and the contexts its script requests, and each drawing
-   * alert's bars, back to its sloped drawing's first point, or to a position's left edge.
+   * alert's bars, back to its sloped drawing's first point, to a position's left edge, or to an
+   * Anchored VWAP's anchor.
    */
   private want(): void {
     const used: RequestKey[] = [];
@@ -640,7 +654,8 @@ export class AlertRunner {
     for (const w of this.drawings.values()) {
       if (w.done) continue;
       used.push(w.key);
-      if (!isSloped(w.condition.tool) && !w.condition.position) continue;
+      const { tool, position } = w.condition;
+      if (!isSloped(tool) && !position && tool !== 'anchored-vwap') continue;
       const text = requestKeyText(w.key);
       const first = Math.min(...w.condition.points.map((p) => p.time));
       reaches.set(text, Math.min(reaches.get(text) ?? first, first));
@@ -670,8 +685,10 @@ export class AlertRunner {
         this.drawingError(w, `Invalid symbol "${w.key.symbol}"`);
         continue;
       }
-      this.drawingError(w, null);
-      this.advanceDrawing(w, data);
+      // No volume to weigh its prices by: it's said, as on the chart (D9c).
+      const unworked = w.condition.tool === 'anchored-vwap' && !data.symbol.hasVolume;
+      this.drawingError(w, unworked ? NO_VOLUME : null);
+      if (!unworked) this.advanceDrawing(w, data);
     }
     this.want();
   }

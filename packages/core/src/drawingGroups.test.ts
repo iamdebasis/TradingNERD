@@ -298,6 +298,26 @@ describe('new drawings and groups', () => {
     expect(placed[0]?.z).toBeLessThan(rsi.z);
   });
 
+  it('puts a volume profile over the candles, and the drawings after it where they’d go without it', () => {
+    const profile = (id: string) => {
+      const points = [{ time: 1, price: 1 }];
+      return { ...newDrawing(id, 'anchored-profile', points), z: 0 };
+    };
+    // The first thing drawn, and after others behind the candles: just over the candles.
+    const first = placeNewDrawings([], [profile('p')], [BARS]);
+    expect(first[0]?.z).toBe(1);
+    const placed = placeNewDrawings(list, [...list, profile('p')], [BARS]);
+    expect(placed.map((d) => d.id)).toEqual(['a', 'b', 'x', 'p']);
+    expect(placed[3]?.z).toBe(1);
+    // Over whatever is over the candles, a second one included.
+    const two = placeNewDrawings(placed, [...placed, profile('q')], [BARS]);
+    expect(two.map((d) => d.z).slice(3)).toEqual([1, 2]);
+    // A line goes on in front of the other lines, behind the candles.
+    const line = placeNewDrawings(two, [...two, make('n', [], null, 0)], [BARS]);
+    expect(line.map((d) => d.id)).toEqual(['a', 'b', 'x', 'n', 'p', 'q']);
+    expect(line[3]?.z).toBeLessThan(BARS.z);
+  });
+
   it('takes the group’s place and names', () => {
     const under = [make('a', [g('a1', 'Levels')], null, -90), make('x', [], null, -40)];
     const placed = placeNewDrawings(under, [...under, make('c', [g('a1', 'old')], null, 0)]);

@@ -24,6 +24,7 @@ import {
   SHAPE_TOOLS,
   TOOL_NAMES,
   TREND_LINE_TOOLS,
+  VOLUME_TOOLS,
 } from '@tradingnerd/core';
 import {
   type CSSProperties,
@@ -175,13 +176,14 @@ const PATTERN_SECTIONS: readonly ToolSection[] = [
 /**
  * The Forecasting and measurement tools' menu, in TradingView's order (the user's screenshot of
  * 28 December 2026): its Forecasting section, the Long and Short position (D9a), the Position
- * forecast, Bars pattern, Ghost feed and Sector (D9b), and its Measurers (D6a: "With measurers, you
- * can gauge time and date": Price range, Date range, Date and price range; its Help Center, Drawing
- * tools available on TradingView). Its Volume-based section, between the two, isn't here yet
- * (docs/SPEC.md §4.58).
+ * forecast, Bars pattern, Ghost feed and Sector (D9b); its Volume-based one, the Anchored VWAP and
+ * the two volume profiles (D9c); and its Measurers (D6a: "With measurers, you can gauge time and
+ * date": Price range, Date range, Date and price range; its Help Center, Drawing tools available on
+ * TradingView).
  */
 const FORECAST_SECTIONS: readonly ToolSection[] = [
   { name: 'Forecasting', tools: FORECASTING_TOOLS },
+  { name: 'Volume-based', tools: VOLUME_TOOLS },
   { name: 'Measurers', tools: MEASURER_TOOLS },
 ];
 
@@ -212,9 +214,9 @@ const ANNOTATION_SECTIONS: readonly ToolSection[] = [
  * (Lines, D1; Channels and Pitchforks, D2), the Gann and Fibonacci tools (its Fibonacci section's
  * eleven, D7a, D7c and D7d; its Gann section's four, D7e), the patterns (the chart patterns, D8a;
  * the Elliott waves, D8b; the cycles, D8c), the forecasting and measurement tools (the Long and
- * Short position, D9a; the four after them, D9b; the Measurers, D6a), the geometric shapes (Brushes, Arrows and Shapes, D4a
- * to D4c) and the annotation tools (the Text, D5a; the notes, D5b; the Table and Signpost, D5c),
- * each group's button holding its last choice and a tab opening its menu; the Icons group (D5d1),
+ * Short position, D9a; the four after them, D9b; the Volume-based tools, D9c; the Measurers, D6a),
+ * the geometric shapes (Brushes, Arrows and Shapes, D4a to D4c) and the annotation tools (the Text,
+ * D5a; the notes, D5b; the Table and Signpost, D5c), each group's button holding its last choice and a tab opening its menu; the Icons group (D5d1),
  * its button placing the emoji or icon last picked and its tab opening its panel; Measure, Zoom
  * in, and Zoom out while there's a view to go back to (D6a); then the magnet (weak or strong), Keep
  * drawing, Lock all drawings, the Hide button with its menu (Hide drawings, Hide indicators, Hide

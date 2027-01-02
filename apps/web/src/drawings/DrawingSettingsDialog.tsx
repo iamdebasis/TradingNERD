@@ -5,6 +5,7 @@ import {
   type Drawing,
   type DrawingFill,
   type DrawingLevel,
+  type DrawingLine,
   type DrawingLineStyle,
   type DrawingPoint,
   type DrawingStyle,
@@ -42,6 +43,8 @@ import {
   isPatternTool,
   isPitchforkTool,
   isPositionTool,
+  isProfileTool,
+  isVolumeTool,
   type LineEnd,
   levelName,
   MAX_DEVIATION,
@@ -50,7 +53,10 @@ import {
   MAX_GHOST_AVERAGE,
   MAX_GHOST_VARIANCE,
   MAX_LEVEL_COEFF,
+  MAX_ROW_SIZE,
+  MAX_VWAP_MULTIPLIER,
   MIN_GHOST_AVERAGE,
+  MIN_ROW_SIZE,
   PATTERN_MODE_NAMES,
   PATTERN_MODES,
   type PatternMode,
@@ -61,9 +67,20 @@ import {
   POSITION_STATS,
   type PositionSettings,
   PRICE_SOURCES,
+  PROFILE_PLACEMENT_NAMES,
+  PROFILE_PLACEMENTS,
+  PROFILE_VOLUME_NAMES,
+  PROFILE_VOLUMES,
   type PriceSource,
+  type ProfilePlacement,
+  type ProfileSettings,
+  type ProfileTool,
+  type ProfileVolume,
   parseDisplacement,
   type RegressionSettings,
+  ROWS_LAYOUT_NAMES,
+  ROWS_LAYOUTS,
+  type RowsLayout,
   recolorDrawing,
   renameGroup,
   SIGNPOST_POSITION,
@@ -76,9 +93,15 @@ import {
   VISIBILITY_LIMITS,
   VISIBILITY_UNITS,
   type VisibilityUnit,
+  VWAP_BAND_MODE_NAMES,
+  VWAP_BAND_MODES,
+  VWAP_MULTIPLIER_STEP,
+  type VwapBand,
+  type VwapBandMode,
+  type VwapSettings,
   withDrawingStyle,
 } from '@tradingnerd/core';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useChartSettings } from '../chart/chartSettings';
 import { Dropdown } from '../chart/Dropdown';
@@ -203,10 +226,9 @@ export function DrawingSettingsDialog({
   const drawing = drawings.find((item) => item.id === id);
   const [before] = useState(() => drawingStore.get().drawings);
   // It opens on its first tab: a regression trend on its Inputs, as TradingView's studies do
-  // (provisional, §11), and a position (its images of February 2026; D9a) and a Ghost feed on
-  // their own (D9b); a Text on
-  // its Text tab, having no Style (TradingView's image of it, 2025; D5a); an emoji on its
-  // Coordinates, having neither (D5d1).
+  // (provisional, §11), and a position (its images of February 2026; D9a), a Ghost feed (D9b), an
+  // Anchored VWAP and a volume profile (D9c) on their own; a Text on its Text tab, having no Style
+  // (TradingView's image of it, 2025; D5a); an emoji on its Coordinates, having neither (D5d1).
   const [tab, setTab] = useState<Tab>(() =>
     drawing ? (tabsOf(drawing.tool)[0]?.tab ?? 'visibility') : 'style',
   );
@@ -276,11 +298,17 @@ export function DrawingSettingsDialog({
         aria-labelledby={titleId}
       >
         <header className={frame.header}>
-          <DrawingTitle
-            id={titleId}
-            name={displayName(drawing)}
-            onRename={(name) => set({ ...drawing, name: drawingName(name) })}
-          />
+          {isProfileTool(drawing.tool) ? (
+            <h2 id={titleId} className={frame.title}>
+              {PROFILE_TITLES[drawing.tool]}
+            </h2>
+          ) : (
+            <DrawingTitle
+              id={titleId}
+              name={displayName(drawing)}
+              onRename={(name) => set({ ...drawing, name: drawingName(name) })}
+            />
+          )}
           <button type="button" className={frame.close} aria-label="Close" onClick={cancel}>
             <CloseIcon />
           </button>
@@ -307,6 +335,16 @@ export function DrawingSettingsDialog({
             <GhostInputs
               ghost={drawing.style.ghost}
               onGhost={(change) => setStyle({ ghost: { ...drawing.style.ghost, ...change } })}
+            />
+          )}
+          {tab === 'inputs' && drawing.style.vwap && (
+            <VwapInputs vwap={drawing.style.vwap} onVwap={(vwap) => setStyle({ vwap })} />
+          )}
+          {tab === 'inputs' && drawing.style.profile && (
+            <ProfileInputs
+              tool={drawing.tool}
+              profile={drawing.style.profile}
+              onProfile={(profile) => setStyle({ profile })}
             />
           )}
           {tab === 'inputs' && options.regression && (
@@ -395,7 +433,7 @@ export function DrawingSettingsDialog({
 function tabsOf(tool: DrawingTool): { tab: Tab; name: string }[] {
   const options = TOOL_OPTIONS[tool];
   return [
-    ...(options.regression || isPositionTool(tool) || tool === 'ghost-feed'
+    ...(options.regression || isPositionTool(tool) || tool === 'ghost-feed' || isVolumeTool(tool)
       ? [{ tab: 'inputs' as const, name: 'Inputs' }]
       : []),
     // A Text's whole look is on its Text tab (TradingView's image of its dialog, 2025; D5a); an
@@ -407,6 +445,15 @@ function tabsOf(tool: DrawingTool): { tab: Tab; name: string }[] {
     { tab: 'visibility', name: 'Visibility' },
   ];
 }
+
+/**
+ * A volume profile's dialog is headed by its indicator's short name, with no pencil beside it (its
+ * Help Center's images of 2025, a video's still of 2026; D9c).
+ */
+const PROFILE_TITLES: Record<ProfileTool, string> = {
+  'fixed-range-profile': 'FRVP',
+  'anchored-profile': 'AVP',
+};
 
 /** The Template menu over the dialogs (their z-index is 200). */
 const TEMPLATE_MENU_LAYER = 210;
@@ -889,6 +936,16 @@ function StyleTab({
   if (drawing.tool === 'bars-pattern') return <BarsPatternStyle style={style} onStyle={onStyle} />;
   if (drawing.tool === 'ghost-feed') return <GhostStyle style={style} onStyle={onStyle} />;
   if (drawing.tool === 'sector') return <SectorStyle style={style} onStyle={onStyle} />;
+  if (style.vwap) return <VwapStyle style={style} vwap={style.vwap} onStyle={onStyle} />;
+  if (style.profile) {
+    return (
+      <ProfileStyle
+        tool={drawing.tool}
+        profile={style.profile}
+        onProfile={(profile) => onStyle({ profile })}
+      />
+    );
+  }
   if (isPatternTool(drawing.tool)) return <PatternStyle drawing={drawing} onStyle={onStyle} />;
   if (isElliottTool(drawing.tool)) return <WaveStyle style={style} onStyle={onStyle} />;
   // The cycles' (D8c): Lines, or a Time cycles' Line and Background, as a shape's rows.
@@ -3199,6 +3256,310 @@ function SectorStyle({
   );
 }
 
+/** What the (i) beside an Anchored VWAP's Bands Calculation Mode says, in TradingView's words. */
+const BANDS_HELP =
+  "Determines the units used to calculate the distance of the bands. When 'Percentage' is selected, a multiplier of 1 means 1%.";
+
+/**
+ * An Anchored VWAP's Inputs tab (D9c), as a guide's pictures of TradingView's have it (2024,
+ * docs/SPEC.md §4.60): how its bands are worked out, each pair of them on or off with its
+ * multiplier, and its Source.
+ */
+function VwapInputs({ vwap, onVwap }: { vwap: VwapSettings; onVwap(vwap: VwapSettings): void }) {
+  return (
+    <>
+      <h3 className={frame.section}>Bands settings</h3>
+      <div className={frame.row}>
+        <span className={frame.label}>
+          Bands Calculation Mode
+          <span className={frame.tooltip} role="img" title={BANDS_HELP} aria-label={BANDS_HELP}>
+            ⓘ
+          </span>
+        </span>
+        <div className={styles.wideControl}>
+          <Dropdown
+            label="Bands Calculation Mode"
+            value={vwap.mode}
+            options={namedOptions(VWAP_BAND_MODES, VWAP_BAND_MODE_NAMES)}
+            onChange={(mode) => onVwap({ ...vwap, mode: mode as VwapBandMode })}
+          />
+        </div>
+      </div>
+      {vwap.bands.map((band, i) => {
+        const name = `Bands Multiplier #${i + 1}`;
+        const set = (change: Partial<VwapBand>) => onVwap(withBand(vwap, i, change));
+        return (
+          <CheckRow key={name} label={name} checked={band.on} onChecked={(on) => set({ on })}>
+            <div className={frame.control}>
+              <NumberField
+                label={name}
+                value={band.multiplier}
+                step={VWAP_MULTIPLIER_STEP}
+                min={0}
+                max={MAX_VWAP_MULTIPLIER}
+                onChange={(multiplier) => set({ multiplier })}
+              />
+            </div>
+          </CheckRow>
+        );
+      })}
+      <Row label="Source">
+        <Dropdown
+          label="Source"
+          value={vwap.source}
+          options={PRICE_SOURCES.map((source) => ({ value: source, label: source }))}
+          onChange={(source) => onVwap({ ...vwap, source: source as PriceSource })}
+        />
+      </Row>
+    </>
+  );
+}
+
+const withBand = (vwap: VwapSettings, index: number, change: Partial<VwapBand>): VwapSettings => ({
+  ...vwap,
+  bands: vwap.bands.map((band, i) => (i === index ? { ...band, ...change } : band)),
+});
+
+/** A drop-down's choices, in order, from their names. */
+const namedOptions = <T extends string>(values: readonly T[], names: Record<T, string>) =>
+  values.map((value) => ({ value, label: names[value] }));
+
+/**
+ * An Anchored VWAP's Style tab (D9c), as its Help Center's image of 2025 has it: the VWAP's own
+ * line, each pair of bands' lower and upper line, on or off, the first pair's Background after
+ * them, and its Price label.
+ */
+function VwapStyle({
+  style,
+  vwap,
+  onStyle,
+}: {
+  style: DrawingStyle;
+  vwap: VwapSettings;
+  onStyle(change: Partial<DrawingStyle>): void;
+}) {
+  const set = (change: Partial<VwapSettings>) => onStyle({ vwap: { ...vwap, ...change } });
+  const band = (i: number, which: 'lower' | 'upper', look: DrawingLine) => (
+    <LineCheckRow
+      label={`${which === 'lower' ? 'Lower' : 'Upper'} band #${i + 1}`}
+      look={look}
+      onLook={(next) => onStyle({ vwap: withBand(vwap, i, { [which]: next }) })}
+    />
+  );
+  return (
+    <>
+      <LineRow name="VWAP" style={style} onStyle={onStyle} ends={false} />
+      {vwap.bands.map((item, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: three pairs, always, in this order
+        <Fragment key={i}>
+          {band(i, 'lower', item.lower)}
+          {band(i, 'upper', item.upper)}
+          {i === 0 && (
+            <CheckRow
+              label="Background #1"
+              checked={vwap.background.on}
+              onChecked={(on) => set({ background: { ...vwap.background, on } })}
+            >
+              <ColorField
+                label="Background #1"
+                color={vwap.background.color}
+                onChange={(color) => set({ background: { ...vwap.background, color } })}
+              />
+            </CheckRow>
+          )}
+        </Fragment>
+      ))}
+      <Check
+        label="Price label"
+        checked={vwap.priceLabel}
+        onChange={(priceLabel) => set({ priceLabel })}
+      />
+    </>
+  );
+}
+
+/** A line on or off, its color, thickness and style in its swatch. */
+function LineCheckRow({
+  label,
+  look,
+  onLook,
+}: {
+  label: string;
+  look: DrawingLine;
+  onLook(look: DrawingLine): void;
+}) {
+  return (
+    <CheckRow
+      label={label}
+      checked={look.visible}
+      onChecked={(visible) => onLook({ ...look, visible })}
+    >
+      <LineSwatch label={label} look={look} onLook={(change) => onLook({ ...look, ...change })} />
+    </CheckRow>
+  );
+}
+
+/**
+ * A volume profile's Inputs tab (D9c), as its Help Center's images of 2025 have it: how its rows
+ * are cut, what each shows, how much of the volume its value area holds, and for a Fixed range one
+ * Extend Right.
+ */
+function ProfileInputs({
+  tool,
+  profile,
+  onProfile,
+}: {
+  tool: DrawingTool;
+  profile: ProfileSettings;
+  onProfile(profile: ProfileSettings): void;
+}) {
+  const set = (change: Partial<ProfileSettings>) => onProfile({ ...profile, ...change });
+  return (
+    <>
+      <Row label="Rows Layout">
+        <Dropdown
+          label="Rows Layout"
+          value={profile.layout}
+          options={namedOptions(ROWS_LAYOUTS, ROWS_LAYOUT_NAMES)}
+          onChange={(layout) => set({ layout: layout as RowsLayout })}
+        />
+      </Row>
+      <Row label="Row Size">
+        <NumberField
+          label="Row Size"
+          value={profile.rowSize}
+          step={1}
+          min={MIN_ROW_SIZE}
+          max={MAX_ROW_SIZE}
+          onChange={(rowSize) => set({ rowSize: Math.round(rowSize) })}
+        />
+      </Row>
+      <Row label="Volume">
+        <Dropdown
+          label="Volume"
+          value={profile.volume}
+          options={namedOptions(PROFILE_VOLUMES, PROFILE_VOLUME_NAMES)}
+          onChange={(volume) => set({ volume: volume as ProfileVolume })}
+        />
+      </Row>
+      <Row label="Value Area Volume">
+        <NumberField
+          label="Value Area Volume"
+          value={profile.valueArea}
+          step={1}
+          min={0}
+          max={100}
+          onChange={(valueArea) => set({ valueArea })}
+        />
+      </Row>
+      {tool === 'fixed-range-profile' && (
+        <Check
+          label="Extend Right"
+          checked={profile.extendRight}
+          onChange={(extendRight) => set({ extendRight })}
+        />
+      )}
+    </>
+  );
+}
+
+/** A profile's rows' four colors, as its dialog names them. */
+const ROW_COLORS = [
+  ['up', 'Up Volume'],
+  ['down', 'Down Volume'],
+  ['areaUp', 'Value Area Up'],
+  ['areaDown', 'Value Area Down'],
+] as const;
+/** Its five lines, as its dialog names them. */
+const PROFILE_LINES = [
+  ['vah', 'VAH'],
+  ['val', 'VAL'],
+  ['poc', 'POC'],
+  ['developingPoc', 'Developing POC'],
+  ['developingArea', 'Developing VA'],
+] as const;
+
+/**
+ * A volume profile's Style tab (D9c), as videos' stills of 2025 and 2026 have it: the Volume
+ * profile, on or off, and under it, set in, its Values, its Width, its Placement and its rows'
+ * colors; its lines, each on or off; the Histogram Box's color; and for an Anchored one Labels on
+ * price scale (docs/SPEC.md §4.60).
+ */
+function ProfileStyle({
+  tool,
+  profile,
+  onProfile,
+}: {
+  tool: DrawingTool;
+  profile: ProfileSettings;
+  onProfile(profile: ProfileSettings): void;
+}) {
+  const set = (change: Partial<ProfileSettings>) => onProfile({ ...profile, ...change });
+  return (
+    <>
+      <Check
+        label="Volume profile"
+        checked={profile.histogram}
+        onChange={(histogram) => set({ histogram })}
+      />
+      <div className={styles.setIn}>
+        <CheckRow label="Values" checked={profile.values} onChecked={(values) => set({ values })}>
+          <ColorField
+            label="Values"
+            color={profile.valuesColor}
+            onChange={(valuesColor) => set({ valuesColor })}
+          />
+        </CheckRow>
+        <Row label="Width (% of the box)">
+          <NumberField
+            label="Width (% of the box)"
+            value={profile.width}
+            step={1}
+            min={0}
+            max={100}
+            onChange={(width) => set({ width })}
+          />
+        </Row>
+        <Row label="Placement">
+          <Dropdown
+            label="Placement"
+            value={profile.placement}
+            options={namedOptions(PROFILE_PLACEMENTS, PROFILE_PLACEMENT_NAMES)}
+            onChange={(placement) => set({ placement: placement as ProfilePlacement })}
+          />
+        </Row>
+        {ROW_COLORS.map(([key, name]) => (
+          <SwatchRow key={key} label={name}>
+            <ColorField
+              label={name}
+              color={profile[key]}
+              onChange={(color) => set({ [key]: color })}
+            />
+          </SwatchRow>
+        ))}
+      </div>
+      {PROFILE_LINES.map(([key, name]) => (
+        <LineCheckRow
+          key={key}
+          label={name}
+          look={profile[key]}
+          onLook={(look) => set({ [key]: look })}
+        />
+      ))}
+      <SwatchRow label="Histogram Box">
+        <ColorField label="Histogram Box" color={profile.box} onChange={(box) => set({ box })} />
+      </SwatchRow>
+      {tool === 'anchored-profile' && (
+        <Check
+          label="Labels on price scale"
+          checked={profile.priceLabels}
+          onChange={(priceLabels) => set({ priceLabels })}
+        />
+      )}
+    </>
+  );
+}
+
 /**
  * An Elliott wave's Style tab (D8b), as the one picture found of TradingView's has it (a Japanese
  * guide of 31 July 2020, SPEC §4.55; the English words are ours, provisional §11): Color, its lines'
@@ -3249,7 +3610,8 @@ function WaveStyle({
  * a regression trend only bars (its prices come from them). A parallel channel's third point is
  * its Price offset from the first (Help Center, Parallel channel); a flat top/bottom's and a
  * disjoint channel's third only a price, at the second point's bar. Time cycles' two points have
- * one price between them, which either row sets (D8c).
+ * one price between them, which either row sets (D8c). A volume profile's rows are its bars alone,
+ * "#1 (bar)" (a Japanese guide's pictures of both: docs/SPEC.md §4.60; D9c).
  */
 function CoordinatesTab({
   drawing,
@@ -3263,7 +3625,8 @@ function CoordinatesTab({
   const { tool, points } = drawing;
   const parallel = tool === 'parallel-channel';
   const angled = tool === 'flat-top-bottom' || tool === 'disjoint-channel';
-  const priced = tool !== 'vertical-line' && tool !== 'regression-trend';
+  const profile = isProfileTool(tool);
+  const priced = tool !== 'vertical-line' && tool !== 'regression-trend' && !profile;
   const timed = (index: number) =>
     tool !== 'horizontal-line' && chart !== null && !(angled && index === 2);
   const setPoint = (index: number, change: { price?: number; bar?: number }) => {
@@ -3288,9 +3651,11 @@ function CoordinatesTab({
             <span className={frame.label}>
               {priced && timed(index)
                 ? `#${index + 1} (price, bar)`
-                : points.length > 1
-                  ? `#${index + 1}`
-                  : 'Point'}
+                : profile
+                  ? `#${index + 1} (bar)`
+                  : points.length > 1
+                    ? `#${index + 1}`
+                    : 'Point'}
             </span>
             <div className={styles.coordinate}>
               {priced && (
