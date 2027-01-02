@@ -7,12 +7,13 @@ Measured facts carry the date they were measured; exchange and vendor limits can
 
 ## 1. Working agreement
 
-- **The five core values in `CLAUDE.md` govern every task:**
+- **The six core values in `CLAUDE.md` govern every task:**
   1. YES before any change.
   2. Work in roles: Product, Architecture, UI/Art, Testing, Delivery.
   3. Deep-dive research first.
   4. The core-values check at the top of every plan.
   5. The best data for every chart.
+  6. Whatever it takes: exactly as TradingView.
 - **The user's standing rules** (never show wrong data, never hide data, git, the running app, keys) and how agents work here are in `AGENTS.md`.
 
 ## 2. Vision and v1 scope
@@ -357,7 +358,7 @@ A local clone of TradingView's chart page. It should match TradingView's look an
 | 2026-12-01 | **The Text tab as TradingView's: color, size, Bold and Italic on one row, the text, then one "Text alignment" row, vertical then horizontal. A line's vertical names are TradingView's: "Top" above the line, "Bottom" under it** | Its trend line, rectangle and Arrow mark images (September 2025) and its typing GIF (24 November 2024: a new line's text above it). Only the names change: a line keeps the stored alignment it had, its text where it was (§11, item 158, settled). |
 | 2026-12-01 | **A new horizontal line's text on the line, centred, the line cut round it** | TradingView's GIF of typing on one (25 November 2024), and its Charting Library default (`vertLabelsAlign: middle`). D1 put it under the line. A horizontal ray's stays under it (its default `top`, the docs alone: §11, item 264). |
 | 2026-12-01 | **Coordinates rows named "#1 (price, bar)", "#2 (price, bar)"** | TradingView's images of the trend line's, the Arrow's, the rectangle's and the Arrow mark's Coordinates tabs (September 2025). A row with a price or a bar alone keeps its name. |
-| 2026-12-05 | **Downloads for research need no YES of their own: pages, images, GIFs, documents and datasets, kept outside the repository** ("you always can download whatever needed for the research purposes- YES") | Your standing YES of 5 December 2026. The other rules stay: tradingview.com is read, never scripted (value 3); blocks and bot checks aren't got round; nothing is published; keys stay as SECURITY.md says; anything put in the repository still needs its own YES. |
+| 2026-12-05 | **Downloads for research need no YES of their own: pages, images, GIFs, documents and datasets, kept outside the repository** ("you always can download whatever needed for the research purposes- YES") | Your standing YES of 5 December 2026. The other rules stay: tradingview.com is read, never scripted (value 3; changed on 2 January 2027, core value 6); blocks and bot checks aren't got round; nothing is published; keys stay as SECURITY.md says; anything put in the repository still needs its own YES. |
 | 2026-12-05 | **D5, text, notes and icons, comes in four pull requests: D5a, the on-chart text editor, the Annotation group with the Text (Background, Border, Text wrap, Anchor) and typing in a rectangle, circle and ellipse; D5b, Note, Price note, Pin, Callout, Comment, Price label and Flag mark; D5c, the Table and the Signpost; D5d, the Icons group, the Signpost's emoji pin and the Image. Stickers and Idea are left out; Post is your call** | Every later tool types with D5a's editor, the riskiest part, so it comes first and alone. The Table types cell by cell. The emojis need TradingView's Twemoji artwork, whose licence (CC-BY 4.0) asks for a credit line: your decision at D5d. Stickers are TradingView's own artwork; Idea needs tradingview.com; Post needs X, a new host (§4.31). |
 | 2026-12-05 | **D5a: the on-chart editor, the Annotation group and the Text, and typing in a rectangle, circle and ellipse, as researched** ("Research the unknown parts. then Dive into the Building part as always") | Research of 5 December (§4.31): TradingView's Help Center articles for every annotation tool with their images and GIFs (2024 to 2026), its blog (2021 to 2025), its Charting Library's defaults (read word for word), docs and release notes; a third-party library read where TradingView shows nothing. What none of them shows is built provisional (§11, items 273 to 290). |
 | 2026-12-05 | **No "Anchored text" row: a Text has an Anchor instead, on its floating toolbar and in its right-click menu ("Anchor", ticked while on, in a section of its own before Lock). An anchored Text keeps its place on its pane as shares of the pane's width and height (protocol 23), with no marks on the axes; let go, it's at the time and price where it shows** | The Charting Library removed Anchored Text on 1 July 2026 (v32.0.0: "Use the Text tool with the Anchor option switched on"); its Help Center article is gone (404) and its drawing list has none; anchored drawings are "measured as percentage from the top-left corner of the chart" (createAnchoredShape). TradingView's menu of spring 2026 still had the row: provisional until your screenshot (§11, item 273). |
@@ -551,6 +552,7 @@ A local clone of TradingView's chart page. It should match TradingView's look an
 | 2026-12-30 | **A Ghost feed has a candle on every bar of its line** | TradingView's own pictures of 2025 and 2026 leave the last bar before each later turn empty; four feeds it saved in 2021 leave none. A gap there says nothing |
 | 2026-12-30 | **The gateway takes up to 48 MiB of a symbol's drawings,** for 16 | Every drawing carries every tool's settings, so four more small groups of them make each bigger: 5,000 trend lines came to 17.3 MiB, for 14.5 before, and would no longer have been saved. 5,000 Fib retracements were past the old limit already |
 | 2026-12-30 | **A browser test never sets the fake gateway's drawings right after an edit it made on the page** | The edit's answer may still be on its way, and a page that closes before it comes sends the edit again, as it should (§4.51). One Fib test failed now and then for it (§9) |
+| 2027-01-02 | **Core value 6, "Whatever it takes: exactly as TradingView": research may go to any extent, any public page read in bulk and by script, tradingview.com's too; each rule proved on every real example that can be found. Value 3: never ask for the YES to build before the second research of every unknown is finished** ("DO WHATEVER IT TAKES TO MAKE OUR PROJECT EXTREMELY ACCURATE AND EXACT SAME OF THE TRADINGVIEW. YOU CAN GO TO ANY EXTENT FOR THE RESEARCH, SCRAP THE WHOLE INTERNET TO FIND SOLUTION", and "update our md file and all memory so that we never forget and add this also in our core values") | The older line, "never script or automate tradingview.com", was in the first `CLAUDE.md`, of 20 October, which Claude wrote; its commit lists your four values of that day, and this line isn't among them. Your word: "I never told to forbids scripting tradingview.com". It held research to a few pages at a time. It's replaced in `CLAUDE.md` and `AGENTS.md`; what older sections here say of how they were researched stays as their record. Unchanged: TradingView is the benchmark, never the source of the app's data; blocks and bot checks aren't got round; nothing collected goes into the repository |
 
 ## 4. Research findings
 
@@ -3605,7 +3607,7 @@ apps/gateway      Local gateway (Node 26, Fastify)
 packages/core     Shared types, constants, protocol
 packages/chart    Chart engine wrapper (implemented from M1)
 AGENTS.md         How every AI agent works here (the user's rules, commands, conventions)
-CLAUDE.md         The user's five core values
+CLAUDE.md         The user's six core values
 docs/SPEC.md      This document
 docs/HANDOVER.md  Where the work stands, and what's next
 docs/ARCHITECTURE.md · docs/SECURITY.md   A map of the code · what may leave this Mac

@@ -230,12 +230,13 @@ flowchart LR
   H --> Y2{"YES to commit?"}
 ```
 
-- **[CLAUDE.md](CLAUDE.md):** the owner's five core values:
+- **[CLAUDE.md](CLAUDE.md):** the owner's six core values:
   1. YES before any change.
   2. Work in roles.
   3. Deep-dive research first.
   4. Core values first.
   5. The best data for every chart.
+  6. Whatever it takes: exactly as TradingView.
 - **[AGENTS.md](AGENTS.md):** the standing rules for any AI agent. Never show wrong data, never hide data, git and key handling, and the definition of done.
 - **[docs/SPEC.md](docs/SPEC.md):** the source of truth. A dated decision log, research with measured facts, requirements, architecture, the delivery plan, tests and open questions.
 - **[docs/HANDOVER.md](docs/HANDOVER.md):** where the work stands, updated at every hand-over.
